@@ -495,6 +495,7 @@ foreach(_t tst_print_dialog tst_print_output tst_window_placement)
 endforeach()
 
 target_link_libraries(tst_print_output PRIVATE qpdf::libqpdf)
+target_compile_definitions(tst_window_placement PRIVATE MERVIN_FIXTURE_PDF="${MERVIN_FIXTURES_DIR}/properties.pdf")
 
 # The Recent page: Favourites and Recent sections, rows that move between them as
 # soon as they are starred, and the Names, Contents and All search scopes (content hits are fed in
