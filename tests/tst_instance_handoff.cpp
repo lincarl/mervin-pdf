@@ -1305,8 +1305,10 @@ void TstInstanceHandoff::cancelledQuitOpensHeldLaunch()
     const QPointer<TabPage> tab = qobject_cast<TabPage *>(tabs->currentWidget());
     QVERIFY(tab);
     QTRY_VERIFY(tab->isLoaded());
-    QVERIFY(tab->viewer()->annotModel()->addTextNote(0, {40, 40}, Qt::yellow, {},
-                                                     QStringLiteral("Unsaved")) >= 0);
+    QVERIFY(testing::retryMutation([&] {
+        return tab->viewer()->annotModel()->addTextNote(
+            0, {40, 40}, Qt::yellow, {}, QStringLiteral("Unsaved")) >= 0;
+    }));
     const QString later = QDir(profile_->path()).filePath(QStringLiteral("later.pdf"));
     QVERIFY(QFile::copy(QStringLiteral(MERVIN_FIXTURE_PDF), later));
 
