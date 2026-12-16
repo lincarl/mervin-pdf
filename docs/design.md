@@ -96,9 +96,14 @@ creates a second independent view.
 
 A first-run main window starts at up to 1100 by 820 logical pixels, bounded to
 90 percent of the available work area to leave room for native window decorations.
-Saved geometry continues through Qt's restore path. The permanent document
-tab row follows its layout's minimum height, so a larger application font
-does not squeeze its text into the old fixed-height row.
+Qt restores saved geometry when creating a window. On Windows, opening a file
+in a minimized window uses `SW_RESTORE` to restore the previous position and
+maximized state. `WindowPlacement` fits new and growing windows to the work
+area. It ignores spontaneous show events and any native resize that arrives
+while Qt still considers the window minimized.
+
+The permanent document tab row follows its layout's minimum height, so a larger
+application font does not squeeze its text into the old fixed-height row.
 
 ### Tab order across nested event loops
 

@@ -48,24 +48,34 @@ namespace mervin {
 
 namespace {
 
-// Restore without losing maximized state and activate. Windows uses foreground rights granted
-// by the forwarding process; without a grant, fall back to taskbar flashing.
+void restoreMinimizedWindow(QWidget &window)
+{
+#ifdef Q_OS_WIN
+    // Clearing Qt's minimized flag first can request SW_SHOWNORMAL. Trust
+    // Windows even on a second activation before Qt processes the restore.
+    const auto hwnd = reinterpret_cast<HWND>(window.winId());
+    if (IsWindowVisible(hwnd)) {
+        if (IsIconic(hwnd))
+            ShowWindow(hwnd, SW_RESTORE);
+        return;
+    }
+#endif
+    if (window.isMinimized())
+        window.setWindowState((window.windowState() & ~Qt::WindowMinimized) | Qt::WindowActive);
+}
+
 void surfaceWindow(QWidget *w)
 {
     if (!w)
         return;
-    if (w->isMinimized())
-        w->setWindowState((w->windowState() & ~Qt::WindowMinimized) | Qt::WindowActive);
+    restoreMinimizedWindow(*w);
     w->show();
     w->raise();
     w->activateWindow();
 #ifdef Q_OS_WIN
-    // Fetch the HWND fresh each time: toggling Always on Top recreates the
-    // native window, so a cached handle would go stale.
-    HWND hwnd = reinterpret_cast<HWND>(w->winId());
-    if (IsIconic(hwnd))
-        ShowWindow(hwnd, SW_RESTORE);
-    SetForegroundWindow(hwnd);
+    // The forwarding process grants foreground rights. Without a grant,
+    // Windows can flash the taskbar button instead.
+    SetForegroundWindow(reinterpret_cast<HWND>(w->winId()));
 #endif
 }
 

@@ -1,4 +1,7 @@
+#include "app/WindowManager.h"
 #include "config/ConfigPaths.h"
+#include "ui/MainWindow.h"
+#include "ui/TabPage.h"
 #include "ui/WindowPlacement.h"
 #include "dialogs/PrintDialog.h"
 #include "ui/Theme.h"
@@ -14,6 +17,7 @@
 #include <QFontDatabase>
 #include <QLabel>
 #include <QMenu>
+#include <QPointer>
 #include <QPrinter>
 #include <QPushButton>
 #include <QScreen>
@@ -120,6 +124,34 @@ private slots:
         // application must still leave this smaller window spanning both screens.
         QVERIFY(window.frameGeometry().left() < screens.at(0)->availableGeometry().left());
         QVERIFY(window.frameGeometry().right() >= screens.at(0)->availableGeometry().left());
+    }
+
+    void openingPdfRestoresPlacementAcrossScreens()
+    {
+        const QString path = QFileInfo(QStringLiteral(MERVIN_FIXTURE_PDF)).canonicalFilePath();
+        QVERIFY(!path.isEmpty());
+        mervin::WindowManager manager;
+        MainWindow *window = manager.createWindow();
+        window->resize(1000, 560);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QCoreApplication::processEvents();
+        window->move(1300, 50);
+        QCoreApplication::processEvents();
+        const QRect placed = window->frameGeometry();
+        const auto screens = QGuiApplication::screens();
+        QVERIFY(screens.at(0)->availableGeometry().contains(placed.topLeft()));
+        QVERIFY(screens.at(2)->availableGeometry().contains(placed.bottomRight()));
+
+        window->showMinimized();
+        QCoreApplication::processEvents();
+        QVERIFY(window->isMinimized());
+        manager.openPaths({path}, QStringLiteral("new-tab"));
+        const QPointer<mervin::TabPage> tab = window->findChild<mervin::TabPage *>();
+        QTRY_VERIFY(tab && tab->isLoaded());
+        QCoreApplication::processEvents();
+        QVERIFY(window->isVisible() && !window->isMinimized());
+        QCOMPARE(window->currentTabPath(), path);
+        QCOMPARE(window->frameGeometry(), placed);
     }
 
     // The real print settings can scroll while every footer action stays visible.
@@ -290,7 +322,7 @@ int main(int argc, char **argv)
         || file.write(R"({"screens": [
             {"name": "baseline", "x": 0, "y": 0, "width": 1536, "height": 826},
             {"name": "compact", "x": -1024, "y": 0, "width": 1024, "height": 670},
-            {"name": "tall", "x": 4096, "y": 0, "width": 1536, "height": 1400}]})") < 0)
+            {"name": "tall", "x": 1536, "y": -730, "width": 1536, "height": 1400}]})") < 0)
         return 1;
     file.close();
     qputenv("QT_QPA_PLATFORM", "offscreen:configfile=screens.json");

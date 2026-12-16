@@ -38,6 +38,10 @@ public:
         auto *window = qobject_cast<QWidget *>(object);
         if (!window || !window->isWindow() || !window->isVisible())
             return false;
+        // A native restore can report a resize before Qt clears the minimized
+        // state, followed by a spontaneous show once the window is back.
+        if (event->spontaneous() && (event->type() == QEvent::Show || window->isMinimized()))
+            return false;
         const Qt::WindowType type = window->windowType();
         if (type != Qt::Window && type != Qt::Dialog && type != Qt::Tool)
             return false;
