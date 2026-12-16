@@ -545,7 +545,7 @@ void Updater::onStartup()
         },
         [this](const Start &start) {
             busy_ = false;
-            // Check for Updates pressed meanwhile made this operation manual.
+            // Check for update pressed meanwhile made this operation manual.
             if (start.resume) {
                 installWhenIdle();
                 return;
@@ -643,7 +643,7 @@ void Updater::onReleaseReply(QNetworkReply *reply)
                                                  QStringLiteral(MERVIN_VERSION_STRING))) {
         markChecked();
         if (manual_) {
-            QMessageBox::information(dialogParent(), tr("Check for Updates"),
+            QMessageBox::information(dialogParent(), tr("Check for update"),
                                      //: %1 is the version number of this copy.
                                      tr("You're up to date.\n\nMervin PDF %1 is the latest version.")
                                          .arg(QStringLiteral(MERVIN_VERSION_STRING)));
@@ -1267,15 +1267,15 @@ void Updater::reportCloseRefused(CloseResult result) const
 
 QString Updater::closeRefusedText()
 {
-    //: Shown over the Settings window after Check for Updates downloaded an
+    //: Shown over the Settings window after Check for update downloaded an
     //: update, when Mervin could not close to install it or to restart into it,
     //: because an operation such as saving a file was still running or another
     //: dialog was open. A save chosen in the save prompt only starts once Settings
     //: closes, so the user closes Settings first. The download is kept. Settings
-    //: is that window's title, and Check for Updates is its button in Settings >
+    //: is that window's title, and Check for update is its button in Settings >
     //: Update; use their translations.
     return tr("Couldn't close Mervin to complete the update.\n\n"
               "Close Settings and other dialogs and wait for running operations to "
-              "finish. Then choose Check for Updates again.");
+              "finish. Then choose \"Check for update\" again.");
 }
 } // namespace mervin

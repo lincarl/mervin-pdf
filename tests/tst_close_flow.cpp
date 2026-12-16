@@ -1557,7 +1557,7 @@ private slots:
         QVERIFY(window && !relaunch::requested());
     }
 
-    // Checks that Check for Updates, which runs from the modal Settings dialog,
+    // Checks that Check for update, which runs from the modal Settings dialog,
     // hides the windows under it and retains them while a worker starts the
     // installer. Settings must return before its window is deleted.
     void updaterClosesWindowsUnderSettings()

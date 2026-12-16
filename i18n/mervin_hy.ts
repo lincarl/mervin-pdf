@@ -1240,13 +1240,13 @@ Button: starts printing.</extracomment>
         <translation>Ինքնաշխատ թարմացնել գործարկելիս (30 օրը մեկ)</translation>
     </message>
     <message>
-        <source>This copy can&apos;t update itself. Check for Updates shows where to download a new version.</source>
-        <extracomment>Check for Updates is the button below.</extracomment>
-        <translation>Այս պատճենը չի կարող ինքն իրեն թարմացնել: Ստուգեք թարմացումները ցույց են տալիս, թե որտեղից կարելի է ներբեռնել նոր տարբերակը:</translation>
+        <source>This copy can&apos;t update itself. &quot;Check for update&quot; shows where to get a new version.</source>
+        <extracomment>Check for update is the button below.</extracomment>
+        <translation>Այս պատճենը չի կարող ինքն իրեն թարմացնել։ «Փնտրել թարմացում» կոճակը ցույց է տալիս, թե որտեղից կարելի է ներբեռնել նոր տարբերակը։</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
-        <translation>Ստուգեք թարմացումների համար</translation>
+        <source>Check for update</source>
+        <translation>Փնտրել թարմացում</translation>
     </message>
     <message>
         <source>System integration</source>
@@ -4301,8 +4301,8 @@ Continue?</source>
         <translation>Չհաջողվեց կարդալ թարմացումների սերվերի պատասխանը:</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
-        <translation>Ստուգեք թարմացումների համար</translation>
+        <source>Check for update</source>
+        <translation>Փնտրել թարմացում</translation>
     </message>
     <message>
         <source>You&apos;re up to date.
@@ -4393,11 +4393,11 @@ Mervin PDF %1-ը վերջին տարբերակն է:</translation>
     <message>
         <source>Couldn&apos;t close Mervin to complete the update.
 
-Close Settings and other dialogs and wait for running operations to finish. Then choose Check for Updates again.</source>
-        <extracomment>Shown over the Settings window after Check for Updates downloaded an update, when Mervin could not close to install it or to restart into it, because an operation such as saving a file was still running or another dialog was open. A save chosen in the save prompt only starts once Settings closes, so the user closes Settings first. The download is kept. Settings is that window&apos;s title, and Check for Updates is its button in Settings &gt; Update; use their translations.</extracomment>
+Close Settings and other dialogs and wait for running operations to finish. Then choose &quot;Check for update&quot; again.</source>
+        <extracomment>Shown over the Settings window after Check for update downloaded an update, when Mervin could not close to install it or to restart into it, because an operation such as saving a file was still running or another dialog was open. A save chosen in the save prompt only starts once Settings closes, so the user closes Settings first. The download is kept. Settings is that window&apos;s title, and Check for update is its button in Settings &gt; Update; use their translations.</extracomment>
         <translation>Չհաջողվեց փակել Mervin-ը՝ թարմացումն ավարտելու համար։
 
-Փակեք Կարգավորումները և մյուս երկխոսությունները և սպասեք, մինչև ընթացիկ գործողություններն ավարտվեն։ Այնուհետև կրկին ընտրեք «Ստուգեք թարմացումների համար»։</translation>
+Փակեք Կարգավորումները և մյուս երկխոսությունները և սպասեք, մինչև ընթացիկ գործողություններն ավարտվեն։ Այնուհետև կրկին ընտրեք «Փնտրել թարմացում»։</translation>
     </message>
     <message>
         <source>Couldn&apos;t start the installer. It is saved at:

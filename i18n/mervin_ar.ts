@@ -1252,13 +1252,13 @@ Button: starts printing.</extracomment>
         <translation>التحديث تلقائيًا عند بدء التشغيل (كل 30 يومًا)</translation>
     </message>
     <message>
-        <source>This copy can&apos;t update itself. Check for Updates shows where to download a new version.</source>
-        <extracomment>Check for Updates is the button below.</extracomment>
-        <translation>لا يمكن لهذه النسخة تحديث نفسها. يُظهر التحقق من وجود تحديثات مكان تنزيل الإصدار الجديد.</translation>
+        <source>This copy can&apos;t update itself. &quot;Check for update&quot; shows where to get a new version.</source>
+        <extracomment>Check for update is the button below.</extracomment>
+        <translation>لا يمكن لهذه النسخة تحديث نفسها. يوضّح زر «التحقق من وجود تحديث» من أين يمكنك تنزيل إصدار جديد.</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
-        <translation>التحقق من وجود تحديثات</translation>
+        <source>Check for update</source>
+        <translation>التحقق من وجود تحديث</translation>
     </message>
     <message>
         <source>System integration</source>
@@ -4385,8 +4385,8 @@ Continue?</source>
         <translation>تعذرت قراءة رد خادم التحديثات.</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
-        <translation>التحقق من وجود تحديثات</translation>
+        <source>Check for update</source>
+        <translation>التحقق من وجود تحديث</translation>
     </message>
     <message>
         <source>You&apos;re up to date.
@@ -4477,11 +4477,11 @@ Mervin PDF %1 هو أحدث إصدار.</translation>
     <message>
         <source>Couldn&apos;t close Mervin to complete the update.
 
-Close Settings and other dialogs and wait for running operations to finish. Then choose Check for Updates again.</source>
-        <extracomment>Shown over the Settings window after Check for Updates downloaded an update, when Mervin could not close to install it or to restart into it, because an operation such as saving a file was still running or another dialog was open. A save chosen in the save prompt only starts once Settings closes, so the user closes Settings first. The download is kept. Settings is that window&apos;s title, and Check for Updates is its button in Settings &gt; Update; use their translations.</extracomment>
+Close Settings and other dialogs and wait for running operations to finish. Then choose &quot;Check for update&quot; again.</source>
+        <extracomment>Shown over the Settings window after Check for update downloaded an update, when Mervin could not close to install it or to restart into it, because an operation such as saving a file was still running or another dialog was open. A save chosen in the save prompt only starts once Settings closes, so the user closes Settings first. The download is kept. Settings is that window&apos;s title, and Check for update is its button in Settings &gt; Update; use their translations.</extracomment>
         <translation>تعذر إغلاق Mervin لإكمال التحديث.
 
-أغلق الإعدادات ومربعات الحوار الأخرى وانتظر حتى تنتهي العمليات الجارية. ثم اختر «التحقق من وجود تحديثات» مرة أخرى.</translation>
+أغلق الإعدادات ومربعات الحوار الأخرى وانتظر حتى تنتهي العمليات الجارية. ثم اختر «التحقق من وجود تحديث» مرة أخرى.</translation>
     </message>
     <message>
         <source>Couldn&apos;t start the installer. It is saved at:

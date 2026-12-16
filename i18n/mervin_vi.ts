@@ -1237,12 +1237,12 @@ Button: starts printing.</extracomment>
         <translation>Tự động cập nhật khi khởi động (mỗi 30 ngày)</translation>
     </message>
     <message>
-        <source>This copy can&apos;t update itself. Check for Updates shows where to download a new version.</source>
-        <extracomment>Check for Updates is the button below.</extracomment>
-        <translation>Bản sao này không thể tự cập nhật. Kiểm tra Cập nhật hiển thị nơi tải xuống phiên bản mới.</translation>
+        <source>This copy can&apos;t update itself. &quot;Check for update&quot; shows where to get a new version.</source>
+        <extracomment>Check for update is the button below.</extracomment>
+        <translation>Bản sao này không thể tự cập nhật. Nút “Kiểm tra cập nhật” cho biết nơi tải xuống phiên bản mới.</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
+        <source>Check for update</source>
         <translation>Kiểm tra cập nhật</translation>
     </message>
     <message>
@@ -4280,7 +4280,7 @@ Tiếp tục?</translation>
         <translation>Không thể đọc phản hồi từ máy chủ cập nhật.</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
+        <source>Check for update</source>
         <translation>Kiểm tra cập nhật</translation>
     </message>
     <message>
@@ -4372,8 +4372,8 @@ Mervin PDF %1 là phiên bản mới nhất.</translation>
     <message>
         <source>Couldn&apos;t close Mervin to complete the update.
 
-Close Settings and other dialogs and wait for running operations to finish. Then choose Check for Updates again.</source>
-        <extracomment>Shown over the Settings window after Check for Updates downloaded an update, when Mervin could not close to install it or to restart into it, because an operation such as saving a file was still running or another dialog was open. A save chosen in the save prompt only starts once Settings closes, so the user closes Settings first. The download is kept. Settings is that window&apos;s title, and Check for Updates is its button in Settings &gt; Update; use their translations.</extracomment>
+Close Settings and other dialogs and wait for running operations to finish. Then choose &quot;Check for update&quot; again.</source>
+        <extracomment>Shown over the Settings window after Check for update downloaded an update, when Mervin could not close to install it or to restart into it, because an operation such as saving a file was still running or another dialog was open. A save chosen in the save prompt only starts once Settings closes, so the user closes Settings first. The download is kept. Settings is that window&apos;s title, and Check for update is its button in Settings &gt; Update; use their translations.</extracomment>
         <translation>Không thể đóng Mervin để hoàn tất cập nhật.
 
 Hãy đóng Cài đặt và các hộp thoại khác, rồi đợi các thao tác đang chạy hoàn tất. Sau đó chọn lại “Kiểm tra cập nhật”.</translation>

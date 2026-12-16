@@ -1308,7 +1308,7 @@ The relaunch flag is set only after restart approval, before its windows close.
 
 The updater keeps a separate synchronous `tryCloseAllForUpdate` adapter. A running
 user operation, another pending close or an open dialog makes it answer `Busy`
-immediately. The Settings dialog is the exception, because Check for Updates runs
+immediately. The Settings dialog is the exception, because **Check for update** runs
 from it. The windows close under it, and the updater quits in the same call, before
 Settings' event loop can return into a closed window. A dialog that Settings opens
 still counts. A chosen Save starts as the tab's background job after the callback
@@ -1945,7 +1945,7 @@ application start, when automatic updates resume it without downloading it again
 asking the same question. Turning automatic updates off cancels pending automatic
 work as before. Now follows the existing save prompts and close checks, and reports
 installation errors as a manual request. A canceled save keeps the package for
-retry. Manual Check for Updates keeps its existing immediate installation flow.
+retry. **Check for update** keeps its existing immediate installation flow.
 
 AppImage replacement verifies a second staging file beside the destination before
 atomic rename. The detached MSI helper removes its private package and directory

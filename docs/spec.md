@@ -425,7 +425,7 @@ OCR languages takes effect at once. Session
 restore and automatic updates are enabled by default. The Update page shows the
 running version above the update controls. Copies that cannot update
 themselves (portable and development builds) show no automatic-update switch, only
-Check for Updates. General determines the initial window height, capped to the
+**Check for update**. General determines the initial window height, capped to the
 available screen. Pages scroll on smaller screens. Scrolling over number fields
 and closed dropdowns scrolls the page without changing their values. Keyboard
 editing and scrolling an opened dropdown remain available.
@@ -517,9 +517,11 @@ Network access follows an explicit action or the automatic update setting:
   other's packages. Each start of an installed copy deletes its downloaded update
   once that is no longer newer than the copy, such as the one just installed, also
   with automatic updates off.
-  This applies to both Check for Updates and scheduled checks, with no separate
-  install confirmation. The usual save prompts protect unsaved documents, and
-  cancelling a save prompt cancels the restart. Check for Updates finishes over the
+  **Check for update** starts installation without a separate confirmation.
+  After a scheduled check downloads a new update, choose **Now** to install it
+  or **Later** to install it at the next start with automatic updates enabled.
+  The usual save prompts protect unsaved documents, and
+  cancelling a save prompt cancels the restart. **Check for update** finishes over the
   open Settings window. When a running operation, a chosen save or another open
   dialog keeps Mervin from closing, it says so and keeps the download for the next
   attempt. A save chosen in that prompt starts once Settings closes. Operating
@@ -527,7 +529,7 @@ Network access follows an explicit action or the automatic update setting:
   installation tools open the desktop installer and require manual completion and
   restart.
   Turning automatic updates off prevents automatic checks
-  and installation, including a previously downloaded update. Check for Updates
+  and installation, including a previously downloaded update. **Check for update**
   still downloads, installs and restarts when an update exists. Copies that
   cannot update themselves, such as dev builds, offer the release page instead.
 

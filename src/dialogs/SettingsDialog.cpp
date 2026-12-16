@@ -610,7 +610,7 @@ QWidget *SettingsDialog::buildUpdatesPage()
     auto *layout = pageLayout(page);
 
     // With this setting off Mervin never checks or installs on its own.
-    // Check for Updates still downloads, installs and restarts when an update exists.
+    // Check for update still downloads, installs and restarts when an update exists.
     auto *updateBox = groupBox(tr("Update"), page);
     auto *updateLayout = new QVBoxLayout(updateBox);
     //: %1 is the version of the running Mervin PDF app, such as 1.64.10-rc1.
@@ -1249,9 +1249,9 @@ void SettingsDialog::refreshUpdateInfo()
             //: handles update checks and installation; updates are not disabled.
             updateProviderHint_->setText(tr("Microsoft Store manages updates for this app."));
         } else {
-            //: Check for Updates is the button below.
-            updateProviderHint_->setText(tr("This copy can't update itself. Check for Updates "
-                                            "shows where to download a new version."));
+            //: Check for update is the button below.
+            updateProviderHint_->setText(tr("This copy can't update itself. \"Check for update\" "
+                                            "shows where to get a new version."));
         }
     } else
         updateProviderHint_->clear();
@@ -1259,7 +1259,7 @@ void SettingsDialog::refreshUpdateInfo()
         //: Button in Settings > Update for a Microsoft Store installation. Opens
         //: the Microsoft Store app's updates page; does not itself check for updates.
         checkUpdatesButton_->setText(updates_.storeManaged ? tr("Open Microsoft Store")
-                                                         : tr("Check for Updates"));
+                                                         : tr("Check for update"));
         checkUpdatesButton_->setEnabled(updates_.ready);
     }
     if (lastCheckLabel_) {

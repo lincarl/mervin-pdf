@@ -378,7 +378,7 @@ bool MainWindow::canChangeTabs() const
 
 bool MainWindow::canCloseForUpdate() const
 {
-    // Check for Updates runs from the modal Settings dialog, which holds no
+    // Check for update runs from the modal Settings dialog, which holds no
     // document. The update quits in the same call that closes the windows
     // (Updater::handOffToInstaller and Updater::restart), so Settings never
     // returns into a closed window. Any other dialog still waits, including one
