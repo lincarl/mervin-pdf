@@ -1240,13 +1240,13 @@ Button: starts printing.</extracomment>
         <translation>Actualisar automaticamain a l&apos;avertura (mintga 30 dis)</translation>
     </message>
     <message>
-        <source>This copy can&apos;t update itself. Check for Updates shows where to download a new version.</source>
-        <extracomment>Check for Updates is the button below.</extracomment>
-        <translation>Questa copia na po betg s&apos;actualisar sezza. Tschertgar actualisaziuns mussa nua telechargiar ina nova versiun.</translation>
+        <source>This copy can&apos;t update itself. &quot;Check for update&quot; shows where to get a new version.</source>
+        <extracomment>Check for update is the button below.</extracomment>
+        <translation>Questa copia na po betg s&apos;actualisar sezza. Il buttun «Tschertgar in&apos;actualisaziun» mussa nua telechargiar ina nova versiun.</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
-        <translation>Tschertgar actualisaziuns</translation>
+        <source>Check for update</source>
+        <translation>Tschertgar in&apos;actualisaziun</translation>
     </message>
     <message>
         <source>System integration</source>
@@ -4301,8 +4301,8 @@ Cuntinuar?</translation>
         <translation>La resposta dal server d&apos;actualisaziuns n&apos;ha betg pudì vegnir legida.</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
-        <translation>Tschertgar actualisaziuns</translation>
+        <source>Check for update</source>
+        <translation>Tschertgar in&apos;actualisaziun</translation>
     </message>
     <message>
         <source>You&apos;re up to date.
@@ -4393,11 +4393,11 @@ Mervin PDF %1 è la pli nova versiun.</translation>
     <message>
         <source>Couldn&apos;t close Mervin to complete the update.
 
-Close Settings and other dialogs and wait for running operations to finish. Then choose Check for Updates again.</source>
-        <extracomment>Shown over the Settings window after Check for Updates downloaded an update, when Mervin could not close to install it or to restart into it, because an operation such as saving a file was still running or another dialog was open. A save chosen in the save prompt only starts once Settings closes, so the user closes Settings first. The download is kept. Settings is that window&apos;s title, and Check for Updates is its button in Settings &gt; Update; use their translations.</extracomment>
+Close Settings and other dialogs and wait for running operations to finish. Then choose &quot;Check for update&quot; again.</source>
+        <extracomment>Shown over the Settings window after Check for update downloaded an update, when Mervin could not close to install it or to restart into it, because an operation such as saving a file was still running or another dialog was open. A save chosen in the save prompt only starts once Settings closes, so the user closes Settings first. The download is kept. Settings is that window&apos;s title, and Check for update is its button in Settings &gt; Update; use their translations.</extracomment>
         <translation>Impussibel da serrar Mervin per terminar l&apos;actualisaziun.
 
-Serra ils Parameters ed ils auters dialogs e spetga fin che las operaziuns en curs èn terminadas. Lura tscherna anc ina giada «Tschertgar actualisaziuns».</translation>
+Serra ils Parameters ed ils auters dialogs e spetga fin che las operaziuns en curs èn terminadas. Lura tscherna anc ina giada «Tschertgar in&apos;actualisaziun».</translation>
     </message>
     <message>
         <source>Couldn&apos;t start the installer. It is saved at:

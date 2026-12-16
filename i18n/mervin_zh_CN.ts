@@ -1237,12 +1237,12 @@ Button: starts printing.</extracomment>
         <translation>启动时自动更新（每 30 天一次）</translation>
     </message>
     <message>
-        <source>This copy can&apos;t update itself. Check for Updates shows where to download a new version.</source>
-        <extracomment>Check for Updates is the button below.</extracomment>
+        <source>This copy can&apos;t update itself. &quot;Check for update&quot; shows where to get a new version.</source>
+        <extracomment>Check for update is the button below.</extracomment>
         <translation>此副本无法自行更新。“检查更新”会告诉你在哪里下载新版本。</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
+        <source>Check for update</source>
         <translation>检查更新</translation>
     </message>
     <message>
@@ -4280,7 +4280,7 @@ Continue?</source>
         <translation>无法读取更新服务器的响应。</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
+        <source>Check for update</source>
         <translation>检查更新</translation>
     </message>
     <message>
@@ -4372,8 +4372,8 @@ Mervin PDF %1 is the latest version.</source>
     <message>
         <source>Couldn&apos;t close Mervin to complete the update.
 
-Close Settings and other dialogs and wait for running operations to finish. Then choose Check for Updates again.</source>
-        <extracomment>Shown over the Settings window after Check for Updates downloaded an update, when Mervin could not close to install it or to restart into it, because an operation such as saving a file was still running or another dialog was open. A save chosen in the save prompt only starts once Settings closes, so the user closes Settings first. The download is kept. Settings is that window&apos;s title, and Check for Updates is its button in Settings &gt; Update; use their translations.</extracomment>
+Close Settings and other dialogs and wait for running operations to finish. Then choose &quot;Check for update&quot; again.</source>
+        <extracomment>Shown over the Settings window after Check for update downloaded an update, when Mervin could not close to install it or to restart into it, because an operation such as saving a file was still running or another dialog was open. A save chosen in the save prompt only starts once Settings closes, so the user closes Settings first. The download is kept. Settings is that window&apos;s title, and Check for update is its button in Settings &gt; Update; use their translations.</extracomment>
         <translation>无法关闭 Mervin 以完成更新。
 
 请关闭“设置”和其他对话框，并等待正在进行的操作完成。然后再次选择“检查更新”。</translation>

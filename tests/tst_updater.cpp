@@ -1237,14 +1237,14 @@ void TestUpdater::pendingUpdateOfThisKindOnly_data()
     QTest::newRow("own from an older version, start") << appImage << appImage << true << false;
     QTest::newRow("deb, start") << appImage << deb << false << false;
     QTest::newRow("deb from an older version, start") << appImage << deb << true << false;
-    QTest::newRow("deb, Check for Updates") << appImage << deb << false << true;
-    QTest::newRow("deb from an older version, Check for Updates") << appImage << deb << true << true;
+    QTest::newRow("deb, Check for update") << appImage << deb << false << true;
+    QTest::newRow("deb from an older version, Check for update") << appImage << deb << true << true;
     // The reverse, where the .deb install finds the AppImage's download.
     QTest::newRow("deb copy, own, start") << deb << deb << false << false;
     QTest::newRow("deb copy, AppImage, start") << deb << appImage << false << false;
     QTest::newRow("deb copy, AppImage from an older version, start")
         << deb << appImage << true << false;
-    QTest::newRow("deb copy, AppImage from an older version, Check for Updates")
+    QTest::newRow("deb copy, AppImage from an older version, Check for update")
         << deb << appImage << true << true;
 }
 

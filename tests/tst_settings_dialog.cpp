@@ -1103,7 +1103,7 @@ void TstSettingsDialog::updateControlsFollowTheUpdater()
         auto *automatic = checkBox(&dialog, QStringLiteral("Update automatically at start (every 30 days)"));
         auto *stack = dialog.findChild<QStackedWidget *>();
         QVERIFY(button && automatic && stack);
-        QCOMPARE(button->text(), QStringLiteral("Check for Updates"));
+        QCOMPARE(button->text(), QStringLiteral("Check for update"));
         QVERIFY(stack->currentWidget()->isAncestorOf(button));
         QVERIFY(stack->currentWidget()->isAncestorOf(automatic));
         dialog.showPage(Page::General);
@@ -1198,7 +1198,7 @@ void TstSettingsDialog::updateDetectionRefreshesAnOpenDialog()
         QVERIFY(button->isEnabled());
         QCOMPARE(automatic->isHidden(), store);
         QCOMPARE(button->text(), store ? QStringLiteral("Open Microsoft Store")
-                                       : QStringLiteral("Check for Updates"));
+                                       : QStringLiteral("Check for update"));
         QCOMPARE(author->text(), QStringLiteral("Unsaved author"));
         QVERIFY(dialog.hasPendingChanges());
         button->click();

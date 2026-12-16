@@ -1243,13 +1243,13 @@ Button: starts printing.</extracomment>
         <translation>Automatski ažuriraj pri pokretanju (svakih 30 dana)</translation>
     </message>
     <message>
-        <source>This copy can&apos;t update itself. Check for Updates shows where to download a new version.</source>
-        <extracomment>Check for Updates is the button below.</extracomment>
-        <translation>Ova kopija ne može sama da se ažurira. Provjeri ažuriranja pokazuje odakle da preuzmete novu verziju.</translation>
+        <source>This copy can&apos;t update itself. &quot;Check for update&quot; shows where to get a new version.</source>
+        <extracomment>Check for update is the button below.</extracomment>
+        <translation>Ova kopija ne može sama da se ažurira. Dugme „Provjeri ima li ažuriranja“ pokazuje odakle da preuzmete novu verziju.</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
-        <translation>Provjeri ažuriranja</translation>
+        <source>Check for update</source>
+        <translation>Provjeri ima li ažuriranja</translation>
     </message>
     <message>
         <source>System integration</source>
@@ -4322,8 +4322,8 @@ Nastaviti?</translation>
         <translation>Odgovor servera za ažuriranja nije mogao da se pročita.</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
-        <translation>Provjeri ažuriranja</translation>
+        <source>Check for update</source>
+        <translation>Provjeri ima li ažuriranja</translation>
     </message>
     <message>
         <source>You&apos;re up to date.
@@ -4414,11 +4414,11 @@ Mervin PDF %1 je najnovija verzija.</translation>
     <message>
         <source>Couldn&apos;t close Mervin to complete the update.
 
-Close Settings and other dialogs and wait for running operations to finish. Then choose Check for Updates again.</source>
-        <extracomment>Shown over the Settings window after Check for Updates downloaded an update, when Mervin could not close to install it or to restart into it, because an operation such as saving a file was still running or another dialog was open. A save chosen in the save prompt only starts once Settings closes, so the user closes Settings first. The download is kept. Settings is that window&apos;s title, and Check for Updates is its button in Settings &gt; Update; use their translations.</extracomment>
+Close Settings and other dialogs and wait for running operations to finish. Then choose &quot;Check for update&quot; again.</source>
+        <extracomment>Shown over the Settings window after Check for update downloaded an update, when Mervin could not close to install it or to restart into it, because an operation such as saving a file was still running or another dialog was open. A save chosen in the save prompt only starts once Settings closes, so the user closes Settings first. The download is kept. Settings is that window&apos;s title, and Check for update is its button in Settings &gt; Update; use their translations.</extracomment>
         <translation>Mervin nije mogao da se zatvori kako bi se dovršilo ažuriranje.
 
-Zatvorite Podešavanja i ostale dijaloge i sačekajte da se operacije u toku završe. Zatim ponovo izaberite „Provjeri ažuriranja“.</translation>
+Zatvorite Podešavanja i ostale dijaloge i sačekajte da se operacije u toku završe. Zatim ponovo izaberite „Provjeri ima li ažuriranja“.</translation>
     </message>
     <message>
         <source>Couldn&apos;t start the installer. It is saved at:

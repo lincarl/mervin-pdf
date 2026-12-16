@@ -114,7 +114,7 @@ private:
     void updateAccentSwatch();   // repaint the swatch button to the current accent
     void refreshAnnotSwatches(); // re-check the default-highlight swatch row
     void refreshNavIcons();      // tint the menu icons for the current palette
-    void refreshLastCheck();     // "Last checked ..." under Check for Updates
+    void refreshLastCheck();
     void refreshUpdateInfo();    // provider controls, including pending detection
     std::optional<int> unloadMinutes() const; // validates the numeric duration unless Never is checked
     void refreshUnloadHint();

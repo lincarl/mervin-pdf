@@ -48,7 +48,7 @@ Mervin makes network requests for the following functions.
   installer updater.
 - Installations distributed outside Microsoft Store can check GitHub Releases
   for updates and download an installer. Automatic checks follow the application
-  update setting. Manual checks follow your Check for Updates action.
+  update setting. To check manually, select **Check for update**.
 
 Websites and download providers receive the request, your network IP address,
 and request headers. The requested address identifies the document, language

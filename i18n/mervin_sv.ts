@@ -1240,13 +1240,13 @@ Button: starts printing.</extracomment>
         <translation>Uppdatera automatiskt vid start (var 30:e dag)</translation>
     </message>
     <message>
-        <source>This copy can&apos;t update itself. Check for Updates shows where to download a new version.</source>
-        <extracomment>Check for Updates is the button below.</extracomment>
-        <translation>Den här kopian kan inte uppdatera sig själv. Knappen Sök efter uppdateringar visar var du kan ladda ned en ny version.</translation>
+        <source>This copy can&apos;t update itself. &quot;Check for update&quot; shows where to get a new version.</source>
+        <extracomment>Check for update is the button below.</extracomment>
+        <translation>Den här kopian kan inte uppdatera sig själv. Knappen ”Sök efter en uppdatering” visar var du kan ladda ned en ny version.</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
-        <translation>Sök efter uppdateringar</translation>
+        <source>Check for update</source>
+        <translation>Sök efter en uppdatering</translation>
     </message>
     <message>
         <source>System integration</source>
@@ -4301,8 +4301,8 @@ Vill du fortsätta?</translation>
         <translation>Det gick inte att läsa uppdateringsserverns svar.</translation>
     </message>
     <message>
-        <source>Check for Updates</source>
-        <translation>Sök efter uppdateringar</translation>
+        <source>Check for update</source>
+        <translation>Sök efter en uppdatering</translation>
     </message>
     <message>
         <source>You&apos;re up to date.
@@ -4393,11 +4393,11 @@ Mervin PDF %1 är den senaste versionen.</translation>
     <message>
         <source>Couldn&apos;t close Mervin to complete the update.
 
-Close Settings and other dialogs and wait for running operations to finish. Then choose Check for Updates again.</source>
-        <extracomment>Shown over the Settings window after Check for Updates downloaded an update, when Mervin could not close to install it or to restart into it, because an operation such as saving a file was still running or another dialog was open. A save chosen in the save prompt only starts once Settings closes, so the user closes Settings first. The download is kept. Settings is that window&apos;s title, and Check for Updates is its button in Settings &gt; Update; use their translations.</extracomment>
+Close Settings and other dialogs and wait for running operations to finish. Then choose &quot;Check for update&quot; again.</source>
+        <extracomment>Shown over the Settings window after Check for update downloaded an update, when Mervin could not close to install it or to restart into it, because an operation such as saving a file was still running or another dialog was open. A save chosen in the save prompt only starts once Settings closes, so the user closes Settings first. The download is kept. Settings is that window&apos;s title, and Check for update is its button in Settings &gt; Update; use their translations.</extracomment>
         <translation>Det gick inte att stänga Mervin för att slutföra uppdateringen.
 
-Stäng Inställningar och andra dialogrutor och vänta tills pågående åtgärder är klara. Välj sedan ”Sök efter uppdateringar” igen.</translation>
+Stäng Inställningar och andra dialogrutor och vänta tills pågående åtgärder är klara. Välj sedan ”Sök efter en uppdatering” igen.</translation>
     </message>
     <message>
         <source>Couldn&apos;t start the installer. It is saved at:
