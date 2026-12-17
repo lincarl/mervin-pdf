@@ -1,3 +1,4 @@
+#include "benchmark_scroll.h"
 #include "benchmark_search.h"
 #include "config/ConfigPaths.h"
 #include "recent/PathKey.h"
@@ -16,6 +17,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QScopeGuard>
+#include <QScrollBar>
 #include <QSystemTrayIcon>
 #include <QTabBar>
 #include <QTabWidget>
@@ -79,7 +81,8 @@ private:
                 || !tab->viewer()->isVisible() || tab->window()->isMinimized())
                 return;
             const auto stats = tab->viewer()->paintStats();
-            if (stats.fresh > 0 && !stats.blank && !stats.preview) {
+            if (stats.fresh > 0 && !stats.blank && !stats.preview && !stats.eased
+                && !tab->viewer()->zoomEaseActive()) {
                 paintedNs_ = endNs;
                 page_ = tab;
                 quit();
@@ -94,10 +97,64 @@ private:
     qint64 paintedNs_ = 0;
 };
 
+QJsonValue jumpAcrossDocument(MainWindow &window, const QString &path, mervin::ViewerWidget &viewer)
+{
+    const int last = viewer.pageCount() - 1;
+    if (last == 0)
+        return QJsonObject{{"unsupported", "Requires two pages"}};
+    auto *scroll = viewer.verticalScrollBar();
+    if (scroll->maximum() == 0)
+        return QJsonObject{{"unsupported", "All pages fit in the viewport"}};
+
+    const auto goTo = [&](int page) {
+        const qint64 startNs = nowNs();
+        viewer.goToPage(page);
+        const double ms = FirstFrame(window, path).wait(startNs);
+        if (viewer.currentPage() != page)
+            throw std::runtime_error("Page jump did not reach the requested page");
+        return ms;
+    };
+    const int target = viewer.currentPage() <= last / 2 ? last : 0;
+    goTo(last - target);
+    const int before = scroll->value();
+    const double ms = goTo(target);
+    const int after = scroll->value();
+    if (before == after && after == scroll->maximum()) {
+        const auto anchor = viewer.scrollAnchor();
+        if (anchor.page == 0 && anchor.fracY <= 0)
+            return QJsonObject{{"unsupported", "Page endpoints share a scroll position"}};
+    }
+    if (target == last ? after <= before : after >= before)
+        throw std::runtime_error("Page jump did not move the viewport to the opposite end");
+    return ms;
+}
+
+QJsonObject benchmarkViewer(MainWindow &window, const QString &path, qint64 startNs)
+{
+    FirstFrame opened(window, path);
+    opened.wait(startNs);
+    auto &viewer = *opened.page().viewer();
+    QJsonObject result{{"pages", viewer.pageCount()}};
+    const double scale = viewer.scale();
+    if (qFuzzyCompare(scale, viewer.maximumScale())) {
+        result["zoom_ms"] = QJsonObject{{"unsupported", "Already at maximum zoom"}};
+    } else {
+        const qint64 zoomStartNs = nowNs();
+        viewer.zoomIn();
+        if (viewer.scale() <= scale)
+            throw std::runtime_error("Zoom In did not increase the scale");
+        result["zoom_ms"] = FirstFrame(window, path).wait(zoomStartNs);
+    }
+    result["scroll"] = benchmarkScroll(viewer);
+    result["jump_ms"] = jumpAcrossDocument(window, path, viewer);
+    return result;
+}
+
 QJsonObject switchTabs(MainWindow &window, const QStringList &paths)
 {
     auto *bar = window.findChild<QTabBar *>(QStringLiteral("docTabBar"));
-    if (!bar || !bar->isVisible() || bar->count() != paths.size())
+    auto *tabs = window.findChild<QTabWidget *>();
+    if (!tabs || !bar || !bar->isVisible() || bar->count() != paths.size())
         throw std::runtime_error("Expected one visible tab per PDF");
     const auto select = [&](int index) {
         if (bar->currentIndex() == index)
@@ -112,7 +169,16 @@ QJsonObject switchTabs(MainWindow &window, const QStringList &paths)
     QJsonArray times;
     for (int i = 0; i < paths.size(); ++i)
         times.append(select(i));
-    return {{"switch_ms", times}};
+    QJsonArray resumes;
+    for (int i = 0; i < paths.size(); ++i) {
+        const QPointer<mervin::TabPage> tab = qobject_cast<mervin::TabPage *>(tabs->widget(i));
+        if (!tab || tabs->currentIndex() == i || !tab->isUsable() || tab->hasUnsavedEdits())
+            throw std::runtime_error("Expected a clean, inactive document before unloading");
+        if (!tab->suspend() || !tab || !tab->isSuspended())
+            throw std::runtime_error("Could not unload the inactive document");
+        resumes.append(select(i));
+    }
+    return {{"switch_ms", times}, {"resume_ms", resumes}};
 }
 
 QJsonObject openFromTray(MainWindow &window, const QString &path)
@@ -155,6 +221,8 @@ QJsonObject run(MainWindow &window, const QJsonObject &request, qint64 startNs)
         paths.append(path.toString());
     if (scenario == "recent" && window.tabCount() == 0)
         return benchmarkRecent(window, paths, query);
+    if (scenario == "viewer" && paths.size() == 1)
+        return benchmarkViewer(window, paths.first(), startNs);
     if (scenario == "open" && paths.size() == 1) {
         FirstFrame frame(window, paths.first());
         const double ms = frame.wait(startNs);

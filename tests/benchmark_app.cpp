@@ -87,7 +87,7 @@ static QJsonObject runWorker(const QString &scenario, const QStringList &paths, 
     write("request.json", QJsonDocument(request).toJson());
 
     QStringList args{"--profile", profile.path(), "--language", "en"};
-    if (scenario == "open" || scenario == "switch")
+    if (scenario == "open" || scenario == "viewer" || scenario == "switch")
         args += paths;
     else if (scenario == "tray")
         args += paths.first();
@@ -124,27 +124,27 @@ static QJsonObject runWorker(const QString &scenario, const QStringList &paths, 
 }
 
 struct Measurements {
-    QJsonObject counts;
+    QJsonObject fixed;
     QMap<QString, QList<double>> samples;
 
-    void time(const QString &key, const QJsonValue &value)
+    void sample(const QString &key, const QJsonValue &value)
     {
-        const double ms = value.toDouble(-1);
-        if (ms < 0)
-            throw std::runtime_error(("Invalid timing for " + key).toStdString());
-        samples[key].append(ms);
+        const double number = value.toDouble(-1);
+        if (number < 0)
+            throw std::runtime_error(("Invalid sample for " + key).toStdString());
+        samples[key].append(number);
     }
 
-    void count(const QString &key, const QJsonValue &value)
+    void count(const QString &key, const QJsonValue &value, int minimum = 0)
     {
-        if (value.toInt(-1) < 0 || (counts.contains(key) && counts.value(key) != value))
+        if (value.toInt(-1) < minimum || (fixed.contains(key) && fixed.value(key) != value))
             throw std::runtime_error(("Invalid or inconsistent " + key).toStdString());
-        counts.insert(key, value);
+        fixed.insert(key, value);
     }
 
     QJsonObject report() const
     {
-        auto result = counts;
+        auto result = fixed;
         for (const auto &[key, times] : samples.asKeyValueRange()) {
             QJsonArray ordered;
             for (double ms : times)
@@ -159,13 +159,58 @@ struct Measurements {
     }
 };
 
+struct DocumentMeasurements {
+    Measurements document, scroll;
+
+    void addViewer(const QJsonObject &result, int run)
+    {
+        document.count("pages", result.value("pages"), 1);
+        const auto available = [&](const QString &key) {
+            const auto object = result.value(key).toObject();
+            if (object.contains("unsupported")) {
+                if (object.size() != 1 || object.value("unsupported").toString().trimmed().isEmpty()
+                    || (run > 0 && document.fixed.value(key) != object))
+                    throw std::runtime_error(("Invalid or inconsistent reason for " + key).toStdString());
+                document.fixed.insert(key, object);
+                return false;
+            }
+            if (document.fixed.contains(key))
+                throw std::runtime_error(("Inconsistent availability of " + key).toStdString());
+            return true;
+        };
+        for (const char *key : {"zoom_ms", "jump_ms"})
+            if (available(key))
+                document.sample(key, result.value(key));
+        if (!available("scroll"))
+            return;
+
+        const auto data = result.value("scroll").toObject();
+        const int frames = data.value("frames").toInt(-1);
+        const int blank = data.value("blank_frames").toInt(-1);
+        if (frames < 1 || blank < 0 || blank > frames || data.value("distance_px").toInt(-1) < 1
+            || data.value("p95_frame_ms").toDouble() > data.value("max_frame_ms").toDouble())
+            throw std::runtime_error("Invalid scrolling measurements");
+        for (const char *key : {"p95_frame_ms", "max_frame_ms", "settle_ms", "frames",
+                                "blank_frames", "distance_px"})
+            scroll.sample(key, data.value(key));
+    }
+
+    QJsonObject report() const
+    {
+        auto file = document.report();
+        if (!scroll.samples.isEmpty())
+            file["scroll"] = scroll.report();
+        return file;
+    }
+};
+
 static QJsonObject benchmark(const QStringList &arguments, const QString &query, int runs)
 {
     const auto paths = inputFiles(arguments);
     const bool checkExamples = arguments.isEmpty() && query == defaultQuery;
     if (checkExamples && paths.size() != std::ssize(examples))
         throw std::runtime_error("Expected one PDF per generated example");
-    QList<Measurements> documents(paths.size());
+    QList<DocumentMeasurements> documents(paths.size());
     Measurements recent, tray;
     const QJsonObject needTwo{{"unsupported", "Requires two PDFs"}};
     const QJsonObject noTray{{"unsupported", "No system tray"}};
@@ -174,31 +219,35 @@ static QJsonObject benchmark(const QStringList &arguments, const QString &query,
         for (qsizetype i = 0; i < paths.size(); ++i) {
             const auto result = runWorker("open", {paths[i]}, query);
             for (const char *key : {"cold_open_ms", "find_ms", "find_repeat_ms"})
-                documents[i].time(key, result.value(key));
-            documents[i].count("matches", result.value("matches"));
+                documents[i].document.sample(key, result.value(key));
+            documents[i].document.count("matches", result.value("matches"));
             if (checkExamples && result.value("matches").toInt() != examples[i].matches)
                 throw std::runtime_error(QString("Expected %1 Find matches in %2, got %3")
                     .arg(examples[i].matches).arg(examples[i].name).arg(result.value("matches").toInt())
                     .toStdString());
+            documents[i].addViewer(runWorker("viewer", {paths[i]}, query), run);
         }
         if (paths.size() >= 2) {
-            const auto switches = runWorker("switch", paths, query).value("switch_ms").toArray();
-            if (switches.size() != paths.size())
-                throw std::runtime_error("Expected one switch time per document");
-            for (qsizetype i = 0; i < paths.size(); ++i)
-                documents[i].time("switch_ms", switches.at(i));
+            const auto switches = runWorker("switch", paths, query);
+            for (const char *key : {"switch_ms", "resume_ms"}) {
+                const auto times = switches.value(key).toArray();
+                if (times.size() != paths.size())
+                    throw std::runtime_error("Expected one tab timing per document");
+                for (qsizetype i = 0; i < paths.size(); ++i)
+                    documents[i].document.sample(key, times.at(i));
+            }
 
             const auto result = runWorker("tray", paths.first(2), query);
             if (run > 0 && trayAvailable != (result != noTray))
                 throw std::runtime_error("System tray availability changed between runs");
             trayAvailable = result != noTray;
             if (trayAvailable)
-                tray.time("tray_open_ms", result.value("tray_open_ms"));
+                tray.sample("tray_open_ms", result.value("tray_open_ms"));
         }
         const auto result = runWorker("recent", paths, query);
         for (const char *key : {"recent_names_ms", "recent_contents_ms", "recent_all_ms",
                                 "recent_contents_scan_ms", "recent_all_scan_ms"})
-            recent.time(key, result.value(key));
+            recent.sample(key, result.value(key));
         for (const char *key : {"name_matches", "content_matches", "all_matches"})
             recent.count(key, result.value(key));
         if (checkExamples && (result.value("name_matches") != 1 || result.value("content_matches") != 4
@@ -211,8 +260,10 @@ static QJsonObject benchmark(const QStringList &arguments, const QString &query,
         auto file = documents[i].report();
         file["file"] = QFileInfo(paths[i]).fileName();
         file["sha256"] = fileHash(paths[i]);
-        if (paths.size() < 2)
+        if (paths.size() < 2) {
             file["switch_ms"] = needTwo;
+            file["resume_ms"] = needTwo;
+        }
         files.append(file);
     }
     auto report = tray.report();

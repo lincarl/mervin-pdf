@@ -576,27 +576,49 @@ top-level `*.pdf` files in name order. Duplicate paths are used once. Choose
 files that open without a password or other prompts.
 
 Each scenario starts a fresh process with a temporary profile and updates disabled.
+The benchmark observes the viewer's paints. It cannot measure when the monitor
+displays them.
 
 - `cold_open_ms` runs from launching a benchmark build of the application to a
   visible, freshly rendered page. It excludes process exit. The operating system's
   file cache stays intact.
-- `switch_ms` measures switching to each tab after visiting all tabs once.
-  `tray_open_ms` measures launching Mervin PDF with the second file while the
-  first is open in the system tray. Both end at a freshly rendered page. They
-  require two files. Tray timing also requires a system tray.
+- After visiting every tab once, `switch_ms` measures the time from selecting
+  each tab to a sharp view. The benchmark then explicitly unloads each inactive,
+  unmodified tab before selecting it again. `resume_ms` measures selection
+  through reload and a sharp view, excluding the unload and the usual inactivity
+  wait. Both need two files.
+- `tray_open_ms` measures launching Mervin PDF with the second file while the
+  first is open in the system tray, until the second file is freshly rendered.
+  It requires two files and a system tray.
+- In a separate process for each PDF, `zoom_ms` measures one zoom-in command
+  until the view is sharp. The benchmark then scrolls and jumps between the
+  ends of the document. `jump_ms` runs from the page command to a sharp view
+  at the destination.
+- `scroll` moves up to three view heights over 960 ms, updating the scrollbar
+  about every 16 ms. `frames` counts the first paint at each changed position.
+  `blank_frames` counts paints where at least one visible page has neither an
+  image nor a preview.
+  `p95_frame_ms` and `max_frame_ms` give the 95th percentile and longest gap
+  between these paints, including the wait for the first paint. `settle_ms` runs
+  from the final scrollbar change to a sharp view. `distance_px` is the distance
+  in logical pixels.
 - `find_ms` and `find_repeat_ms` measure opening Find with the query already
   supplied until the match count arrives, first and again in the same tab.
   They exclude typing and waiting for the results to repaint.
-- Recent searches use the supplied files as the history. Names measures filtering
-  by filename. Contents and All include the 400 ms pause after setting the query.
-  Their `_scan_ms` values start when the content scan is requested. All skips
-  files already matched by name.
+- Recent searches use the supplied files as the history. Names filters by
+  filename. For content search performance, compare `recent_contents_scan_ms`
+  and `recent_all_scan_ms`, measured from the scan request to completion.
+  All skips files already matched by name. The end-to-end times
+  `recent_contents_ms` and `recent_all_ms` include the intentional 400 ms
+  pause that lets the user finish typing before a scan starts.
 
 Standard output is JSON with the platform, architecture, Qt version, build type,
-query, run count, filenames, SHA-256 hashes and match counts. Each timing contains
-the samples in run order and the median in milliseconds, or an `unsupported`
-reason. Find counts occurrences and Recent counts files. Failures, timeouts and
-inconsistent counts stop the run. With the generated PDFs and default query,
+query, run count, filenames, SHA-256 hashes, page counts and match counts.
+Timings and scroll measurements include samples in run order and their median.
+An `unsupported` reason replaces an unavailable measurement, such as a page jump
+in a one-page PDF. Find counts occurrences and Recent counts files. Failures,
+timeouts and inconsistent page or match counts stop the run.
+With the generated PDFs and default query,
 the benchmark also checks the known Find count for each PDF and expects Recent
 to match one file by name, four by content and five overall.
 There are no speed thresholds. Compare reports
