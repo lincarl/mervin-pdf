@@ -53,6 +53,7 @@ private slots:
     void pageModeChangeKeepsTheImage();
     void rotationShowsBlankPaper();   // control: the pre-change behaviour
     void pageThemeShowsBlankPaper();  // control
+    void scrollPastCachedTileCountsBlankPaper();
     void newDocumentDropsTheOldTiles();
     void stepZoomHoldsTheViewportCentre();
     void fitModeHoldsTheVerticalCentre();
@@ -492,6 +493,27 @@ void TstViewerPreview::pageThemeShowsBlankPaper()
 
     viewer_->setPageTheme(PageTheme::Light);
     QVERIFY(settle());
+}
+
+void TstViewerPreview::scrollPastCachedTileCountsBlankPaper()
+{
+    const auto restore = qScopeGuard([&] { viewer_->setZoomMode(ViewerWidget::ZoomMode::FitWidth); });
+    viewer_->setScale(8.0);
+    auto *bar = viewer_->verticalScrollBar();
+    bar->setValue(bar->minimum());
+    QVERIFY(settle());
+    const int page = viewer_->currentPage();
+    QVERIFY(bar->maximum() > 2 * viewer_->viewport()->height());
+
+    bar->setValue(bar->maximum());
+    const QImage after = frame();
+    QCOMPARE(viewer_->currentPage(), page);
+    QCOMPARE(centreInk(after), 0);
+    QCOMPARE(viewer_->paintStats().blank, 1);
+    QCOMPARE(viewer_->paintStats().preview, 0);
+
+    QVERIFY(settle());
+    QVERIFY(centreInk(frame().scaled(viewer_->viewport()->size())) > 0);
 }
 
 void TstViewerPreview::newDocumentDropsTheOldTiles()
