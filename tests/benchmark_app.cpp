@@ -1,0 +1,257 @@
+#include "recent/PathKey.h"
+
+#include <QCommandLineParser>
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDeadlineTimer>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMap>
+#include <QProcess>
+#include <QSet>
+#include <QSysInfo>
+#include <QTemporaryDir>
+#include <algorithm>
+#include <cstdio>
+#include <iterator>
+#include <numeric>
+#include <stdexcept>
+
+struct Example {
+    const char *name;
+    int matches;
+};
+
+static constexpr auto defaultQuery = "an";
+static constexpr Example examples[] = {
+    {"long.pdf", 10000}, {"images.pdf", 12}, {"scan.pdf", 0},
+    {"schematic.pdf", 20}, {"drawing.pdf", 0}, {"form_comment.pdf", 4}
+};
+
+static QStringList inputFiles(QStringList arguments)
+{
+    if (arguments.isEmpty()) {
+        const QDir fixtures(MERVIN_FIXTURES_DIR);
+        for (const auto &example : examples)
+            arguments.append(fixtures.filePath(example.name));
+    }
+
+    QSet<QString> seen;
+    QStringList paths;
+    for (const auto &argument : arguments) {
+        const QFileInfo input(argument);
+        const QFileInfoList files = input.isDir()
+            ? QDir(argument).entryInfoList({"*.pdf"}, QDir::Files, QDir::Name)
+            : QFileInfoList{input};
+        if (files.isEmpty())
+            throw std::runtime_error(("No PDFs in " + argument).toStdString());
+        for (const auto &file : files) {
+            const auto path = file.canonicalFilePath();
+            if (path.isEmpty() || !file.isFile() || !file.isReadable())
+                throw std::runtime_error(("Cannot read " + file.filePath()).toStdString());
+            const auto key = mervin::normalizePathKey(path);
+            if (!seen.contains(key)) {
+                paths.append(path);
+                seen.insert(key);
+            }
+        }
+    }
+    return paths;
+}
+
+static QString fileHash(const QString &path)
+{
+    QFile file(path);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file))
+        throw std::runtime_error(("Cannot hash " + path).toStdString());
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+static QJsonObject runWorker(const QString &scenario, const QStringList &paths, const QString &query)
+{
+    QTemporaryDir profile;
+    if (!profile.isValid())
+        throw std::runtime_error(profile.errorString().toStdString());
+    const auto write = [&](const QString &name, const QByteArray &data) {
+        QFile file(profile.filePath(name));
+        if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.flush())
+            throw std::runtime_error(("Cannot write " + name + ": " + file.errorString()).toStdString());
+    };
+    write("config.toml", "auto_update = false\nclose_to_tray = true\nui_language = \"en\"\n");
+    const QJsonObject request{{"scenario", scenario}, {"paths", QJsonArray::fromStringList(paths)},
+                              {"query", query}};
+    write("request.json", QJsonDocument(request).toJson());
+
+    QStringList args{"--profile", profile.path(), "--language", "en"};
+    if (scenario == "open" || scenario == "switch")
+        args += paths;
+    else if (scenario == "tray")
+        args += paths.first();
+
+    QProcess worker;
+    worker.setProgram(MERVIN_BENCHMARK_DESKTOP);
+    worker.setArguments(args);
+    worker.setProcessChannelMode(QProcess::MergedChannels);
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("MERVIN_BENCHMARK_START_NS",
+               QString::number(QDeadlineTimer::current(Qt::PreciseTimer).deadlineNSecs()));
+    worker.setProcessEnvironment(env);
+    worker.start();
+    const auto failure = [&](const QString &reason) {
+        return std::runtime_error(QString("%1 (%2): %3\n%4")
+            .arg(scenario, QFileInfo(paths.first()).fileName(), reason,
+                 QString::fromLocal8Bit(worker.readAll())).toStdString());
+    };
+    if (!worker.waitForFinished(300000)) {
+        const QString error = worker.errorString();
+        worker.kill();
+        worker.waitForFinished();
+        throw failure(error);
+    }
+    if (worker.exitStatus() != QProcess::NormalExit || worker.exitCode() != 0)
+        throw failure(QString("Worker exited with code %1").arg(worker.exitCode()));
+    QFile file(profile.filePath("result.json"));
+    if (!file.open(QIODevice::ReadOnly))
+        throw failure("Worker produced no result");
+    const auto result = QJsonDocument::fromJson(file.readAll()).object();
+    if (result.isEmpty())
+        throw failure("Invalid worker result");
+    return result;
+}
+
+struct Measurements {
+    QJsonObject counts;
+    QMap<QString, QList<double>> samples;
+
+    void time(const QString &key, const QJsonValue &value)
+    {
+        const double ms = value.toDouble(-1);
+        if (ms < 0)
+            throw std::runtime_error(("Invalid timing for " + key).toStdString());
+        samples[key].append(ms);
+    }
+
+    void count(const QString &key, const QJsonValue &value)
+    {
+        if (value.toInt(-1) < 0 || (counts.contains(key) && counts.value(key) != value))
+            throw std::runtime_error(("Invalid or inconsistent " + key).toStdString());
+        counts.insert(key, value);
+    }
+
+    QJsonObject report() const
+    {
+        auto result = counts;
+        for (const auto &[key, times] : samples.asKeyValueRange()) {
+            QJsonArray ordered;
+            for (double ms : times)
+                ordered.append(ms);
+            auto sorted = times;
+            std::sort(sorted.begin(), sorted.end());
+            const auto n = sorted.size();
+            const double median = std::midpoint(sorted[(n - 1) / 2], sorted[n / 2]);
+            result[key] = QJsonObject{{"samples", ordered}, {"median", median}};
+        }
+        return result;
+    }
+};
+
+static QJsonObject benchmark(const QStringList &arguments, const QString &query, int runs)
+{
+    const auto paths = inputFiles(arguments);
+    const bool checkExamples = arguments.isEmpty() && query == defaultQuery;
+    if (checkExamples && paths.size() != std::ssize(examples))
+        throw std::runtime_error("Expected one PDF per generated example");
+    QList<Measurements> documents(paths.size());
+    Measurements recent, tray;
+    const QJsonObject needTwo{{"unsupported", "Requires two PDFs"}};
+    const QJsonObject noTray{{"unsupported", "No system tray"}};
+    bool trayAvailable = false;
+    for (int run = 0; run < runs; ++run) {
+        for (qsizetype i = 0; i < paths.size(); ++i) {
+            const auto result = runWorker("open", {paths[i]}, query);
+            for (const char *key : {"cold_open_ms", "find_ms", "find_repeat_ms"})
+                documents[i].time(key, result.value(key));
+            documents[i].count("matches", result.value("matches"));
+            if (checkExamples && result.value("matches").toInt() != examples[i].matches)
+                throw std::runtime_error(QString("Expected %1 Find matches in %2, got %3")
+                    .arg(examples[i].matches).arg(examples[i].name).arg(result.value("matches").toInt())
+                    .toStdString());
+        }
+        if (paths.size() >= 2) {
+            const auto switches = runWorker("switch", paths, query).value("switch_ms").toArray();
+            if (switches.size() != paths.size())
+                throw std::runtime_error("Expected one switch time per document");
+            for (qsizetype i = 0; i < paths.size(); ++i)
+                documents[i].time("switch_ms", switches.at(i));
+
+            const auto result = runWorker("tray", paths.first(2), query);
+            if (run > 0 && trayAvailable != (result != noTray))
+                throw std::runtime_error("System tray availability changed between runs");
+            trayAvailable = result != noTray;
+            if (trayAvailable)
+                tray.time("tray_open_ms", result.value("tray_open_ms"));
+        }
+        const auto result = runWorker("recent", paths, query);
+        for (const char *key : {"recent_names_ms", "recent_contents_ms", "recent_all_ms",
+                                "recent_contents_scan_ms", "recent_all_scan_ms"})
+            recent.time(key, result.value(key));
+        for (const char *key : {"name_matches", "content_matches", "all_matches"})
+            recent.count(key, result.value(key));
+        if (checkExamples && (result.value("name_matches") != 1 || result.value("content_matches") != 4
+                              || result.value("all_matches") != 5))
+            throw std::runtime_error("Expected 1 name, 4 content and 5 combined matches in Recent");
+    }
+
+    QJsonArray files;
+    for (qsizetype i = 0; i < paths.size(); ++i) {
+        auto file = documents[i].report();
+        file["file"] = QFileInfo(paths[i]).fileName();
+        file["sha256"] = fileHash(paths[i]);
+        if (paths.size() < 2)
+            file["switch_ms"] = needTwo;
+        files.append(file);
+    }
+    auto report = tray.report();
+    if (!trayAvailable)
+        report["tray_open_ms"] = paths.size() < 2 ? needTwo : noTray;
+    report["platform"] = QSysInfo::prettyProductName();
+    report["architecture"] = QSysInfo::currentCpuArchitecture();
+    report["qt"] = qVersion();
+    report["build_type"] = MERVIN_BUILD_TYPE;
+    report["runs"] = runs;
+    report["query"] = query;
+    report["documents"] = files;
+    report["recent"] = recent.report();
+    return report;
+}
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    QCommandLineParser parser;
+    parser.addHelpOption();
+    parser.addOption({"runs", "Repeat each scenario (default 3).", "count", "3"});
+    parser.addOption({"query", "Search text for Find and Recent (default an).", "text", defaultQuery});
+    parser.addPositionalArgument("path", "PDF files or directories. Defaults to generated PDFs.",
+                                 "[path ...]");
+    parser.process(app);
+    try {
+        const int runs = parser.value("runs").toInt();
+        const auto query = parser.value("query").trimmed();
+        if (runs < 1 || query.isEmpty())
+            throw std::runtime_error("Use a positive integer for --runs and nonempty text for --query");
+        const auto report = benchmark(parser.positionalArguments(), query, runs);
+        const auto json = QJsonDocument(report).toJson();
+        if (std::fwrite(json.constData(), 1, json.size(), stdout) != size_t(json.size())
+            || std::fflush(stdout) != 0)
+            throw std::runtime_error("Cannot write benchmark results");
+        return 0;
+    } catch (const std::exception &error) {
+        std::fprintf(stderr, "%s\n", error.what());
+        return 1;
+    }
+}

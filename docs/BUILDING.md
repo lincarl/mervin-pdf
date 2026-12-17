@@ -554,3 +554,51 @@ Light rendering, so they do not establish an overall rendering speedup. The
 10,000-page layout benchmark separately verifies indexed lookup against a full
 scan. Run benchmarks with competing builds stopped and repeat before drawing
 performance conclusions on another machine.
+
+## Benchmark the desktop application
+
+With tests enabled, build the `mervin_app_benchmark` target and run it on a desktop.
+It runs only on request. For example, from a configured Linux checkout, replace
+`/path/to/mervin-pdf` with the checkout path.
+
+```bash
+/usr/bin/cmake --build --preset linux-release --target mervin_app_benchmark
+/path/to/mervin-pdf/build/linux-release/tests/mervin_app_benchmark
+/path/to/mervin-pdf/build/linux-release/tests/mervin_app_benchmark --runs 5 --query pump /path/to/examples
+```
+
+On Windows, use the `x64-release` preset and run `mervin_app_benchmark.exe` in
+`build\x64-release\tests` with Qt's DLLs on `PATH`. The default is three runs
+with the query `an` and six generated PDFs covering a 10,000-page document,
+images, a scan, links, a drawing and a form with comments. To replace them,
+pass individual local PDFs or directories. Directories contribute their
+top-level `*.pdf` files in name order. Duplicate paths are used once. Choose
+files that open without a password or other prompts.
+
+Each scenario starts a fresh process with a temporary profile and updates disabled.
+
+- `cold_open_ms` runs from launching a benchmark build of the application to a
+  visible, freshly rendered page. It excludes process exit. The operating system's
+  file cache stays intact.
+- `switch_ms` measures switching to each tab after visiting all tabs once.
+  `tray_open_ms` measures launching Mervin PDF with the second file while the
+  first is open in the system tray. Both end at a freshly rendered page. They
+  require two files. Tray timing also requires a system tray.
+- `find_ms` and `find_repeat_ms` measure opening Find with the query already
+  supplied until the match count arrives, first and again in the same tab.
+  They exclude typing and waiting for the results to repaint.
+- Recent searches use the supplied files as the history. Names measures filtering
+  by filename. Contents and All include the 400 ms pause after setting the query.
+  Their `_scan_ms` values start when the content scan is requested. All skips
+  files already matched by name.
+
+Standard output is JSON with the platform, architecture, Qt version, build type,
+query, run count, filenames, SHA-256 hashes and match counts. Each timing contains
+the samples in run order and the median in milliseconds, or an `unsupported`
+reason. Find counts occurrences and Recent counts files. Failures, timeouts and
+inconsistent counts stop the run. With the generated PDFs and default query,
+the benchmark also checks the known Find count for each PDF and expects Recent
+to match one file by name, four by content and five overall.
+There are no speed thresholds. Compare reports
+from the same desktop, build settings, ordered inputs and query. The corpus
+comparison script above uses a different report format.
