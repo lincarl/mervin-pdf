@@ -705,8 +705,9 @@ target_link_libraries(mervin_benchmark PRIVATE mervin_core)
 set_target_properties(mervin_benchmark PROPERTIES WIN32_EXECUTABLE OFF)
 
 qt_add_executable(mervin_benchmark_desktop
-    ${CMAKE_SOURCE_DIR}/src/main.cpp benchmark_desktop.cpp benchmark_search.cpp benchmark_scroll.cpp)
-target_link_libraries(mervin_benchmark_desktop PRIVATE mervin_app)
+    ${CMAKE_SOURCE_DIR}/src/main.cpp benchmark_desktop.cpp
+    benchmark_search.cpp benchmark_scroll.cpp benchmark_print.cpp)
+target_link_libraries(mervin_benchmark_desktop PRIVATE mervin_app Qt6::Test)
 target_compile_definitions(mervin_benchmark_desktop PRIVATE
     MERVIN_APP_EXE="$<TARGET_FILE:MervinPDF>")
 

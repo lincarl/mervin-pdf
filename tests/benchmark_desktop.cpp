@@ -1,3 +1,4 @@
+#include "benchmark_print.h"
 #include "benchmark_scroll.h"
 #include "benchmark_search.h"
 #include "config/ConfigPaths.h"
@@ -223,6 +224,10 @@ QJsonObject run(MainWindow &window, const QJsonObject &request, qint64 startNs)
         return benchmarkRecent(window, paths, query);
     if (scenario == "viewer" && paths.size() == 1)
         return benchmarkViewer(window, paths.first(), startNs);
+    if (scenario == "print" && paths.size() == 1) {
+        FirstFrame(window, paths.first()).wait(startNs);
+        return benchmarkPrint(window);
+    }
     if (scenario == "open" && paths.size() == 1) {
         FirstFrame frame(window, paths.first());
         const double ms = frame.wait(startNs);

@@ -87,7 +87,7 @@ static QJsonObject runWorker(const QString &scenario, const QStringList &paths, 
     write("request.json", QJsonDocument(request).toJson());
 
     QStringList args{"--profile", profile.path(), "--language", "en"};
-    if (scenario == "open" || scenario == "viewer" || scenario == "switch")
+    if (scenario == "open" || scenario == "viewer" || scenario == "print" || scenario == "switch")
         args += paths;
     else if (scenario == "tray")
         args += paths.first();
@@ -162,6 +162,16 @@ struct Measurements {
 struct DocumentMeasurements {
     Measurements document, scroll;
 
+    void addPrint(const QJsonObject &result)
+    {
+        for (const char *key : {"print_dialog_ms", "print_preview_ms", "print_total_ms", "print_redraw_ms"})
+            document.sample(key, result.value(key));
+        const double total = result.value("print_dialog_ms").toDouble()
+                           + result.value("print_preview_ms").toDouble();
+        if (!qFuzzyCompare(total, result.value("print_total_ms").toDouble()))
+            throw std::runtime_error("Print dialog and preview times disagree with their total");
+    }
+
     void addViewer(const QJsonObject &result, int run)
     {
         document.count("pages", result.value("pages"), 1);
@@ -226,6 +236,7 @@ static QJsonObject benchmark(const QStringList &arguments, const QString &query,
                     .arg(examples[i].matches).arg(examples[i].name).arg(result.value("matches").toInt())
                     .toStdString());
             documents[i].addViewer(runWorker("viewer", {paths[i]}, query), run);
+            documents[i].addPrint(runWorker("print", {paths[i]}, query));
         }
         if (paths.size() >= 2) {
             const auto switches = runWorker("switch", paths, query);
