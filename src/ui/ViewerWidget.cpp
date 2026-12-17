@@ -1083,7 +1083,7 @@ void ViewerWidget::paintEvent(QPaintEvent *event)
             bool drew = drawPreview(p, i, pageCanvas, off, easedCanvas);
             if (!zoomEase_.active() && e && !e->image.isNull()) {
                 p.drawImage(e->covered.topLeft() - off, e->image);
-                drew = true;
+                drew = drew || e->covered.intersects(neededCanvas);
             }
             if (live) {
                 ++(drew ? paintStats_.preview : paintStats_.blank);

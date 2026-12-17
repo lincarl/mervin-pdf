@@ -554,3 +554,82 @@ Light rendering, so they do not establish an overall rendering speedup. The
 10,000-page layout benchmark separately verifies indexed lookup against a full
 scan. Run benchmarks with competing builds stopped and repeat before drawing
 performance conclusions on another machine.
+
+## Benchmark the desktop application
+
+With tests enabled, build the `mervin_app_benchmark` target and run it on a desktop.
+It runs only on request. For example, from a configured Linux checkout, replace
+`/path/to/mervin-pdf` with the checkout path.
+
+```bash
+/usr/bin/cmake --build --preset linux-release --target mervin_app_benchmark
+/path/to/mervin-pdf/build/linux-release/tests/mervin_app_benchmark
+/path/to/mervin-pdf/build/linux-release/tests/mervin_app_benchmark --runs 5 --query pump /path/to/examples
+```
+
+On Windows, use the `x64-release` preset and run `mervin_app_benchmark.exe` in
+`build\x64-release\tests` with Qt's DLLs on `PATH`. The default is three runs
+with the query `an` and six generated PDFs covering a 10,000-page document,
+images, a scan, links, a drawing and a form with comments. To replace them,
+pass individual local PDFs or directories. Directories contribute their
+top-level `*.pdf` files in name order. Duplicate paths are used once. Choose
+files that open without a password or other prompts.
+
+Each scenario starts a fresh process with a temporary profile and updates disabled.
+The benchmark observes the viewer's paints. It cannot measure when the monitor
+displays them.
+
+- `cold_open_ms` runs from launching a benchmark build of the application to a
+  visible, freshly rendered page. It excludes process exit. The operating system's
+  file cache stays intact.
+- After visiting every tab once, `switch_ms` measures the time from selecting
+  each tab to a sharp view. The benchmark then explicitly unloads each inactive,
+  unmodified tab before selecting it again. `resume_ms` measures selection
+  through reload and a sharp view, excluding the unload and the usual inactivity
+  wait. Both need two files.
+- `tray_open_ms` measures launching Mervin PDF with the second file while the
+  first is open in the system tray, until the second file is freshly rendered.
+  It requires two files and a system tray.
+- In a separate process for each PDF, `zoom_ms` measures one zoom-in command
+  until the view is sharp. The benchmark then scrolls and jumps between the
+  ends of the document. `jump_ms` runs from the page command to a sharp view
+  at the destination.
+- `scroll` moves up to three view heights over 960 ms, updating the scrollbar
+  about every 16 ms. `frames` counts the first paint at each changed position.
+  `blank_frames` counts paints where at least one visible page has neither an
+  image nor a preview.
+  `p95_frame_ms` and `max_frame_ms` give the 95th percentile and longest gap
+  between these paints, including the wait for the first paint. `settle_ms` runs
+  from the final scrollbar change to a sharp view. `distance_px` is the distance
+  in logical pixels.
+- With the PDF already visible, `print_dialog_ms` measures Ctrl+P to the first
+  paint of the Print dialog. `print_preview_ms` measures the additional time
+  until the first preview image finishes painting. `print_total_ms` covers both
+  steps from Ctrl+P. The preview uses a 100 ms timer to group render requests.
+- `print_redraw_ms` measures changing Colour to Black and white until the new
+  preview finishes painting. This mode requires a fresh render without edge
+  smoothing to preserve thin lines. The time includes the intentional 100 ms
+  wait for settings changes and the 100 ms render timer. The benchmark cancels
+  the dialog without sending a print job.
+- `find_ms` and `find_repeat_ms` measure opening Find with the query already
+  supplied until the match count arrives, first and again in the same tab.
+  They exclude typing and waiting for the results to repaint.
+- Recent searches use the supplied files as the history. Names filters by
+  filename. For content search performance, compare `recent_contents_scan_ms`
+  and `recent_all_scan_ms`, measured from the scan request to completion.
+  All skips files already matched by name. The end-to-end times
+  `recent_contents_ms` and `recent_all_ms` include the intentional 400 ms
+  pause that lets the user finish typing before a scan starts.
+
+Standard output is JSON with the platform, architecture, Qt version, build type,
+query, run count, filenames, SHA-256 hashes, page counts and match counts.
+Timings and scroll measurements include samples in run order and their median.
+An `unsupported` reason replaces an unavailable measurement, such as a page jump
+in a one-page PDF. Find counts occurrences and Recent counts files. Failures,
+timeouts and inconsistent page or match counts stop the run.
+With the generated PDFs and default query,
+the benchmark also checks the known Find count for each PDF and expects Recent
+to match one file by name, four by content and five overall.
+There are no speed thresholds. Compare reports
+from the same desktop, build settings, ordered inputs and query. The corpus
+comparison script above uses a different report format.

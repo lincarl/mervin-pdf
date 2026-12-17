@@ -704,6 +704,23 @@ qt_add_executable(mervin_benchmark benchmark_corpus.cpp)
 target_link_libraries(mervin_benchmark PRIVATE mervin_core)
 set_target_properties(mervin_benchmark PROPERTIES WIN32_EXECUTABLE OFF)
 
+qt_add_executable(mervin_benchmark_desktop
+    ${CMAKE_SOURCE_DIR}/src/main.cpp benchmark_desktop.cpp
+    benchmark_search.cpp benchmark_scroll.cpp benchmark_print.cpp)
+target_link_libraries(mervin_benchmark_desktop PRIVATE mervin_app Qt6::Test)
+target_compile_definitions(mervin_benchmark_desktop PRIVATE
+    MERVIN_APP_EXE="$<TARGET_FILE:MervinPDF>")
+
+qt_add_executable(mervin_app_benchmark benchmark_app.cpp)
+target_link_libraries(mervin_app_benchmark PRIVATE Qt6::Core)
+target_include_directories(mervin_app_benchmark PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(mervin_app_benchmark PRIVATE
+    MERVIN_FIXTURES_DIR="${MERVIN_FIXTURES_DIR}"
+    MERVIN_BENCHMARK_DESKTOP="$<TARGET_FILE:mervin_benchmark_desktop>"
+    MERVIN_BUILD_TYPE="$<CONFIG>")
+add_dependencies(mervin_app_benchmark mervin_benchmark_desktop)
+set_target_properties(mervin_app_benchmark mervin_benchmark_desktop PROPERTIES WIN32_EXECUTABLE OFF)
+
 # Checks that lupdate reads every string in the app's sources without a warning,
 # that i18n/*.ts match what update_translations writes, and that every message
 # is finished (see docs/TRANSLATING.md). The script runs the same lupdate project
