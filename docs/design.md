@@ -1802,12 +1802,15 @@ saved choices name a printer the list lacked and the search finds it, they are
 restored again. In every other case the first search changes no more than any other.
 
 Print and the system dialogue button check that the QPrinter is on the selected
-printer. Qt leaves a QPrinter on its previous printer when the selected one no longer
-exists, so that printer then counts as gone and the dialog switches as above. Print
-then stays open and names the printer that is no longer available in the preview area
-until the next change or Print, which prints on the printer now selected. The system
-dialogue opens on the printer that replaces it. While Print to file shows its file picker, a search that finishes
-waits and applies only if the picker is cancelled. The native print dialog opens after
+printer and ask the print server whether that printer still exists. Qt leaves a
+QPrinter on its previous printer when the selected one no longer exists, and Qt's CUPS
+engine ignores a refusal of the job by the server, so a job for a printer that was
+removed would otherwise be lost without a word. A printer that fails either check
+counts as gone and the dialog switches as above. Print then stays open and names the
+printer that is no longer available in the preview area until the next change or
+Print, which prints on the printer now selected. The system dialogue opens on the
+printer that replaces it. While Print to file shows its file picker, a search that
+finishes waits and applies only if the picker is cancelled. The native print dialog opens after
 the dialog has closed, so no search reaches it.
 
 Print to file reserves and checks the destination against source and open tabs before

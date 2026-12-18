@@ -850,12 +850,16 @@ void PrintDialog::replaceSelectedPrinter(const QString &removed)
 }
 
 // Print must not go to another printer than the one shown. Qt keeps a QPrinter on its
-// previous printer when asked for one that no longer exists.
+// previous printer when asked for one that no longer exists. A QPrinter can also be on
+// a printer whose queue is gone, and Qt's CUPS engine ignores the print server's
+// refusal of the job, so the job would be lost without a word. Asking the server here
+// is one call, made when the job is about to go to the same server anyway.
 bool PrintDialog::onPrinter(const QString &name) const
 {
     if (printerCheck_)
         return printerCheck_(*printer_, name);
-    return printer_->outputFormat() == QPrinter::NativeFormat && printer_->printerName() == name;
+    return printer_->outputFormat() == QPrinter::NativeFormat && printer_->printerName() == name
+        && !QPrinterInfo::printerInfo(name).isNull();
 }
 
 QString PrintDialog::printerGoneNotice(const QString &name) const
