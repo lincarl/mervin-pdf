@@ -42,9 +42,10 @@ QIcon applicationIcon()
             const QString path = size == 256
                 ? QStringLiteral(":/icons/mervin-icon.png")
                 : QStringLiteral(":/icons/mervin-icon/%1.png").arg(size);
-            Q_ASSERT_X(QFile::exists(path), "mervin::icons::applicationIcon",
+            const QPixmap frame(path);
+            Q_ASSERT_X(!frame.isNull(), "mervin::icons::applicationIcon",
                        "an application icon frame is missing from the resource");
-            result.addFile(path, QSize(size, size));
+            result.addPixmap(frame);
         }
         return result;
     }();
