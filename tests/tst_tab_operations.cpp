@@ -2326,6 +2326,10 @@ private slots:
         const QString path = files.filePath(QStringLiteral("plan.pdf"));
         const QString out = files.filePath(QStringLiteral("plan-rotated.pdf"));
         QVERIFY(QFile::copy(QStringLiteral(MERVIN_FIXTURE_PDF), path));
+        Settings settings;
+        settings.autoUpdate = false;
+        settings.closeToTray = false; // a desktop with a tray would hide the window instead
+        QVERIFY(settings.save());
         WindowManager manager;
         MainWindow *host = manager.createWindow();
         showForLayout(*host);
