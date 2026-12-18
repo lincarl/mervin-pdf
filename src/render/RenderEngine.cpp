@@ -609,6 +609,14 @@ std::unique_ptr<Document> RenderEngine::open(fz_context *ctx, std::shared_ptr<fz
         fz_drop_context(ctx);
         return prefetched;
     }
+    // Stop gives up a wait for the launch read. On a drive that stopped answering,
+    // reading the file again would leave a second stuck thread.
+    if (job::stopped()) {
+        if (error)
+            *error = job::notRunError();
+        fz_drop_context(ctx);
+        return nullptr;
+    }
     const QByteArray utf8 = path.toUtf8();
     //: Shown when the complete source file cannot be read. A partially read file
     //: is not opened, even if the PDF reader could repair it.

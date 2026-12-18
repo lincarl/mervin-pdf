@@ -532,6 +532,42 @@ private slots:
         QCOMPARE(doc->pageCount(), 2);
     }
 
+    // Stop while a tab waits for the launch read must not read the file itself, which on
+    // a drive that stopped answering would leave a second stuck thread. The file does
+    // not exist, so a read would report it as not found.
+    void stopWhileWaitingForTheLaunchReadReadsNothing()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("missing.pdf"));
+        auto engine = std::make_unique<RenderEngine>();
+        const auto discard = qScopeGuard(&openprefetch::discard);
+        auto launchRead = std::make_shared<std::atomic<bool>>(true);
+        job::testing::holdWhen([path, launchRead](job::Step step, const QString &file) {
+            return step == job::Step::Reading && file == path && launchRead->exchange(false);
+        });
+        const auto releaseHold = qScopeGuard(&job::testing::release);
+        openprefetch::start(engine->opener(), engine->baseContext().get(), path);
+        QTRY_COMPARE_WITH_TIMEOUT(job::testing::held(), 1, 10000);
+
+        job::State tab;
+        QString error = QStringLiteral("unset");
+        std::unique_ptr<Document> doc;
+        std::thread worker([&tab, &error, &doc, opener = engine->opener(), path] {
+            const job::Scope scope(tab);
+            doc = opener->open(path, QString(), &error);
+        });
+        const auto joinWorker = qScopeGuard([&worker] {
+            if (worker.joinable())
+                worker.join();
+        });
+        QTRY_COMPARE_WITH_TIMEOUT(tab.snapshot().step, job::Step::Reading, 10000);
+        tab.stop();
+        worker.join();
+        QVERIFY(!doc);
+        QCOMPARE(error, job::notRunError());
+    }
+
     // Quitting waits for a close whose follow-up removes a file, such as a tab's
     // recovery copy, and not for one without.
     void closesWithFollowUpsCanBeAwaited()
