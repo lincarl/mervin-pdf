@@ -2,6 +2,7 @@
 
 #include "io/Background.h"
 #include "io/JobContext.h"
+#include "io/SourceStamp.h"
 #include "recent/PathKey.h"
 #include "render/MuPdfLocks.h"
 
@@ -213,6 +214,11 @@ struct ContentSearch::Scan
         // Helpers join after the first page missed: reading more pages beside it slows
         // the first page, which often has the hit.
         bool firstMissed = false;
+        // The opening thread's key and its stamp from just before the open. A helper
+        // reads pages only when the file still has that stamp after its own open.
+        // Unset when helpers cannot join.
+        QString key;
+        std::optional<SourceStamp> version;
         int match = std::numeric_limits<int>::max();
         QString snippet;
         std::vector<std::pair<int, fz_cookie *>> reading; // pages being read and their cookies
@@ -271,6 +277,8 @@ struct ContentSearch::Scan
             return false;
         if (file.pages < 0)
             return true;
+        if (!file.version)
+            return false;
         return file.firstMissed ? file.next < file.end() : file.match != 0 && file.pages > 1;
     }
 
@@ -346,7 +354,7 @@ struct ContentSearch::Scan
             std::size_t index = delivered;
             for (; index < files.size(); ++index) {
                 const File &file = files[index];
-                if (!visited[index] && file.firstMissed && file.next < file.end())
+                if (!visited[index] && file.version && file.firstMissed && file.next < file.end())
                     break;
             }
             if (index == files.size()) {
@@ -359,13 +367,20 @@ struct ContentSearch::Scan
                 continue;
             }
             visited[index] = true; // one visit per file: it reads until no page is left
-            const QByteArray utf8 = files[index].path.toUtf8();
+            const QString path = files[index].path;
+            const QString key = files[index].key;
+            const SourceStamp version = *files[index].version;
             lock.unlock();
-            fz_document *doc = openDocument(ctx, utf8);
+            // Like the opening thread, skip a file a writer has started on since.
+            fz_document *doc = job::destinationInUse(key) ? nullptr : openDocument(ctx, path.toUtf8());
+            // A file replaced or changed since the opening thread read it could give
+            // different pages. Checked after the open, which fixes the version read.
+            const bool same = doc && sourceStamp(path) == version;
             lock.lock();
             if (!doc)
                 continue;
-            readPages(lock, ctx, doc, index);
+            if (same)
+                readPages(lock, ctx, doc, index);
             lock.unlock();
             fz_drop_document(ctx, doc);
             lock.lock();
@@ -381,10 +396,15 @@ struct ContentSearch::Scan
         const QString key = fileKey(QFileInfo(path));
         fz_document *doc = nullptr;
         int pages = 0;
+        std::optional<SourceStamp> version;
         if (current() && !job::destinationInUse(key)) {
             if (observer)
                 observer(testing::Phase::Opening, path);
+            // Before the open, so a version written meanwhile differs from it.
+            const SourceStamp before = sourceStamp(path);
             doc = openDocument(ctx, path.toUtf8());
+            if (doc && before.exists)
+                version = before;
             if (doc) {
                 fz_try(ctx) {
                     pages = fz_count_pages(ctx, doc);
@@ -398,6 +418,8 @@ struct ContentSearch::Scan
         lock.lock();
         File &file = files[index];
         file.pages = std::max(pages, 0);
+        file.key = key;
+        file.version = version;
         --file.busy;
         deliverReady(); // a skipped writer still counts as a checked input
         if (doc) {
