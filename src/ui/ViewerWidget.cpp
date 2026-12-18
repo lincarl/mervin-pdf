@@ -465,6 +465,7 @@ void ViewerWidget::setDocument(Document *doc)
     currentPage_ = 0;
     zoomMode_ = ZoomMode::FitWidth;
     cache_.clear();
+    previewSeed_.reset();
     preview_.clear(); // the frozen images belong to the outgoing document
     pending_.clear();
     renderFailures_.clear();
@@ -630,10 +631,12 @@ void ViewerWidget::updateScrollBars()
 
 void ViewerWidget::invalidateRenders(PreviewPolicy preview)
 {
-    if (preview == PreviewPolicy::Keep)
+    if (preview == PreviewPolicy::Keep) {
         seedPreview(); // before cache_.clear(): it reads the images we are dropping
-    else
+    } else {
+        previewSeed_.reset();
         preview_.clear();
+    }
     engine_->cancelRequests(viewerId_);
     ++viewEpoch_; // per-viewer epoch; results from older epochs are discarded
     cache_.clear();
@@ -692,19 +695,37 @@ void ViewerWidget::seedPreview()
         return std::abs(a - currentPage_) < std::abs(b - currentPage_);
     });
 
+    buildPreview();
+    std::vector<PreviewSeed> seeds;
+    seeds.reserve(pages.size());
+    for (int pageNo : pages) {
+        const PageCache::Entry *e = cache_.get(pageNo);
+        seeds.push_back(e ? PreviewSeed{pageNo, e->image, e->covered, layout_.pageRect(pageNo)}
+                          : PreviewSeed{pageNo, {}, {}, {}});
+    }
+    previewSeed_.emplace(std::move(preview_), std::move(seeds));
+    preview_ = PreviewLayer{};
+}
+
+void ViewerWidget::buildPreview()
+{
+    if (!previewSeed_)
+        return;
+    auto [previous, seeds] = std::move(*previewSeed_);
+    previewSeed_.reset();
     // Rebuilt from scratch rather than edited in place, so a tile for a page we
     // have moved away from can never squat the budget ahead of the page the user
     // is actually looking at.
     PreviewLayer next;
-    for (int pageNo : pages) {
+    for (const PreviewSeed &seed : seeds) {
         // Carry the tile the page already had, then let a fresh render replace
         // it. During a fast zoom burst nothing fresh has landed yet, and the
         // older tile still maps correctly - it carries its own page fraction, so
         // it lands in the right place at any scale.
-        if (const PreviewLayer::Tile *t = preview_.tile(pageNo))
-            next.adopt(pageNo, *t);
-        if (const PageCache::Entry *e = cache_.get(pageNo))
-            next.add(pageNo, e->image, e->covered, layout_.pageRect(pageNo));
+        if (const PreviewLayer::Tile *t = previous.tile(seed.page))
+            next.adopt(seed.page, *t);
+        if (!seed.image.isNull())
+            next.add(seed.page, seed.image, seed.covered, seed.pageRect);
     }
     preview_ = std::move(next);
 }
@@ -945,6 +966,7 @@ void ViewerWidget::scheduleVisibleRenders()
             if (zoomEase_.active() || !e || !e->covered.contains(needed))
                 ensureRendered(pageNo, needed);
         }
+        buildPreview();
     }, Qt::QueuedConnection);
 }
 
@@ -952,6 +974,7 @@ void ViewerWidget::onResultReady(const mervin::RenderResult &result)
 {
     if (result.requester != viewerId_)
         return; // broadcast result belongs to a different viewer/document
+    buildPreview();
 
     // Accept only the most-recent request we issued for this page; an older,
     // superseded result (e.g. from a region we have since scrolled past) is
@@ -1048,6 +1071,7 @@ void ViewerWidget::recoverFailedPage()
 
 void ViewerWidget::paintEvent(QPaintEvent *event)
 {
+    buildPreview();
     updateRenderFailureNotice();
     QPainter p(viewport());
     // Canvas backdrop behind the pages: a dark slate in both themes, a step
@@ -1191,6 +1215,7 @@ void ViewerWidget::hideEvent(QHideEvent *event)
     endZoomEase(); // before the clear below: the ease draws those tiles
     // A tab switched away from should not sit on frozen images; showEvent
     // re-renders what is visible anyway.
+    previewSeed_.reset();
     preview_.clear();
 }
 

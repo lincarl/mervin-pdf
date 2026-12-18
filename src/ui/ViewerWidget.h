@@ -527,8 +527,13 @@ private:
     void invalidateRenders(PreviewPolicy preview);
     // Freeze what we have for the pages at/near the viewport into preview_.
     // Must run BEFORE cache_.clear() and before relayout(), while layout_ still
-    // holds the rects those images were rendered for.
+    // holds the rects those images were rendered for. It only records the images;
+    // buildPreview() converts them, after the new renders have been requested.
     void seedPreview();
+    // Installs the preview that seedPreview() recorded. Everything that reads or
+    // changes preview_ calls this first, except endZoomEase(): until it is built no
+    // render has arrived, so the ease has no tile to retire.
+    void buildPreview();
     // Draw the frozen preview in easedCanvas; return whether drawn. Judge stretch against the
     // final pageCanvas so the quality cutoff remains stable throughout easing.
     bool drawPreview(QPainter &p, int pageNo, const QRect &pageCanvas, const QPoint &off,
@@ -708,6 +713,14 @@ private:
     // Last-good page images kept across a zoom so the viewer stretches them
     // instead of flashing blank paper while the new renders arrive.
     PreviewLayer preview_;
+    struct PreviewSeed
+    {
+        int page;
+        QImage image;
+        QRect covered;
+        QRect pageRect;
+    };
+    std::optional<std::pair<PreviewLayer, std::vector<PreviewSeed>>> previewSeed_;
     std::unique_ptr<DocumentSearch> documentSearch_;
     std::unique_ptr<TextIndex> textIndex_;
 

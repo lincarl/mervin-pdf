@@ -494,6 +494,7 @@ void ViewerWidget::applyAnnotChange(int page)
     // mirroring applyFormFieldChange: drop the cached tile, its pre-edit frozen
     // preview and any stale request, then request a fresh one.
     cache_.erase(page);
+    buildPreview();
     preview_.erase(page);
     pending_.remove(page);
     renderFailures_.remove(page);
@@ -783,6 +784,7 @@ void ViewerWidget::applyFormFieldChange(int page)
     }
     // Retire all pre-edit rasters and request identities, including offscreen
     // siblings. Fresh visible tiles supersede any old result already in flight.
+    buildPreview();
     for (int affected : pages) {
         cache_.erase(affected);
         preview_.erase(affected);
