@@ -506,11 +506,12 @@ int main(int argc, char *argv[])
         // Destroying the application frees Qt's print support, which a printer search
         // still inside Qt would go on using. The search stops at its next step; if it
         // does not get there in time, leave as below, without destroying the
-        // application. Destroying it also hands text this application copied to the
-        // system's clipboard manager, so that wait is longer while it owns the
-        // clipboard. The single-instance lock is normally released by now.
-        const bool ownsClipboard = QGuiApplication::clipboard()->ownsClipboard();
-        if (!mervin::background::settleUnawaited(ownsClipboard ? 3000 : 200)) {
+        // application. On X11, destroying it also hands text this application copied
+        // to the system's clipboard manager, so that wait is longer there while it owns
+        // the clipboard. The single-instance lock is normally released by now.
+        const bool handsOverClipboard = QGuiApplication::platformName() == QLatin1String("xcb")
+            && QGuiApplication::clipboard()->ownsClipboard();
+        if (!mervin::background::settleUnawaited(handsOverClipboard ? 3000 : 200)) {
             std::fflush(stdout);
             std::fflush(stderr);
             std::_Exit(code);
