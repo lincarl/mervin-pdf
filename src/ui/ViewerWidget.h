@@ -685,7 +685,8 @@ private:
     void openAnnotPopup(int page, int id, bool readOnly = false);
     void closeAnnotPopup();                     // commit + hide the inline editor
     void syncAnnotPopup();                      // reposition the open editor (scroll/zoom)
-    void applyAnnotChange(int page);            // erase page image + re-render + notify
+    // After an edit of the page: erase its image and text, re-render it and search again.
+    void applyAnnotChange(int page);
     QRectF annotWidgetRect(int page, int id) const; // the annotation's rect in viewport coords
     void drawAnnotSelection(QPainter &p, int pageNo) const; // outline the open annotation
     // Single-active-gesture coordination between the measure and comment tools

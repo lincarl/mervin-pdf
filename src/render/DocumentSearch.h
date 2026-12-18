@@ -7,6 +7,8 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <vector>
 
 namespace mervin {
 class RenderEngine;
@@ -28,6 +30,8 @@ public:
     void cancel();
     // Cancel extraction and release its retained text index when the document unloads.
     void clear();
+    // The next search reads these pages of the document again, after an edit changed them.
+    void forgetPages(const std::vector<int> &pages);
 
     struct testing {
         enum class Phase { Started, CompletionQueued };
@@ -44,10 +48,20 @@ private:
     std::shared_ptr<std::atomic<quint64>> generation_ = std::make_shared<std::atomic<quint64>>(0);
     std::shared_ptr<DocumentLifetime> document_;
     std::shared_ptr<TextIndex> index_;
+    // Pages of index_ to read again, dropped by the next search before it reads any.
+    struct Forgotten
+    {
+        std::mutex mutex;
+        std::vector<int> pages;
+    };
+    std::shared_ptr<Forgotten> forgotten_;
     // Every page's text of document_, once a search has read them all, when it is short
     // enough to match on the calling thread.
     std::shared_ptr<const std::vector<QString>> texts_;
     // Whether a search has yet to find out if texts_ applies to document_.
     bool textsUndecided_ = true;
+    // Counts forgetPages() calls, so a search that read a page before an edit does not
+    // keep its text in texts_.
+    quint64 edits_ = 0;
 };
 }

@@ -2335,6 +2335,32 @@ private slots:
         viewer.setDocument(nullptr);
     }
 
+    // Find sees a form field's new value once the edit is in the document, both in the
+    // search left open and in a new one.
+    void findSeesEditedFormValue()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 700);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setZoomMode(ViewerWidget::ZoomMode::FitPage);
+        viewer.setFormMode(true);
+        viewer.startFind(QStringLiteral("value-0"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        QTRY_VERIFY(viewer.viewport()->findChild<QLineEdit *>(Qt::FindDirectChildrenOnly));
+        auto *editor = viewer.viewport()->findChild<QLineEdit *>(Qt::FindDirectChildrenOnly);
+        QCOMPARE(editor->text(), QStringLiteral("value-0"));
+        editor->setText(QStringLiteral("Cedar"));
+        viewer.commitActiveFormEditor();
+        QTRY_COMPARE(viewer.matchCount(), 0);
+        viewer.startFind(QStringLiteral("Cedar"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        viewer.setDocument(nullptr);
+    }
+
     // Each tab keeps its own field, result count and navigation; dismiss clears only its viewer.
     void tabFindStateAndClearAreIndependent()
     {

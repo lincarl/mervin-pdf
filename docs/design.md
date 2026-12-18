@@ -953,7 +953,10 @@ responsive. Nothing waits for the worker: a newer query or closing the tab cance
 running search, and one stuck reading a page ends once the read returns. Once a search
 has read every page of a document with at most 64K characters of text, later searches
 match that text on the UI thread and post the result, so it arrives before the next
-paint. Larger documents keep matching on the worker.
+paint. Larger documents keep matching on the worker. A form field or annotation edit
+changes the page text, so it drops the edited pages from the viewer's `TextIndex` and
+the search cache, along with the text kept for small documents, and an open search
+runs again.
 
 Recent-file content search runs on its own worker and opens files independently. It
 returns the first matching page and a short snippet for each file. The Recent page's
