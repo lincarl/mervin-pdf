@@ -1243,6 +1243,31 @@ private slots:
         QCOMPARE(rows->model()->rowCount(), 0);
     }
 
+    // Rows that come into view as the sidebar grows get thumbnails without a scroll.
+    void thumbnailsFillRowsShownByGrowing()
+    {
+        RenderEngine engine;
+        const auto images = engine.openDocument(QStringLiteral(MERVIN_IMAGES_PDF));
+        QVERIFY(images);
+        QVERIFY(images->pageCount() > 3);
+        ThumbnailSidebar sidebar(&engine);
+        sidebar.resize(220, 250);
+        sidebar.setDocument(images.get());
+        sidebar.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&sidebar));
+        auto *rows = sidebar.findChild<QListView *>();
+        QVERIFY(rows && rows->model());
+        QTRY_VERIFY(!rows->model()->index(0, 0).data(Qt::DecorationRole).value<QIcon>().isNull());
+        const QModelIndex third = rows->model()->index(2, 0);
+        QVERIFY(!rows->viewport()->rect().intersects(rows->visualRect(third)));
+        QVERIFY(third.data(Qt::DecorationRole).value<QIcon>().isNull());
+
+        sidebar.resize(220, 700);
+        QTRY_VERIFY(rows->viewport()->rect().intersects(rows->visualRect(third)));
+        QTRY_VERIFY(!third.data(Qt::DecorationRole).value<QIcon>().isNull());
+        QCOMPARE(rows->verticalScrollBar()->value(), 0);
+    }
+
     // A closed sidebar defers selecting the current page, which lays out every row.
     // Opening it shows that page selected and in view, as if it had been open.
     void closedThumbnailsSelectTheCurrentPageWhenShown()

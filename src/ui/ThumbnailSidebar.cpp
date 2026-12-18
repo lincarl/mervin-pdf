@@ -148,6 +148,12 @@ void ThumbnailSidebar::showEvent(QShowEvent *event)
     renderTimer_->start();
 }
 
+void ThumbnailSidebar::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    renderTimer_->start(); // rows that came into view without a scroll
+}
+
 void ThumbnailSidebar::renderVisible()
 {
     // Thumbnails render on the UI thread under the document lock, which would delay
