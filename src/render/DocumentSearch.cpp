@@ -13,14 +13,6 @@ std::function<void(DocumentSearch::testing::Phase, const QString &)> searchObser
 // Text matched on the calling thread at most, in UTF-16 code units, which keeps
 // that work to a fraction of a millisecond.
 constexpr qsizetype kInlineSearchLimit = 64 * 1024;
-
-qsizetype totalLength(const std::vector<QString> &texts)
-{
-    qsizetype length = 0;
-    for (const QString &text : texts)
-        length += text.size();
-    return length;
-}
 }
 
 void DocumentSearch::testing::observe(std::function<void(Phase, const QString &)> observer)
@@ -51,6 +43,7 @@ void DocumentSearch::clear()
     cancel();
     index_.reset();
     texts_.reset();
+    textsUndecided_ = true;
     document_.reset();
 }
 
@@ -64,6 +57,7 @@ void DocumentSearch::start(Document *document, const QString &query, bool matchC
         document_ = document->lifetime();
         index_ = std::make_shared<TextIndex>(engine_->baseContext(), document, false);
         texts_.reset();
+        textsUndecided_ = true;
     }
     const quint64 generation = generation_->load();
     std::function<void(testing::Phase, const QString &)> observer;
@@ -72,7 +66,7 @@ void DocumentSearch::start(Document *document, const QString &query, bool matchC
         observer = searchObserver;
     }
     const QPointer<QObject> owner(this);
-    if (texts_ && totalLength(*texts_) <= kInlineSearchLimit) {
+    if (texts_) {
         if (observer)
             observer(testing::Phase::Started, query);
         auto result = TextIndex::searchTexts(*texts_, query, matchCase, wholeWord);
@@ -86,22 +80,32 @@ void DocumentSearch::start(Document *document, const QString &query, bool matchC
         return;
     }
     searches_.add([owner, generations = generation_, index = index_, lifetime = document_,
-                   query, matchCase, wholeWord, generation, observer, state = extraction_, completed = std::move(completed)] {
+                   query, matchCase, wholeWord, generation, observer, state = extraction_,
+                   undecided = textsUndecided_, completed = std::move(completed)] {
         const job::Scope scope(*state);
         if (observer)
             observer(testing::Phase::Started, query);
         const auto canceled = [&generations, generation] { return generations->load() != generation; };
         auto result = index->search(query, matchCase, wholeWord, canceled);
+        // Decided once every page is read. Longer text keeps searching on the worker.
+        bool decided = false;
         std::shared_ptr<const std::vector<QString>> texts;
-        if (!canceled()) {
-            if (auto all = index->pageTexts())
-                texts = std::make_shared<const std::vector<QString>>(std::move(*all));
+        if (undecided && !canceled()) {
+            if (const auto length = index->textLength()) {
+                decided = true;
+                if (*length <= kInlineSearchLimit) {
+                    if (auto all = index->pageTexts())
+                        texts = std::make_shared<const std::vector<QString>>(std::move(*all));
+                }
+            }
         }
-        background::post(owner, [owner, generations, generation, lifetime, texts = std::move(texts),
-                                 result = std::move(result), completed] {
+        background::post(owner, [owner, generations, generation, lifetime, decided,
+                                 texts = std::move(texts), result = std::move(result), completed] {
             auto *self = static_cast<DocumentSearch *>(owner.data());
-            if (texts && self->document_ == lifetime && !self->texts_)
+            if (decided && self->document_ == lifetime && self->textsUndecided_) {
+                self->textsUndecided_ = false;
                 self->texts_ = texts;
+            }
             if (generations->load() == generation)
                 completed(result);
         });

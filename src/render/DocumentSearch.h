@@ -44,7 +44,10 @@ private:
     std::shared_ptr<std::atomic<quint64>> generation_ = std::make_shared<std::atomic<quint64>>(0);
     std::shared_ptr<DocumentLifetime> document_;
     std::shared_ptr<TextIndex> index_;
-    // Every page's text of document_, once a search has read them all.
+    // Every page's text of document_, once a search has read them all, when it is short
+    // enough to match on the calling thread.
     std::shared_ptr<const std::vector<QString>> texts_;
+    // Whether a search has yet to find out if texts_ applies to document_.
+    bool textsUndecided_ = true;
 };
 }

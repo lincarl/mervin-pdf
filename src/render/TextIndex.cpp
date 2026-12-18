@@ -450,4 +450,16 @@ std::optional<std::vector<QString>> TextIndex::pageTexts() const
     return texts;
 }
 
+std::optional<qsizetype> TextIndex::textLength() const
+{
+    qsizetype length = 0;
+    for (int p = 0; p < pageCount_; ++p) {
+        const auto found = pages_.find(p);
+        if (found == pages_.end() || !found->second.ready)
+            return std::nullopt;
+        length += found->second.text.size();
+    }
+    return length;
+}
+
 } // namespace mervin

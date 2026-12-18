@@ -89,6 +89,8 @@ public:
 
     // The text of every page, or nothing while a page is not extracted yet.
     std::optional<std::vector<QString>> pageTexts() const;
+    // The length of all pages' text together, or nothing while a page is not extracted yet.
+    std::optional<qsizetype> textLength() const;
 
     struct LineSpan
     {
