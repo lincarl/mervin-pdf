@@ -941,9 +941,12 @@ user space for rotated pages and non-zero page origins.
 `TextIndex` extracts structured text per document and keeps glyph rectangles for
 selection, hit testing, copying, and find highlights. The in-document matcher adds
 case-sensitive and whole-word behavior on top of the extracted text. `DocumentSearch`
-owns a separate serial worker and text cache so changing queries leaves the UI responsive.
-Nothing waits for the worker: a newer query or closing the tab cancels the running
-search, and one stuck reading a page ends once the read returns.
+owns a separate serial worker and a text-only cache so changing queries leaves the UI
+responsive. Nothing waits for the worker: a newer query or closing the tab cancels the
+running search, and one stuck reading a page ends once the read returns. Once a search
+has read every page of a document with at most 64K characters of text, later searches
+match that text on the UI thread and post the result, so it arrives before the next
+paint. Larger documents keep matching on the worker.
 
 Recent-file content search runs on its own worker and opens files independently. It
 returns the first matching page and a short snippet for each file. The Recent page's

@@ -20,6 +20,9 @@ public:
     // Cancels the search without waiting for it. One stuck reading a page from a
     // drive that stopped answering ends once the read returns.
     ~DocumentSearch() override;
+    // `completed` runs later on this object's thread, never within start(). Once a search
+    // has read every page of the document, later small searches match that text on the
+    // calling thread instead of the worker, so their results come before the next paint.
     void start(Document *document, const QString &query, bool matchCase, bool wholeWord,
                std::function<void(std::vector<TextMatch>)> completed);
     void cancel();
@@ -28,7 +31,8 @@ public:
 
     struct testing {
         enum class Phase { Started, CompletionQueued };
-        // Observes worker phases. Copied when start() queues a search.
+        // Observes search phases, on the worker or, for text already read, on the
+        // thread calling start(). Copied when start() runs.
         static void observe(std::function<void(Phase, const QString &)> observer);
     };
 
@@ -40,5 +44,7 @@ private:
     std::shared_ptr<std::atomic<quint64>> generation_ = std::make_shared<std::atomic<quint64>>(0);
     std::shared_ptr<DocumentLifetime> document_;
     std::shared_ptr<TextIndex> index_;
+    // Every page's text of document_, once a search has read them all.
+    std::shared_ptr<const std::vector<QString>> texts_;
 };
 }

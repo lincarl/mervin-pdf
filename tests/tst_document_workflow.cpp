@@ -2223,6 +2223,42 @@ private slots:
         QCOMPARE(newMatches, size_t(doc->pageCount()));
     }
 
+    // A search of text read before answers as the first search did, and never within start().
+    void documentSearchRepeatsReadText()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FIXTURE_PDF));
+        QVERIFY(doc);
+        const size_t pages = size_t(doc->pageCount());
+        DocumentSearch search(&engine);
+        std::optional<std::vector<TextMatch>> first;
+        search.start(doc.get(), "standard", false, false, [&](auto matches) { first = std::move(matches); });
+        QTRY_VERIFY(first);
+        QCOMPARE(first->size(), pages);
+
+        struct Case
+        {
+            QString query;
+            bool matchCase;
+            bool wholeWord;
+            size_t matches;
+        };
+        for (const Case &c : {Case{"standard", false, false, pages}, Case{"standard", true, false, 0},
+                              Case{"STAND", true, true, 0}, Case{"STANDARD", true, true, pages}}) {
+            std::optional<std::vector<TextMatch>> repeated;
+            search.start(doc.get(), c.query, c.matchCase, c.wholeWord,
+                         [&](auto matches) { repeated = std::move(matches); });
+            QVERIFY(!repeated);
+            QTRY_VERIFY(repeated);
+            QCOMPARE(repeated->size(), c.matches);
+            for (size_t i = 0; i < repeated->size(); ++i) {
+                QCOMPARE((*repeated)[i].page, (*first)[i].page);
+                QCOMPARE((*repeated)[i].start, (*first)[i].start);
+                QCOMPARE((*repeated)[i].length, 8);
+            }
+        }
+    }
+
     // Replacement removes intermediate jobs before the serial search worker starts them.
     void documentSearchKeepsOnlyLatestPendingQuery()
     {

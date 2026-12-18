@@ -421,4 +421,33 @@ std::vector<TextMatch> TextIndex::search(const QString &query, bool caseSensitiv
     return out;
 }
 
+std::vector<TextMatch> TextIndex::searchTexts(const std::vector<QString> &pages, const QString &query,
+                                              bool caseSensitive, bool wholeWord,
+                                              const std::function<bool()> &canceled)
+{
+    std::vector<TextMatch> out;
+    if (query.isEmpty())
+        return out;
+    for (int p = 0; p < static_cast<int>(pages.size()); ++p) {
+        if (canceled && canceled())
+            break;
+        if (!pages[p].isEmpty())
+            matchInText(pages[p], p, query, caseSensitive, wholeWord, out);
+    }
+    return out;
+}
+
+std::optional<std::vector<QString>> TextIndex::pageTexts() const
+{
+    std::vector<QString> texts;
+    texts.reserve(pageCount_);
+    for (int p = 0; p < pageCount_; ++p) {
+        const auto found = pages_.find(p);
+        if (found == pages_.end() || !found->second.ready)
+            return std::nullopt;
+        texts.push_back(found->second.text);
+    }
+    return texts;
+}
+
 } // namespace mervin
