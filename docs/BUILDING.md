@@ -379,8 +379,8 @@ font, GTK 3, CUPS and Wayland runtime packages. Linux builds also use one of Qt'
 print support headers, `qpa/qplatformprintplugin.h`, which the official and patched
 Qt SDKs include. A distribution Qt needs its private development package, such as
 `qt6-base-private-dev` on Ubuntu. Configuration stops when the header is missing. No
-CUPS development package is needed: printer searches find CUPS's password callback at
-run time in the libcups that Qt's print support loads. Keep Ubuntu 26.04 as the minimum
+CUPS development package is needed: printer searches and print jobs find the CUPS
+functions they use at run time in the libcups that Qt's print support loads. Keep Ubuntu 26.04 as the minimum
 package baseline. Fedora packages build on Fedora 44. The compiler and
 operating-system libraries remain managed by those supported distributions.
 

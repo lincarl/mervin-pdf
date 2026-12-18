@@ -9,6 +9,7 @@
 #include "io/JobContext.h"
 #include "print/PageRange.h"
 #include "print/PrintLayout.h"
+#include "print/PrintServer.h"
 #include "print/PrinterSearch.h"
 #include "render/Document.h"
 #include "render/MeasureContent.h"
@@ -151,12 +152,23 @@ void printPages(QPrinter &printer, const std::shared_ptr<mervin::DocumentLifetim
     // after the dialog chose it would lose the job without a word. Asking here keeps a
     // server that does not answer under the job's waiting notice. Windows is not asked:
     // Qt's Windows printers share an unlocked list, which only the GUI thread uses.
+    // A server that asks for a password gives no answer here, so the job goes on as it
+    // did before this check.
     if (printer.outputFormat() == QPrinter::NativeFormat) {
         const QString queue = printer.printerName();
-        if (!printing::testing::checkpoint({printing::testing::Phase::CheckPrinter, 0, 0, queue},
-                                           [&queue] { return !QPrinterInfo::printerInfo(queue).isNull(); })) {
+        auto state = printing::QueueState::Unavailable;
+        printing::testing::checkpoint({printing::testing::Phase::CheckPrinter, 0, 0, queue},
+                                      [&queue, &state] {
+            state = printing::queueState(queue);
+            return state != printing::QueueState::Unavailable;
+        });
+        if (state == printing::QueueState::Gone) {
             result.failure = PrintResult::Failure::PrinterGone;
             result.error = queue;
+            return;
+        }
+        if (state == printing::QueueState::Unavailable) {
+            result.failure = PrintResult::Failure::Start;
             return;
         }
     }

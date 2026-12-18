@@ -1,6 +1,7 @@
 #include "print/PrinterSearch.h"
 
 #include "io/Background.h"
+#include "print/PrintServer.h"
 
 #include <QGuiApplication>
 #include <QPointer>
@@ -8,9 +9,7 @@
 #include <QTimer>
 
 #ifdef Q_OS_LINUX
-#include <QScopeGuard>
 #include <qpa/qplatformprintplugin.h>
-#include <dlfcn.h>
 #include <time.h>
 #endif
 
@@ -38,40 +37,6 @@ const Printer *findPrinter(const Printers &printers, const QString &name)
     const auto found = std::ranges::find(printers, name, &Printer::name);
     return found != printers.cend() && !name.isEmpty() ? &*found : nullptr;
 }
-
-#ifdef Q_OS_LINUX
-// CUPS asks for passwords through a callback it keeps per thread. Qt registers its
-// password dialog on the thread that loads its print support, the GUI thread, so on
-// other threads CUPS prompts on the terminal, which can stop a process started in the
-// background, or fails. libcups comes with Qt's print support, which loadPrintSupport()
-// loaded first, so its headers and library are not needed to build. Qt loads plugins
-// without making their libraries' symbols global, so ask libcups itself.
-bool refusePasswords(const std::function<void()> &work)
-{
-    using Callback = const char *(*)(const char *prompt, void *http, const char *method,
-                                     const char *resource, void *userData);
-    using SetCallback = void (*)(Callback callback, void *userData);
-    static const auto setCallback = [] {
-        void *cups = dlopen("libcups.so.2", RTLD_NOW | RTLD_NOLOAD);
-        return cups ? reinterpret_cast<SetCallback>(dlsym(cups, "cupsSetPasswordCB2")) : nullptr;
-    }();
-    if (!setCallback) {
-        work();
-        return false;
-    }
-    bool asked = false;
-    setCallback([](const char *, void *, const char *, const char *, void *userData)
-                    -> const char * {
-        *static_cast<bool *>(userData) = true;
-        return nullptr;
-    }, &asked);
-    // CUPS cannot report the callback it had. On these threads it is its own default,
-    // which null restores.
-    const auto restore = qScopeGuard([] { setCallback(nullptr, nullptr); });
-    work();
-    return asked;
-}
-#endif
 
 } // namespace
 
@@ -138,14 +103,7 @@ PrinterSearch::Backend PrinterSearch::system()
                           .count());
     };
     backend.run = background::startUnawaited;
-#ifdef Q_OS_LINUX
-    backend.refusingPasswords = refusePasswords;
-#else
-    backend.refusingPasswords = [](const std::function<void()> &work) {
-        work();
-        return false;
-    };
-#endif
+    backend.refusingPasswords = refusingPasswords;
     return backend;
 }
 

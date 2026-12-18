@@ -1767,7 +1767,7 @@ thread, and Qt registers its password dialog only on the GUI thread, so on a sea
 thread CUPS would prompt on the terminal, which can stop a process started in the
 background, or fail, which looks like a list without printers. Each search therefore
 sets a callback on its thread that refuses without asking and notes the request, and
-restores CUPS's own afterwards. The search finds `cupsSetPasswordCB2` in the libcups
+restores CUPS's own afterwards (`printing::refusingPasswords()`). It finds `cupsSetPasswordCB2` in the libcups
 (`libcups.so.2`) that Qt's print support loaded, so building needs no CUPS development
 package. Without that library or symbol, no callback is set. A search that was refused
 a password while it made its list drops that list, which may lack every printer, so
@@ -1850,13 +1850,19 @@ directly, as Qt would otherwise look for a printer itself, which without a defau
 printer is a full search.
 
 A queue removed after the dialog switched to it is found by the print job. On Linux the
-job asks the print server whether the queue still exists before it submits anything,
-on its worker thread, so a server that does not answer leaves the windows responsive
-and shows the job's waiting notice with Stop waiting. Qt's CUPS engine ignores a
-refusal of the job by the server, so without this check the job would be lost without
-a word. A queue that is gone ends the job as failed with a message that names the
-printer, and nothing is printed. Windows does not check, as Qt's Windows printers share
-an unlocked list that only the GUI thread uses.
+job asks the print server about the queue before it submits anything, on its worker
+thread, so a server that does not answer leaves the windows responsive and shows the
+job's waiting notice with Stop waiting. Qt's CUPS engine ignores a refusal of the job
+by the server, so without this check the job would be lost without a word. The job
+sends one IPP Get-Printer-Attributes request through libcups, found as for password
+requests and with them refused, because Qt's own lookup reports every failure, a
+stopped or unreachable server included, as a queue that does not exist. When the server
+answers that the queue does not exist, the job ends as failed with a message that names
+the printer, and nothing is printed. When it asks for a password, nothing is known and
+the job goes on as it did before this check. When no answer comes, as when the print
+service is stopped, restarting or out of reach, the job ends with "Could not start the
+print job.". Windows does not check, as Qt's Windows printers share an unlocked list
+that only the GUI thread uses.
 
 Print to file reserves and checks the destination against source and open tabs before
 output begins. QPrinter writes a private local PDF, then closes before the worker
