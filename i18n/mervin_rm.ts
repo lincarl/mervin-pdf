@@ -901,6 +901,11 @@ Button: starts printing.</extracomment>
         <translation>Proxima pagina da la prevista</translation>
     </message>
     <message>
+        <source>The printer %1 is no longer available.</source>
+        <extracomment>Shown in the print preview area after Print found that the selected printer no longer exists, for example because it was removed or left the network. %1 is the printer&apos;s name. The dialog has already selected another printer, or Print to file when none is left, and pressing Print again uses that.</extracomment>
+        <translation>Il stampader %1 n&apos;è betg pli disponibel.</translation>
+    </message>
+    <message>
         <source>Copies per sheet: %1</source>
         <extracomment>%1 is rows times columns, for example 8. Each source page is repeated this many times on its own sheet. The Copies control separately repeats the whole job.</extracomment>
         <translation>Copias per fegl: %1</translation>

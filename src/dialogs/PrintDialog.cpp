@@ -540,9 +540,17 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
         // before native handoff, or the constructor defaults for an unsaved file.
         printer_->setOutputFileName(QString());
         printer_->setOutputFormat(QPrinter::NativeFormat);
-        printer_->setPrinterName(printerCombo_->currentData().toString());
-        if (!onSelectedPrinter())
-            return;
+        // The system dialogue opens on the selected printer, or on the printer that
+        // replaces it when it is gone.
+        for (;;) {
+            const QString name = printerCombo_->currentData().toString();
+            printer_->setPrinterName(name);
+            if (onPrinter(name))
+                break;
+            if (name.isEmpty())
+                return;
+            replaceSelectedPrinter(name);
+        }
         printer_->setPageLayout(nativeSettings_.layout);
         if (printerSelectionChanged_) {
             const QPageSize defaultSize = selectedPrinterDefaultPageSize();
@@ -841,17 +849,26 @@ void PrintDialog::replaceSelectedPrinter(const QString &removed)
     }
 }
 
-// Print must not go to another printer than the one shown. Qt keeps the QPrinter on
-// its previous printer when the selected one no longer exists, so that printer counts
-// as gone.
-bool PrintDialog::onSelectedPrinter()
+// Print must not go to another printer than the one shown. Qt keeps a QPrinter on its
+// previous printer when asked for one that no longer exists.
+bool PrintDialog::onPrinter(const QString &name) const
 {
-    const QString name = printerCombo_->currentData().toString();
-    const bool on = printerCheck_ ? printerCheck_(*printer_, name)
-        : printer_->outputFormat() == QPrinter::NativeFormat && printer_->printerName() == name;
-    if (!on)
-        replaceSelectedPrinter(name);
-    return on;
+    if (printerCheck_)
+        return printerCheck_(*printer_, name);
+    return printer_->outputFormat() == QPrinter::NativeFormat && printer_->printerName() == name;
+}
+
+QString PrintDialog::printerGoneNotice(const QString &name) const
+{
+    // The preview is at least this wide, so the name fits at any dialog size.
+    const QString shown = preview_->fontMetrics().elidedText(
+        name, Qt::ElideMiddle, preview_->minimumWidth() - 40);
+    //: Shown in the print preview area after Print found that the selected printer
+    //: no longer exists, for example because it was removed or left the network.
+    //: %1 is the printer's name. The dialog has already selected another printer, or
+    //: Print to file when none is left, and pressing Print again uses that.
+    return tr("The printer %1 is no longer available.")
+        .arg(QChar(0x2068) + shown + QChar(0x2069));
 }
 
 // Wait for the native frame and settings viewport before measuring their height.
@@ -1357,8 +1374,18 @@ void PrintDialog::accept()
             customEdit_->setFocus();
         return;
     }
-    if (!printToFile_->isChecked() && !onSelectedPrinter())
-        return;
+    if (!printToFile_->isChecked()) {
+        const QString name = printerCombo_->currentData().toString();
+        if (!onPrinter(name)) {
+            replaceSelectedPrinter(name);
+            // The switch shows the new printer's preview. The notice replaces it until the
+            // next change or Print, which shows the preview again.
+            previewTimer_->stop();
+            previewPending_ = false;
+            preview_->clear(printerGoneNotice(name));
+            return;
+        }
+    }
     if (printToFile_->isChecked()) {
         QString directory = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
         if (directory.isEmpty())

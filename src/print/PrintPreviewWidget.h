@@ -33,6 +33,8 @@ public:
     // The selected page's scale on paper, or zero when there is no valid placement.
     double scale() const;
     bool isReady() const { return !image_.isNull() && message_.isEmpty(); }
+    // The text shown instead of a page, if any.
+    QString message() const { return message_; }
     // How many times painting converted a render's colour mode, and how many times it
     // reduced a conversion to the device size, for tests.
     int conversions() const { return conversions_; }

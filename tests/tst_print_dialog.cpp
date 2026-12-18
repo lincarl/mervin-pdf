@@ -287,6 +287,7 @@ private slots:
     void identicalSearchChangesNothing();
     void dialogOpensOnTheListDefault();
     void printRefusesAPrinterTheQPrinterIsNotOn();
+    void systemDialogueOpensOnTheReplacementPrinter();
     void firstSearchShowsWhatAFreshListWouldShow();
     void searchesWaitWhilePrintIsCarriedOut();
     void newPrinterDetailsRefreshPaperSizes();
@@ -2060,12 +2061,22 @@ void TstPrintDialog::printRefusesAPrinterTheQPrinterIsNotOn()
     printers->setCurrentIndex(printers->findData(home));
     QTRY_VERIFY(print->isEnabled());
 
+    auto *preview = dialog.findChild<PrintPreviewWidget *>();
+    auto *copies = dialog.findChild<QSpinBox *>("printCopies");
+    QVERIFY(preview && copies);
     print->click();
     QVERIFY(dialog.isVisible());
     QCOMPARE(dialog.result(), int(QDialog::Rejected));
     QCOMPARE(listedPrinters(*printers), QStringList{office});
     QCOMPARE(printers->currentData().toString(), office);
     QVERIFY(!toFile->isChecked());
+    // It says which printer is gone until the next change.
+    QVERIFY(preview->message().contains(home));
+    QVERIFY(print->isEnabled());
+    QTest::qWait(250);
+    QVERIFY(preview->message().contains(home));
+    copies->setValue(2);
+    QTRY_VERIFY(preview->isReady());
 
     system->click();
     QVERIFY(dialog.isVisible());
@@ -2073,6 +2084,35 @@ void TstPrintDialog::printRefusesAPrinterTheQPrinterIsNotOn()
     QCOMPARE(printers->itemText(0), QStringLiteral("No printers available"));
     QVERIFY(toFile->isChecked());
     QVERIFY(!system->isEnabled());
+}
+
+// The system dialogue opens on the printer that replaces a gone one, also from Print
+// to file, which used to leave the button doing nothing visible.
+void TstPrintDialog::systemDialogueOpensOnTheReplacementPrinter()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    for (const bool toFileChecked : {false, true}) {
+        QPrinter printer;
+        configurePrinter(printer);
+        // Only Office exists.
+        PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"),
+                           [](const QPrinter &, const QString &name) { return name == "Office"; });
+        auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+        auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+        auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
+        QVERIFY(printers && toFile && system);
+        toFile->setChecked(false);
+        printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+        toFile->setChecked(toFileChecked);
+        system->click();
+        QCOMPARE(dialog.result(), int(QDialog::Accepted));
+        QVERIFY(dialog.useSystemDialog());
+        QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+        QCOMPARE(listedPrinters(*printers), QStringList{"Office"});
+    }
 }
 
 // The dialog opened from a list without printers. The search Print started finds some.

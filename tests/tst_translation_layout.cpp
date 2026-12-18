@@ -1792,6 +1792,36 @@ void TstTranslationLayout::print()
     QVERIFY(percent->value() > 1000);
     inspect(tiny, QStringLiteral("Print large automatic percentage"));
 
+    // Print found the selected printer gone, as when it left the network. CUPS names
+    // cannot contain spaces, so no print server has these printers.
+    const QString gone = QStringLiteral("Second floor colour laser printer beside the stairs");
+    QPrinter gonePrinter;
+    gonePrinter.setOutputFormat(QPrinter::PdfFormat);
+    gonePrinter.setPageSize(QPageSize(QPageSize::A4));
+    PrintDialog goneDialog(&gonePrinter, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+        QStringLiteral("structural-engineering-report"), nullptr, {},
+        mervin::printing::PrinterList{{{gone, QString(), QPrinterInfo()},
+                                       {QStringLiteral("Office test printer"), QString(),
+                                        QPrinterInfo()}},
+                                      gone});
+    auto *goneToFile = goneDialog.findChild<QCheckBox *>(QStringLiteral("printToFile"));
+    auto *goneConfirm = goneDialog.findChild<QPushButton *>(QStringLiteral("printConfirm"));
+    auto *gonePreview = goneDialog.findChild<mervin::PrintPreviewWidget *>();
+    QVERIFY(goneToFile && goneConfirm && gonePreview);
+    goneDialog.setAttribute(Qt::WA_DontShowOnScreen);
+    goneDialog.show();
+    goneToFile->setChecked(false);
+    QTRY_VERIFY(goneConfirm->isEnabled());
+    goneConfirm->click();
+    QVERIFY(!gonePreview->message().isEmpty());
+    inspect(goneDialog, QStringLiteral("Print selected printer no longer available"));
+    // The preview paints its message centred and wrapped inside a 20-pixel margin.
+    const QRect messageArea = gonePreview->rect().adjusted(20, 20, -20, -20);
+    const QRect messageNeeds = gonePreview->fontMetrics().boundingRect(
+        messageArea, Qt::AlignCenter | Qt::TextWordWrap, gonePreview->message());
+    QVERIFY2(messageArea.contains(messageNeeds),
+             "The printer notice does not fit the print preview");
+
     QMessageBox warning(QMessageBox::Warning, MainWindow::tr("Print"),
         MainWindow::tr("Could not finish the print job.") + QStringLiteral("\n\n")
             + MainWindow::tr("Pages sent to the printer may already have printed."),

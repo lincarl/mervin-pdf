@@ -112,7 +112,8 @@ private:
     void takePrinterDefaults(const QPrinter &printer);
     void showOpenedWithPrinters(const std::optional<mervin::printing::Preferences> &saved);
     void refreshCapabilities(const mervin::printing::Printers &printers);
-    bool onSelectedPrinter();
+    bool onPrinter(const QString &name) const;
+    QString printerGoneNotice(const QString &name) const;
     void showNoPrinters();
     QPageSize selectedPrinterDefaultPageSize();
     const PaperCapabilities &selectedPaperCapabilities();
