@@ -491,6 +491,8 @@ void TstPrinterSearch::resultsArrivingWhileAPrinterIsBuilt()
         const auto ready = search.forDialog();
         QCOMPARE(names(ready.list), QStringList{"Office"});
         QVERIFY(!search.searching());
+        // The list arrived, so the GUI thread did not search as well.
+        QCOMPARE(fake->guiSearches, 0);
     }
     {
         // With a list: a newer one arrives while the next QPrinter is built.

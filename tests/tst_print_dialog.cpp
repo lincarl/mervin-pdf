@@ -2296,9 +2296,14 @@ void TstPrintDialog::firstSearchAppliesPrinterDefaultsAtOnce()
             saved.printToFile = true;
             dialog.restorePreferences(saved);
         }
+        auto *copies = dialog.findChild<QSpinBox *>("printCopies");
+        QVERIFY(copies);
         dialog.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dialog));
         QTRY_VERIFY(preview->isReady());
+        // A change undone leaves the choices as opened, with a preview update pending.
+        copies->setValue(2);
+        copies->setValue(1);
         QSignalSpy toggled(toFile, &QCheckBox::toggled);
         queries = 0;
         dialog.updatePrinters({namedPrinters({"Lab"}), "Lab"});
