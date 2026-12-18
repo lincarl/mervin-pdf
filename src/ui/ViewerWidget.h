@@ -697,7 +697,6 @@ private:
     void idleAnnotGesture();
 
     // Find helpers.
-    void rebuildMatchIndex();
     void scrollToMatch(int matchIndex);
     void ensureCanvasRectVisible(const QRectF &canvasRect);
     void keepClearOfFindCard(const QRectF &canvasRect); // after scrolling to a match
@@ -772,8 +771,7 @@ private:
     double pendingFracY_ = 0.0;
 
     // Find state.
-    std::vector<TextMatch> matches_;
-    QHash<int, QList<int>> matchesByPage_; // page -> indices into matches_
+    std::vector<TextMatch> matches_; // ordered by page, then start
     int currentMatch_ = -1;
     QString findQuery_;
     bool findCaseSensitive_ = false;

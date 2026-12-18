@@ -417,7 +417,6 @@ void ViewerWidget::restoreFind(const QString &query, bool caseSensitive, bool wh
     documentSearch_->start(doc_, query, caseSensitive, wholeWord,
                            [this, match = currentMatch](std::vector<TextMatch> matches) {
         matches_ = std::move(matches);
-        rebuildMatchIndex();
         currentMatch_ = matches_.empty() ? -1
             : std::clamp(match, 0, static_cast<int>(matches_.size()) - 1);
         emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
@@ -530,7 +529,6 @@ void ViewerWidget::setDocument(Document *doc)
     emit annotationsChanged();
     matches_ = {};
     matches_.shrink_to_fit();
-    matchesByPage_.clear();
     currentMatch_ = -1;
     findQuery_.clear();
     emit findStatusChanged(0, 0);
@@ -1169,16 +1167,17 @@ void ViewerWidget::paintEvent(QPaintEvent *event)
             continue;
 
         // Find highlights (current match drawn in a stronger colour).
-        if (!matches_.empty()) {
-            const auto it = matchesByPage_.constFind(i);
-            if (it != matchesByPage_.constEnd()) {
-                p.setPen(Qt::NoPen);
-                for (int mi : it.value()) {
-                    const TextMatch &m = matches_[mi];
-                    p.setBrush(mi == currentMatch_ ? kCurrentMatchColor : kMatchColor);
-                    for (const QRectF &pr : textIndex_->rangeRects(m.page, m.start, m.length))
-                        p.drawRect(pageRectToWidget(i, pr));
-                }
+        const auto first = std::partition_point(matches_.begin(), matches_.end(),
+                                                [i](const TextMatch &m) { return m.page < i; });
+        const auto last = std::partition_point(first, matches_.end(),
+                                               [i](const TextMatch &m) { return m.page == i; });
+        if (first != last) {
+            p.setPen(Qt::NoPen);
+            for (auto it = first; it != last; ++it) {
+                const TextMatch &m = *it;
+                p.setBrush(it - matches_.begin() == currentMatch_ ? kCurrentMatchColor : kMatchColor);
+                for (const QRectF &pr : textIndex_->rangeRects(m.page, m.start, m.length))
+                    p.drawRect(pageRectToWidget(i, pr));
             }
         }
 
@@ -2191,46 +2190,35 @@ void ViewerWidget::syncPropertiesPopup()
 
 // ---- Find ------------------------------------------------------------------
 
-void ViewerWidget::rebuildMatchIndex()
-{
-    matchesByPage_.clear();
-    for (int i = 0; i < static_cast<int>(matches_.size()); ++i)
-        matchesByPage_[matches_[i].page].append(i);
-}
-
 void ViewerWidget::startFind(const QString &query, bool caseSensitive, bool wholeWord)
 {
     findQuery_ = query;
     findCaseSensitive_ = caseSensitive;
     findWholeWord_ = wholeWord;
+    const bool highlighted = !matches_.empty();
     matches_.clear();
-    matchesByPage_.clear();
     currentMatch_ = -1;
 
     documentSearch_->cancel();
     emit findStatusChanged(0, 0);
-    viewport()->update();
+    if (highlighted)
+        viewport()->update();
     documentSearch_->start(doc_, query, caseSensitive, wholeWord,
                            [this](std::vector<TextMatch> matches) {
         matches_ = std::move(matches);
-    rebuildMatchIndex();
 
     if (!matches_.empty()) {
         // Prefer the first match at or after the current page.
-        int chosen = 0;
-        for (int i = 0; i < static_cast<int>(matches_.size()); ++i) {
-            if (matches_[i].page >= currentPage_) {
-                chosen = i;
-                break;
-            }
-        }
-        currentMatch_ = chosen;
+        const auto after = std::partition_point(matches_.begin(), matches_.end(),
+            [page = currentPage_](const TextMatch &m) { return m.page < page; });
+        currentMatch_ = after == matches_.end() ? 0 : static_cast<int>(after - matches_.begin());
         scrollToMatch(currentMatch_);
     }
 
     emit findStatusChanged(currentMatch_ >= 0 ? currentMatch_ + 1 : 0,
                            static_cast<int>(matches_.size()));
-    viewport()->update();
+    if (!matches_.empty())
+        viewport()->update();
     });
 }
 
@@ -2261,7 +2249,6 @@ void ViewerWidget::clearFind()
     documentSearch_->cancel();
     findQuery_.clear();
     matches_.clear();
-    matchesByPage_.clear();
     currentMatch_ = -1;
     emit findStatusChanged(0, 0);
     viewport()->update();
