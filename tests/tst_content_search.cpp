@@ -39,6 +39,8 @@ private slots:
     void keepsOnlyLatestPendingQuery();
     void skipsTakenDestinations_data();
     void skipsTakenDestinations();
+    void rereadsAFileRewrittenWhileRead();
+    void finishesAFileThatKeepsChanging();
 };
 
 namespace {
@@ -499,6 +501,92 @@ void TstContentSearch::skipsTakenDestinations()
     QCOMPARE(progress[0][1].toInt(), 1);
     QVERIFY(!done[0][0].toBool());
     QCOMPARE(done[0][1].toInt(), 1);
+}
+
+namespace {
+
+// Six pages of filler, with `term` on the first or the last page.
+QList<QByteArray> termPages(bool first)
+{
+    QList<QByteArray> pages;
+    for (int page = 1; page <= 6; ++page)
+        pages << (first ? "Short filler " : "A longer filler line ") + QByteArray::number(page);
+    pages[first ? 0 : 5] += " with juniper";
+    return pages;
+}
+
+// The bytes of a PDF with `pages`, or empty on failure.
+QByteArray pagesPdfBytes(const QTemporaryDir &dir, const QString &name, const QList<QByteArray> &pages)
+{
+    QFile file(writePagesPdf(dir, name, pages));
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+} // namespace
+
+// Another program rewrites the file in place after its first page is read, moving the
+// term to that page. The search reads the new version again and finds the term.
+void TstContentSearch::rereadsAFileRewrittenWhileRead()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QString path = writePagesPdf(files, QStringLiteral("rewritten.pdf"), termPages(false));
+    const QByteArray rewritten = pagesPdfBytes(files, QStringLiteral("next.pdf"), termPages(true));
+    QVERIFY(!path.isEmpty() && !rewritten.isEmpty());
+    ContentSearch search;
+    auto rewrites = std::make_shared<std::atomic<int>>(0);
+    ContentSearch::testing::observe(search, [path, rewritten, rewrites](auto phase, const QString &file) {
+        if (phase != ContentSearch::testing::Phase::PageRead || file != path || rewrites->fetch_add(1))
+            return;
+        QFile out(path);
+        if (out.open(QIODevice::WriteOnly))
+            out.write(rewritten);
+    });
+    QSignalSpy hits(&search, &ContentSearch::hit);
+    QSignalSpy done(&search, &ContentSearch::finished);
+    search.start({path}, QStringLiteral("juniper"));
+    QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+    QCOMPARE(hits.size(), 1);
+    QCOMPARE(hits[0][0].toString(), path);
+    QCOMPARE(hits[0][1].toInt(), 1);
+    QCOMPARE(hits[0][2].toString(), QStringLiteral("Short filler 1 with juniper"));
+    QVERIFY(!done[0][0].toBool());
+    QCOMPARE(done[0][1].toInt(), 1);
+}
+
+// A file rewritten after every page it gives is read again only a few times, and the
+// search still finishes.
+void TstContentSearch::finishesAFileThatKeepsChanging()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QString path = writePagesPdf(files, QStringLiteral("changing.pdf"), termPages(false));
+    const QByteArray versions[] = {
+        pagesPdfBytes(files, QStringLiteral("first.pdf"), termPages(true)),
+        pagesPdfBytes(files, QStringLiteral("last.pdf"), termPages(false)),
+    };
+    QVERIFY(!path.isEmpty() && !versions[0].isEmpty() && !versions[1].isEmpty());
+    ContentSearch search;
+    auto rewrites = std::make_shared<std::atomic<int>>(0);
+    auto opens = std::make_shared<std::atomic<int>>(0);
+    ContentSearch::testing::observe(search, [path, versions, rewrites, opens](auto phase, const QString &file) {
+        if (phase == ContentSearch::testing::Phase::Opening)
+            ++*opens;
+        if (phase != ContentSearch::testing::Phase::PageRead || file != path)
+            return;
+        QFile out(path);
+        if (out.open(QIODevice::WriteOnly))
+            out.write(versions[rewrites->fetch_add(1) % 2]);
+    });
+    QSignalSpy progress(&search, &ContentSearch::progress);
+    QSignalSpy done(&search, &ContentSearch::finished);
+    search.start({path}, QStringLiteral("juniper"));
+    QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+    QVERIFY(!done[0][0].toBool());
+    QCOMPARE(opens->load(), 3);
+    QCOMPARE(progress.size(), 1);
+    QCOMPARE(progress[0][0].toInt(), 1);
+    QCOMPARE(progress[0][1].toInt(), 1);
 }
 
 QTEST_GUILESS_MAIN(TstContentSearch)

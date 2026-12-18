@@ -18,7 +18,8 @@ namespace mervin {
 // helper tasks and starts the next query only after they end. Nothing waits for them, so a file
 // on a share that stopped answering cannot hold up the window. A search stuck in such a file
 // keeps only the newest query waiting and starts it once the file answers, so stuck searches
-// never collect threads. It shares nothing with the render engine.
+// never collect threads. A file that changed while it was read is read again, up to twice,
+// and the last read counts. It shares nothing with the render engine.
 class ContentSearch : public QObject
 {
     Q_OBJECT
@@ -39,7 +40,8 @@ public:
     bool isRunning() const { return running_; }
 
     struct testing {
-        enum class Phase { Started, Opening };
+        // PageRead follows the reading of one page of the file it names.
+        enum class Phase { Started, Opening, PageRead };
         // Observes actual worker phases. Set before start. Callbacks run off the UI thread,
         // on several worker threads at once.
         static void observe(ContentSearch &search,

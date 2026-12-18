@@ -971,8 +971,12 @@ no match. It reads them only when its own open finds the source stamp that the
 opening thread read before its open, and skips a file that a writer has taken since.
 The opening thread looks up the first page without loading the page tree when that
 lookup, which trusts each `/Pages` node's `/Count`, finds the page the tree numbers
-first. Hits and progress are reported in path order, each file once it is
-complete, and a match abandons the file's later pages. The next query starts only
+first. MuPDF reads pages on demand, so a file another program rewrites in place
+during the scan could mix both versions. The thread that finishes a file's last page
+reads its source stamp once more, and a file whose stamp changed is read again from
+the start, at most twice. After that the last read counts. Hits and progress are
+reported in path order, each file once it is complete, and a match abandons the
+file's later pages. The next query starts only
 after the helpers end. A newer search or destroying the service stops the running one
 at its next file or page. One stuck in a file on a share that stopped answering keeps
 only the newest query waiting, so stuck searches never collect threads. Results for

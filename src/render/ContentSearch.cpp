@@ -194,6 +194,9 @@ int workerCount()
     return std::clamp(QThread::idealThreadCount(), 1, 4);
 }
 
+// How often a file that changed while it was read is read again. The last read counts.
+constexpr int kRereads = 2;
+
 } // namespace
 
 // Reads files in order on several threads. A thread that finds no unopened file helps
@@ -219,12 +222,18 @@ struct ContentSearch::Scan
         // Unset when helpers cannot join.
         QString key;
         std::optional<SourceStamp> version;
+        // Whether the file still had `version` once every page was read. MuPDF reads
+        // pages on demand, so a file rewritten in place meanwhile mixes both versions.
+        bool checked = false;
+        int rereads = 0;
+        int round = 0; // counts reads of the file, so a reader of an earlier one stops
         int match = std::numeric_limits<int>::max();
         QString snippet;
         std::vector<std::pair<int, fz_cookie *>> reading; // pages being read and their cookies
 
         int end() const { return std::min(pages, match); }
-        bool complete() const { return started && pages >= 0 && busy == 0 && next >= end(); }
+        bool read() const { return started && pages >= 0 && busy == 0 && next >= end(); }
+        bool complete() const { return read() && (checked || !version); }
     };
 
     Scan(std::shared_ptr<Shared> shared, const QStringList &paths, QString query,
@@ -282,11 +291,11 @@ struct ContentSearch::Scan
         return file.firstMissed ? file.next < file.end() : file.match != 0 && file.pages > 1;
     }
 
-    // Claims the next page of `index` worth reading, or returns -1.
-    int claim(std::size_t index, fz_cookie *cookie)
+    // Claims the next page of `index` worth reading in `round`, or returns -1.
+    int claim(std::size_t index, int round, fz_cookie *cookie)
     {
         File &file = files[index];
-        if (!current() || file.next >= file.end())
+        if (!current() || file.round != round || file.next >= file.end())
             return -1;
         ++file.busy;
         *cookie = {};
@@ -313,14 +322,16 @@ struct ContentSearch::Scan
         deliverReady();
     }
 
-    // Reads pages of `index` on `doc` until none is left.
-    void readPages(std::unique_lock<std::mutex> &lock, fz_context *ctx, fz_document *doc,
-                   std::size_t index)
+    // Reads pages of `index` on `doc` until none is left. Returns true when the file
+    // changed while it was read and this thread is to open it again.
+    bool readPages(std::unique_lock<std::mutex> &lock, fz_context *ctx, fz_document *doc,
+                   std::size_t index, const std::function<void(testing::Phase, const QString &)> &observer)
     {
         pdf_document *pdf = pdf_specifics(ctx, doc);
         bool first = true;
         fz_cookie cookie;
-        for (int page = claim(index, &cookie); page >= 0; page = claim(index, &cookie)) {
+        const int round = files[index].round;
+        for (int page = claim(index, round, &cookie); page >= 0; page = claim(index, round, &cookie)) {
             lock.unlock();
             QString text;
             bool hit = false;
@@ -331,9 +342,42 @@ struct ContentSearch::Scan
             }
             if (std::exchange(first, false) && pdf)
                 pdf_set_page_tree_cache(ctx, pdf, 1);
+            if (observer)
+                observer(testing::Phase::PageRead, files[index].path);
             lock.lock();
             finishPage(index, page, hit, std::move(snippet));
         }
+        return check(lock, index, round);
+    }
+
+    // The thread that finds `index` read in `round` with no other reader checks its stamp
+    // again. Returns true when the file is to be read again, by this thread.
+    bool check(std::unique_lock<std::mutex> &lock, std::size_t index, int round)
+    {
+        File &file = files[index];
+        if (!current() || file.round != round || !file.read() || file.checked || !file.version)
+            return false;
+        ++file.busy; // keeps the file incomplete without the lock
+        const QString path = file.path;
+        lock.unlock();
+        const SourceStamp now = sourceStamp(path);
+        lock.lock();
+        --file.busy;
+        if (now == *file.version || file.rereads >= kRereads || !current()) {
+            file.checked = true;
+            deliverReady();
+            return false;
+        }
+        ++file.rereads;
+        ++file.round;
+        file.pages = -1;
+        file.next = 0;
+        file.busy = 1;
+        file.firstMissed = false;
+        file.version.reset();
+        file.match = std::numeric_limits<int>::max();
+        file.snippet.clear();
+        return true;
     }
 
     // Opens the next file, or helps with an open one, until no work is left.
@@ -379,11 +423,13 @@ struct ContentSearch::Scan
             lock.lock();
             if (!doc)
                 continue;
-            if (same)
-                readPages(lock, ctx, doc, index);
+            const bool again = same && readPages(lock, ctx, doc, index, observer);
             lock.unlock();
             fz_drop_document(ctx, doc);
-            lock.lock();
+            if (again)
+                open(lock, ctx, index, path, observer);
+            else
+                lock.lock();
         }
     }
 
@@ -423,10 +469,13 @@ struct ContentSearch::Scan
         --file.busy;
         deliverReady(); // a skipped writer still counts as a checked input
         if (doc) {
-            readPages(lock, ctx, doc, index);
+            const bool again = readPages(lock, ctx, doc, index, observer);
             lock.unlock();
             fz_drop_document(ctx, doc);
-            lock.lock();
+            if (again)
+                open(lock, ctx, index, path, observer);
+            else
+                lock.lock();
         }
     }
 
