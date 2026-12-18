@@ -281,7 +281,7 @@ private slots:
     void firstSearchRestoresAMissingSavedPrinter();
     void changedChoicesKeepTheirPrinterWhenTheSavedOneReturns();
     void laterSearchesKeepTheSelectionWhenTheSavedPrinterReturns();
-    void savedPrintToFileStaysWhenTheSavedPrinterReturns();
+    void savedPrintToFileReturnsWithItsPrinter();
     void changedDefaultPrinterKeepsTheSelection();
     void firstSearchReplacesARemovedPrinterWithItsPaper();
     void identicalSearchChangesNothing();
@@ -1913,26 +1913,35 @@ void TstPrintDialog::laterSearchesKeepTheSelectionWhenTheSavedPrinterReturns()
 }
 
 // Print to file in the saved choices stays when the saved printer turns up.
-void TstPrintDialog::savedPrintToFileStaysWhenTheSavedPrinterReturns()
+void TstPrintDialog::savedPrintToFileReturnsWithItsPrinter()
 {
     RenderEngine engine;
     auto document = engine.openDocument(sourcePath_);
     QVERIFY(document);
+    const auto open = [&](QPrinter &printer, const QStringList &names) {
+        configurePrinter(printer);
+        return std::make_unique<PrintDialog>(&printer, &engine, document.get(), 0,
+            QPageLayout::Portrait, 1, "coloured", nullptr, onePaperEach(), listOf(names, "Office"));
+    };
     QPrinter printer;
-    configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
-                       "coloured", nullptr, onePaperEach(), listOf({"Office"}, "Office"));
-    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
-    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    auto dialog = open(printer, {"Office"});
+    auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
     QVERIFY(printers && toFile);
-    auto saved = savedForHome(dialog);
+    auto saved = savedForHome(*dialog);
     saved.printToFile = true;
-    dialog.restorePreferences(saved);
+    dialog->restorePreferences(saved);
     QVERIFY(toFile->isChecked());
 
-    dialog.updatePrinters({namedPrinters({"Office", "Home"}), "Office"});
+    // As a dialog opened with Home listed shows it: Home is the printer the system
+    // dialogue opens on and the one Print to file saves.
+    dialog->updatePrinters({namedPrinters({"Office", "Home"}), "Office"});
     QVERIFY(toFile->isChecked());
-    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
+    QPrinter freshPrinter;
+    auto fresh = open(freshPrinter, {"Office", "Home"});
+    fresh->restorePreferences(saved);
+    QCOMPARE(dialog->preferences().toJson(), fresh->preferences().toJson());
 }
 
 // The default printer can change between searches. A selection still listed stays.

@@ -1009,8 +1009,7 @@ void PrintDialog::restorePreferences(const mervin::printing::Preferences &saved)
         blockers.emplace_back(control);
 
     const int printerIndex = printerCombo_->findData(saved.printerName);
-    const bool printerMissing = printerIndex < 0 && !saved.printerName.isEmpty()
-        && !saved.printToFile;
+    const bool printerMissing = printerIndex < 0 && !saved.printerName.isEmpty();
     if (printerIndex >= 0 && printerIndex != printerCombo_->currentIndex()) {
         printerSelectionChanged_ = true;
         printerCombo_->setCurrentIndex(printerIndex);
