@@ -3,6 +3,7 @@
 #include <QPainter>
 #include <QTest>
 
+#include <algorithm>
 #include <limits>
 
 using namespace mervin::printing;
@@ -27,6 +28,7 @@ private slots:
     void rasterBandsSplitWholeRows();
     void invalidDimensionsAreEmpty();
     void colourAndGrayscaleRemainDistinct();
+    void largeRastersConvertLikeTheirRows();
     void blackAndWhiteThresholdAndTransparency();
     void painterClipsAndPreservesState();
     void blackAndWhiteScalingKeepsBinaryPixels();
@@ -406,6 +408,30 @@ void TstPrintLayout::colourAndGrayscaleRemainDistinct()
     QVERIFY(rgb.bytesPerLine() > rgb.width() * 3);
     for (ColourMode mode : {ColourMode::Grayscale, ColourMode::BlackAndWhite})
         QCOMPARE(convertColour(rgb, mode), convertColour(rows, mode));
+}
+
+void TstPrintLayout::largeRastersConvertLikeTheirRows()
+{
+    // Over a million pixels, as in a black-and-white preview, with every row different.
+    QImage source(1031, 1031, QImage::Format_RGB888);
+    for (int y = 0; y < source.height(); ++y) {
+        uchar *row = source.scanLine(y);
+        for (int x = 0; x < source.width(); ++x) {
+            row[3 * x] = uchar(y);
+            row[3 * x + 1] = uchar(y * 7 + x);
+            row[3 * x + 2] = uchar(255 - y);
+        }
+    }
+    for (ColourMode mode : {ColourMode::Grayscale, ColourMode::BlackAndWhite}) {
+        const QImage converted = convertColour(source, mode);
+        QCOMPARE(converted.size(), source.size());
+        for (int y = 0; y < source.height(); ++y) {
+            const QImage row = convertColour(source.copy(0, y, source.width(), 1), mode);
+            QVERIFY2(std::equal(row.constScanLine(0), row.constScanLine(0) + row.width(),
+                                converted.constScanLine(y)),
+                     qPrintable(QStringLiteral("row %1 differs").arg(y)));
+        }
+    }
 }
 
 void TstPrintLayout::blackAndWhiteThresholdAndTransparency()
