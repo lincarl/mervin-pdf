@@ -104,6 +104,7 @@ void ThumbnailSidebar::setDocument(Document *doc)
 {
     doc_ = doc;
     cache_.clear();
+    pendingPage_ = -1;
     model_->reset(doc_ ? doc_->pageCount() : 0);
     if (doc_)
         renderTimer_->start();
@@ -113,6 +114,13 @@ void ThumbnailSidebar::setCurrentPage(int page)
 {
     if (page < 0 || page >= model_->rowCount())
         return;
+    // Centering a row lays out every row after a new document, about a millisecond
+    // for 10,000 pages, so a closed sidebar selects the page once it is shown.
+    if (!isVisible()) {
+        pendingPage_ = page;
+        return;
+    }
+    pendingPage_ = -1;
     syncingSelection_ = true;
     const QModelIndex index = model_->index(page);
     list_->setCurrentIndex(index);
@@ -135,6 +143,8 @@ void ThumbnailSidebar::setPaused(bool paused)
 void ThumbnailSidebar::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
+    if (pendingPage_ >= 0)
+        setCurrentPage(pendingPage_);
     renderTimer_->start();
 }
 

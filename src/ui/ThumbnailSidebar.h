@@ -48,6 +48,7 @@ private:
     ThumbnailCache cache_;
     bool syncingSelection_ = false;
     bool paused_ = false;
+    int pendingPage_ = -1; // selected while the sidebar was closed
 };
 
 } // namespace mervin

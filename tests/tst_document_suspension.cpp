@@ -35,6 +35,7 @@
 #include <QListView>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QSemaphore>
 #include <QTabBar>
@@ -1240,6 +1241,31 @@ private slots:
         QVERIFY(rows->model()->index(0, 0).data(Qt::DecorationRole).value<QIcon>().isNull());
         sidebar.setDocument(nullptr);
         QCOMPARE(rows->model()->rowCount(), 0);
+    }
+
+    // A closed sidebar defers selecting the current page, which lays out every row.
+    // Opening it shows that page selected and in view, as if it had been open.
+    void closedThumbnailsSelectTheCurrentPageWhenShown()
+    {
+        RenderEngine engine;
+        const auto images = engine.openDocument(QStringLiteral(MERVIN_IMAGES_PDF));
+        QVERIFY(images);
+        const int last = images->pageCount() - 1;
+        QVERIFY(last >= 3);
+        ThumbnailSidebar sidebar(&engine);
+        sidebar.resize(220, 300);
+        sidebar.setDocument(images.get());
+        sidebar.setCurrentPage(1);
+        sidebar.setCurrentPage(last);
+        auto *rows = sidebar.findChild<QListView *>();
+        QVERIFY(rows);
+        QSignalSpy selected(&sidebar, &ThumbnailSidebar::pageSelected);
+        sidebar.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&sidebar));
+        QCOMPARE(rows->currentIndex().row(), last);
+        QVERIFY(rows->verticalScrollBar()->value() > 0);
+        QVERIFY(rows->viewport()->rect().contains(rows->visualRect(rows->currentIndex())));
+        QVERIFY(selected.isEmpty());
     }
 
     /// Restores visible document context after checkpoint failure.
