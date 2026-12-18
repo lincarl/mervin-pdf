@@ -2044,8 +2044,11 @@ void TstPrintDialog::printRefusesAPrinterTheQPrinterIsNotOn()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
+    // CUPS printer names cannot contain spaces, so no print server has these.
+    const QString office = QStringLiteral("Office test printer");
+    const QString home = QStringLiteral("Home test printer");
     PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
-                       "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"));
+                       "coloured", nullptr, onePaperEach(), listOf({office, home}, office));
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
     auto *print = dialog.findChild<QPushButton *>("printConfirm");
@@ -2054,14 +2057,14 @@ void TstPrintDialog::printRefusesAPrinterTheQPrinterIsNotOn()
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog));
     toFile->setChecked(false);
-    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    printers->setCurrentIndex(printers->findData(home));
     QTRY_VERIFY(print->isEnabled());
 
     print->click();
     QVERIFY(dialog.isVisible());
     QCOMPARE(dialog.result(), int(QDialog::Rejected));
-    QCOMPARE(listedPrinters(*printers), QStringList{"Office"});
-    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+    QCOMPARE(listedPrinters(*printers), QStringList{office});
+    QCOMPARE(printers->currentData().toString(), office);
     QVERIFY(!toFile->isChecked());
 
     system->click();
