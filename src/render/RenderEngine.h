@@ -89,7 +89,8 @@ public:
     // Renders on the base context under the document's access lock, alongside the
     // worker pool. Returns a null QImage on failure, and on the screen thread while a
     // job holds the document or waits for it (see Document::ScreenQuery), setting
-    // *busy then. scale maps points->pixels (e.g. dpi/72); rotation is 0/90/180/270.
+    // *busy then. A caller that passes `busy` asks again later, so that refusal is not
+    // logged. scale maps points->pixels (e.g. dpi/72); rotation is 0/90/180/270.
     QImage renderPageImage(Document *doc, int pageNo, double scale, int rotation,
                            bool *busy = nullptr);
 

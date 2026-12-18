@@ -390,7 +390,7 @@ Document::Hold::~Hold()
     lifetime_->holds.fetch_sub(1);
 }
 
-Document::ScreenQuery::ScreenQuery(DocumentLifetime &lifetime, const char *method)
+Document::ScreenQuery::ScreenQuery(DocumentLifetime &lifetime, const char *method, bool expected)
 {
     if (!QThread::isMainThread())
         return;
@@ -413,7 +413,8 @@ Document::ScreenQuery::ScreenQuery(DocumentLifetime &lifetime, const char *metho
     lifetime.screenQueries.fetch_sub(1);
     refused_ = true;
     ++screenRefusals;
-    qWarning("Mervin: %s refused on the screen thread while a job holds the document.", method);
+    if (!expected)
+        qWarning("Mervin: %s refused on the screen thread while a job holds the document.", method);
 }
 
 Document::ScreenQuery::~ScreenQuery()

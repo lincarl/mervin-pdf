@@ -729,7 +729,7 @@ QImage RenderEngine::renderPageImage(Document *doc, int pageNo, double scale, in
     fz_context *base = base_.get();
     if (!doc)
         return {};
-    const Document::ScreenQuery query(*doc->lifetime(), "RenderEngine::renderPageImage");
+    const Document::ScreenQuery query(*doc->lifetime(), "RenderEngine::renderPageImage", busy != nullptr);
     if (query.refused()) {
         if (busy)
             *busy = true;

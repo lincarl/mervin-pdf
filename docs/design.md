@@ -891,8 +891,9 @@ another job holds or waits for the document. The viewer uses cache-only model
 reads and queued mutations, so this guard cannot silently discard its edits.
 The thumbnail sidebar renders on the UI thread through the same guard. While a job
 holds the document, it tries the rows in view again every 100 ms until they render
-or leave the view. A page that fails to render is not tried again until the rows
-next change.
+or leave the view. These retries expect the refusal, so it is counted but not logged;
+other refused callers log a warning. A page that fails to render is not tried again
+until the rows next change.
 `isPdf` and form presence are immutable facts resolved during document opening.
 
 Each render request carries the requesting viewer's identifier, view epoch, and

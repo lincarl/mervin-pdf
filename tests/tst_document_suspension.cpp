@@ -1339,6 +1339,40 @@ private slots:
         QCOMPARE(rows->verticalScrollBar()->value(), 0);
     }
 
+    // The thumbnails' retries while a job holds the document log nothing, although the
+    // refusals are counted. A caller that does not expect the refusal still logs it.
+    void thumbnailRetriesLogNoWarning()
+    {
+        static std::atomic<int> warnings{0};
+        warnings = 0;
+        const QtMessageHandler previous = qInstallMessageHandler(
+            [](QtMsgType type, const QMessageLogContext &, const QString &message) {
+                if (type == QtWarningMsg && message.contains(QLatin1String("refused on the screen thread")))
+                    ++warnings;
+            });
+        const auto restore = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        RenderEngine engine;
+        const auto images = engine.openDocument(QStringLiteral(MERVIN_IMAGES_PDF));
+        QVERIFY(images);
+        ThumbnailSidebar sidebar(&engine);
+        sidebar.resize(220, 250);
+        sidebar.setDocument(images.get());
+        sidebar.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&sidebar));
+        auto *rows = sidebar.findChild<QListView *>();
+        QVERIFY(rows && rows->model());
+        QTRY_VERIFY(!rows->model()->index(0, 0).data(Qt::DecorationRole).value<QIcon>().isNull());
+        mervin::testing::SavingJob job{images->lifetime()};
+        mervin::testing::Stall stall(job, 10000);
+        const int before = Document::testing::refusals();
+        sidebar.resize(220, 700);
+        QTRY_VERIFY(Document::testing::refusals() >= before + 3); // the retries ran
+        QCOMPARE(warnings.load(), 0);
+        QVERIFY(engine.renderPageImage(images.get(), 0, 0.1, 0).isNull());
+        QCOMPARE(warnings.load(), 1);
+        QVERIFY(stall.holding());
+    }
+
     // A closed sidebar defers selecting the current page, which lays out every row.
     // Opening it shows that page selected and in view, as if it had been open.
     void closedThumbnailsSelectTheCurrentPageWhenShown()
