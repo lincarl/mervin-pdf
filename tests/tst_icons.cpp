@@ -135,6 +135,7 @@ private slots:
     void everyGlyphPaints_data();
     void everyGlyphPaints();
     void inkColourIsHonoured();
+    void glyphPixmapFollowsEveryOption();
     void translucentInkAndRequestBounds();
     void relatedGlyphsAreDistinct_data();
     void relatedGlyphsAreDistinct();
@@ -307,6 +308,35 @@ void TestIcons::inkColourIsHonoured()
         QVERIFY2(sawRed && sawBlue,
                  qPrintable(QStringLiteral("%1 does not take the requested ink").arg(e.name)));
     }
+}
+
+// glyphPixmap() keeps its renders, so a request that differs from an earlier one in a
+// single option must still get pixels for its own options.
+void TestIcons::glyphPixmapFollowsEveryOption()
+{
+    using mervin::icons::glyphPixmap;
+    const auto image = [](const QPixmap &pm) { return pm.toImage().convertToFormat(QImage::Format_ARGB32); };
+    const auto mostlyBlue = [](const QImage &img) {
+        int blue = 0, red = 0;
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x) {
+                const QRgb px = img.pixel(x, y);
+                if (qAlpha(px) < 200)
+                    continue;
+                ++(qBlue(px) > qRed(px) ? blue : red);
+            }
+        return blue > 0 && red == 0;
+    };
+    const QColor red(220, 0, 0), blue(0, 0, 220);
+    const QImage redStar = image(glyphPixmap(Glyph::Star, red, 24, 2.0));
+    QVERIFY(!mostlyBlue(redStar));
+    QVERIFY(mostlyBlue(image(glyphPixmap(Glyph::Star, blue, 24, 2.0))));
+    QVERIFY(inkCount(image(glyphPixmap(Glyph::Star, red, 24, 3.0))) > inkCount(redStar));
+    QVERIFY(inkCount(image(glyphPixmap(Glyph::Star, red, 24, 2.0, blue))) > inkCount(redStar));
+    QCOMPARE(glyphPixmap(Glyph::Star, red, 24, 0, QColor(), 1.0).size(), QSize(24, 24));
+    const QPixmap doubled = glyphPixmap(Glyph::Star, red, 24, 0, QColor(), 2.0);
+    QCOMPARE(doubled.size(), QSize(48, 48));
+    QCOMPARE(doubled.devicePixelRatio(), 2.0);
 }
 
 // Alpha survives SVG tinting, and rectangular or empty requests keep their bounds.
