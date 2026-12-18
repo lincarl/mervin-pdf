@@ -1652,9 +1652,12 @@ so a burst renders at most twice. Resizes and typed page selections always wait 
 that pause. The preview renders once the dialog has sized itself to its settings.
 
 Printer discovery can wait for network browsing, about 250 ms with CUPS and Avahi.
-Before the dialog, Print searches for printers on a worker thread while the GUI thread
+On Linux, Print searches for printers on a worker thread while the GUI thread
 constructs its QPrinter, which searches again when there is no default printer. The
-dialog reuses the found printers' details for paper sizes instead of querying each
+CUPS print devices keep no shared state, and CUPS keeps its connection state per
+thread. Qt's Windows print devices share an unlocked list, so on Windows, and when
+the worker cannot start, the search runs on the GUI thread after the QPrinter exists.
+The dialog reuses the found printers' details for paper sizes instead of querying each
 selected printer again.
 
 Print to file reserves and checks the destination against source and open tabs before

@@ -63,8 +63,9 @@ public:
                 PaperQuery paperQuery = {},
                 std::optional<QList<QPrinterInfo>> printers = std::nullopt);
 
-    // Searches for the available printers on another thread. Each search can wait for
-    // network discovery, so a caller can construct its QPrinter in the meantime.
+    // Each search can wait for network discovery. On Linux it runs on another thread,
+    // so a caller can construct its QPrinter in the meantime. Elsewhere, and when no
+    // thread can start, it runs on the calling thread when the result is requested.
     static std::future<QList<QPrinterInfo>> findPrinters();
 
     // Valid after exec() == Accepted, when useSystemDialog() == false.

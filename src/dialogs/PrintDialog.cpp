@@ -36,6 +36,7 @@
 #include <QVBoxLayout>
 
 #include <limits>
+#include <system_error>
 #include <vector>
 
 using mervin::printing::Alignment;
@@ -838,9 +839,17 @@ void PrintDialog::queuePreview(bool leading)
 
 std::future<QList<QPrinterInfo>> PrintDialog::findPrinters()
 {
+    const auto search = [] { return QPrinterInfo::availablePrinters(); };
+#ifdef Q_OS_LINUX
     // Qt loads its print plugin on first use without locking, so load it on this thread.
     QPrinterInfo::defaultPrinterName();
-    return std::async(std::launch::async, [] { return QPrinterInfo::availablePrinters(); });
+    try {
+        return std::async(std::launch::async, search);
+    } catch (const std::system_error &) {
+    }
+#endif
+    // Qt's Windows print devices share an unlocked list with the caller's QPrinter.
+    return std::async(std::launch::deferred, search);
 }
 
 QPrinterInfo PrintDialog::printerInfo(const QString &name) const
