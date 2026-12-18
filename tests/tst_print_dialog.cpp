@@ -1798,9 +1798,12 @@ void TstPrintDialog::foundPrintersKeepTheDialogSize()
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *settings = dialog.findChild<QScrollArea *>("printSettingsScroll");
     auto *layout = dialog.findChild<QComboBox *>("printPageLayout");
-    QVERIFY(printers && settings && layout);
+    auto *preview = dialog.findChild<PrintPreviewWidget *>();
+    QVERIFY(printers && settings && layout && preview);
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    // The dialog fits itself to its settings after showing, then renders the preview.
+    QTRY_VERIFY(preview->isReady());
     QCoreApplication::processEvents();
     const QSize size = dialog.size();
     const int column = settings->width();
@@ -1817,11 +1820,10 @@ void TstPrintDialog::foundPrintersKeepTheDialogSize()
     // Repeat page widens the settings column for its own controls only.
     layout->setCurrentIndex(layout->findData(static_cast<int>(printing::PageLayoutMode::Repeat)));
     layout->setCurrentIndex(layout->findData(static_cast<int>(printing::PageLayoutMode::Single)));
-    QCoreApplication::processEvents();
-    QCOMPARE(dialog.size(), size);
-    QCOMPARE(settings->width(), column);
-    QCOMPARE(settings->widget()->width(), content);
-    QCOMPARE(printers->width(), combo);
+    QTRY_COMPARE(dialog.size(), size);
+    QTRY_COMPARE(settings->width(), column);
+    QTRY_COMPARE(settings->widget()->width(), content);
+    QTRY_COMPARE(printers->width(), combo);
 }
 
 // A list up to one search interval old can lack the file's saved printer. The first
