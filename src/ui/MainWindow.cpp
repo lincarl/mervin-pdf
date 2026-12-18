@@ -1793,7 +1793,8 @@ bool MainWindow::openFile(const QString &path, bool allowDuplicate, int atIndex,
         }
     }
 
-    auto *page = new TabPage(engine_);
+    auto *page = new TabPage(
+        engine_, tabs_->findChild<QStackedWidget *>(QString(), Qt::FindDirectChildrenOnly));
     wireTabLifecycle(page);
     applySettingsToViewer(page->viewer());
     if (lazy)
