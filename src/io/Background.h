@@ -21,9 +21,12 @@ namespace mervin::background {
 void start(std::function<void()> work);
 
 // Like start(), for work that nothing can tell to stop, such as a printer search
-// waiting for the network. settle() does not wait for it and fails while it runs,
-// so the end of the process leaves it behind at once.
+// waiting for the network. settle() does not wait for it and fails while it runs.
 void startUnawaited(std::function<void()> work);
+
+// Waits up to `ms` milliseconds for the unawaited work to finish. True when none is
+// left.
+bool settleUnawaited(int ms);
 
 // Runs `fn` on the UI thread, from any thread, unless `context` has been
 // destroyed by then. `context` must live on the UI thread. Dropped once

@@ -19,6 +19,7 @@ std::atomic<int> active{0};
 std::atomic<int> unawaited{0};
 std::mutex activeMutex;
 std::condition_variable idle; // notified when `active` reaches zero
+std::condition_variable unawaitedIdle; // notified when `unawaited` reaches zero
 std::mutex postMutex;
 bool closed = false; // guarded by postMutex
 
@@ -54,7 +55,9 @@ void startUnawaited(std::function<void()> work)
     pool()->start([work = std::move(work)]() mutable {
         work();
         work = nullptr;
-        --unawaited;
+        std::lock_guard<std::mutex> lock(activeMutex);
+        if (--unawaited == 0)
+            unawaitedIdle.notify_all();
     });
 }
 
@@ -160,6 +163,13 @@ bool settle(int ms)
     const bool awaited = idle.wait_for(lock, std::chrono::milliseconds(ms),
                                        [] { return active.load() == 0; });
     return awaited && unawaited.load() == 0;
+}
+
+bool settleUnawaited(int ms)
+{
+    std::unique_lock<std::mutex> lock(activeMutex);
+    return unawaitedIdle.wait_for(lock, std::chrono::milliseconds(ms),
+                                  [] { return unawaited.load() == 0; });
 }
 
 void shutDown()

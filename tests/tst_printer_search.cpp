@@ -363,7 +363,10 @@ void TstPrinterSearch::exitLeavesARunningSearchBehind()
     settling.start();
     QVERIFY(!background::settle(5000));
     QVERIFY(settling.elapsed() < 4000);
+    // The very end of the process waits for it only briefly.
+    QVERIFY(!background::settleUnawaited(50));
     fake->release();
+    QVERIFY(background::settleUnawaited(10000));
     QTRY_COMPARE_WITH_TIMEOUT(background::running(), 0, 10000);
     QVERIFY(background::settle(0));
     QCOMPARE(fake->finished, 1);

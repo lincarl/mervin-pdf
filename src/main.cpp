@@ -501,11 +501,19 @@ int main(int argc, char *argv[])
         }
         if (!mervin::relaunch::startIfDue(saved))
             std::fprintf(stderr, "MervinPDF: could not start the next copy\n");
+        // Destroying the application frees Qt's print support, which a printer search
+        // still inside Qt would go on using. The search stops at its next step; if it
+        // does not get there in time, leave as below, without destroying the
+        // application.
+        if (!mervin::background::settleUnawaited(200)) {
+            std::fflush(stdout);
+            std::fflush(stderr);
+            std::_Exit(code);
+        }
         app.reset();
         // Background work told to stop gets a moment. Work still running then is
-        // stuck on a drive that stopped answering, or is a printer search that
-        // nothing can stop, and holds its threads, and static destructors could
-        // free what they use. Leave without running them, as
+        // stuck on a drive that stopped answering and holds its threads, and static
+        // destructors could free what they use. Leave without running them, as
         // nothing is left to save. Only our own output is flushed: flushing every
         // stream would wait for one that a stuck read of a document holds.
         if (!mervin::background::settle(200)) {
