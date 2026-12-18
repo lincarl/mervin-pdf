@@ -541,10 +541,6 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
         committing_ = true;
         bool accepted = false;
         const auto finish = qScopeGuard([this, &accepted] { finishCommitting(accepted); });
-        // Live preview changes the supplied printer. Restore the saved baseline
-        // before native handoff, or the constructor defaults for an unsaved file.
-        printer_->setOutputFileName(QString());
-        printer_->setOutputFormat(QPrinter::NativeFormat);
         // The system dialogue opens on the selected printer, or on the printer that
         // replaces it when it is gone.
         QString gone;
@@ -553,6 +549,9 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                 showPrinterGone(gone);
             return;
         }
+        // Live preview changes the supplied printer. Restore the saved baseline
+        // before native handoff, or the constructor defaults for an unsaved file.
+        printer_->setOutputFileName(QString());
         printer_->setPageLayout(nativeSettings_.layout);
         if (printerSelectionChanged_) {
             const QPageSize defaultSize = selectedPrinterDefaultPageSize();
@@ -716,14 +715,24 @@ void PrintDialog::showOpenedWithPrinters(const std::optional<mervin::printing::P
     if (const QPageSize paper = info.defaultPageSize(); paper.isValid())
         fresh.setPageSize(paper);
     fresh.setPageOrientation(initialOrientation_);
-    takePrinterDefaults(fresh);
-    printToFile_->setChecked(false);
-    refreshPaperSizes(fresh.pageLayout().pageSize());
+    {
+        // One change, as restorePreferences() makes it. Half-applied defaults must not
+        // reach the preview or the QPrinter.
+        const QSignalBlocker copies(copiesSpin_), colour(colorCombo_), twoSided(twoSidedCheck_),
+            toFile(printToFile_);
+        takePrinterDefaults(fresh);
+        if (!saved || !saved->printToFile) {
+            printToFile_->setChecked(false);
+            printerCombo_->setEnabled(true);
+            twoSidedCheck_->setEnabled(true);
+            refreshPaperSizes(fresh.pageLayout().pageSize());
+        }
+    }
     printerSelectionChanged_ = false;
     if (saved)
         restorePreferences(*saved);
     else
-        schedulePreview();
+        refreshPreview();
 }
 
 // A printer's details come with each search. Paper sizes read from older details are
@@ -1284,12 +1293,16 @@ bool PrintDialog::applyPrinterSettings(QString *error)
     // Device changes reset driver properties, so apply every explicit option afterwards.
     const bool toFile = printToFile_->isChecked();
     const QPrinter::OutputFormat format = toFile ? QPrinter::PdfFormat : QPrinter::NativeFormat;
+    const QString name = printerCombo_->currentData().toString();
     if (printer_->outputFormat() != format) {
+        // Leaving PDF output without a printer makes Qt find one itself, which without a
+        // default printer is a full search, so switch to the selected printer first.
+        if (!toFile && !name.isEmpty())
+            printer_->setPrinterName(name);
         printer_->setOutputFileName(QString());
         printer_->setOutputFormat(format);
     }
     if (!toFile) {
-        const QString name = printerCombo_->currentData().toString();
         if (name.isEmpty()) {
             *error = tr("Choose a printer or print to a PDF file.");
             return false;

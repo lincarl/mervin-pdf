@@ -292,6 +292,7 @@ private slots:
     void searchesWaitWhilePrintersAreChosen();
     void systemDialogueOpensOnTheReplacementPrinter();
     void systemDialogueWithNoPrinterLeftSaysSo();
+    void firstSearchAppliesPrinterDefaultsAtOnce();
     void firstSearchShowsWhatAFreshListWouldShow();
     void searchesWaitWhilePrintIsCarriedOut();
     void newPrinterDetailsRefreshPaperSizes();
@@ -2247,6 +2248,55 @@ void TstPrintDialog::systemDialogueWithNoPrinterLeftSaysSo()
     QVERIFY(!system->isEnabled());
     QVERIFY(preview->message().contains(QStringLiteral("Home")));
     QVERIFY(print->isEnabled());
+}
+
+// The defaults for the printers the first search found apply as one change. Half
+// applied, they would show the printer with paper it lacks and disable Print.
+void TstPrintDialog::firstSearchAppliesPrinterDefaultsAtOnce()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    // Lab has no A3, the paper the dialog opened with.
+    int queries = 0;
+    const auto paper = [&queries](const QString &) {
+        ++queries;
+        return PrintDialog::PaperCapabilities{
+            {QPageSize(QPageSize::A4), QPageSize(QPageSize::Letter)}, false, {}, {}};
+    };
+    for (const bool savedToFile : {false, true}) {
+        QPrinter printer;
+        configurePrinter(printer);
+        printer.setPageSize(QPageSize(QPageSize::A3));
+        PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "coloured", nullptr, paper, listOf({}));
+        auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+        auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        auto *preview = dialog.findChild<PrintPreviewWidget *>();
+        QVERIFY(printers && toFile && print && preview);
+        if (savedToFile) {
+            auto saved = dialog.preferences();
+            saved.printerName = QStringLiteral("Lab");
+            saved.printToFile = true;
+            dialog.restorePreferences(saved);
+        }
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        QTRY_VERIFY(preview->isReady());
+        QSignalSpy toggled(toFile, &QCheckBox::toggled);
+        queries = 0;
+        dialog.updatePrinters({namedPrinters({"Lab"}), "Lab"});
+        QCOMPARE(printers->currentData().toString(), QStringLiteral("Lab"));
+        QCOMPARE(toFile->isChecked(), savedToFile);
+        // One change, so nothing reacted to a half-applied state. Saved choices that
+        // print to a file never leave Print to file, so Lab's paper is not asked for.
+        QCOMPARE(toggled.size(), 0);
+        QCOMPARE(queries == 0, savedToFile);
+        QVERIFY(print->isEnabled());
+        QVERIFY(preview->message()
+                != QStringLiteral("This printer does not support the selected paper size."));
+    }
 }
 
 // The dialog opened from a list without printers. The search Print started finds some.
