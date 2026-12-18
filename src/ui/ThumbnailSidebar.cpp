@@ -132,9 +132,17 @@ void ThumbnailSidebar::setPaused(bool paused)
         renderTimer_->start(); // the rows scrolled into view meanwhile
 }
 
+void ThumbnailSidebar::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    renderTimer_->start();
+}
+
 void ThumbnailSidebar::renderVisible()
 {
-    if (!doc_ || !engine_ || paused_)
+    // Thumbnails render on the UI thread under the document lock, which would delay
+    // the page itself, so a closed sidebar renders none.
+    if (!doc_ || !engine_ || paused_ || !isVisible())
         return;
     const QRect vp = list_->viewport()->rect();
     const int rows = model_->rowCount();

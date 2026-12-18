@@ -32,6 +32,9 @@ public:
 signals:
     void pageSelected(int page);
 
+protected:
+    void showEvent(QShowEvent *event) override;
+
 private slots:
     void renderVisible(); // render thumbnails for currently-visible rows
 
