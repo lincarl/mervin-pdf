@@ -4,6 +4,7 @@
 #include "print/PrintPreferences.h"
 #include "print/PrinterSearch.h"
 
+#include <QDeadlineTimer>
 #include <QDialog>
 #include <QHash>
 #include <QList>
@@ -78,8 +79,8 @@ public:
     // sizes read again. A list with no changes changes nothing. While every choice is
     // still as the dialog opened, the first search also shows what the dialog would
     // have opened with when it opened without printers, and restores the saved choices
-    // when it opened without their printer. While Print is being carried out, the
-    // newest search waits and applies only if the dialog stays open.
+    // when it opened without their printer. While Print or the system dialogue button is
+    // handled, the newest search waits and applies only if the dialog stays open.
     void updatePrinters(const mervin::printing::PrinterList &list);
 
     // Each search can wait for network discovery. On Linux it runs on another thread,
@@ -113,7 +114,10 @@ private:
     void showOpenedWithPrinters(const std::optional<mervin::printing::Preferences> &saved);
     void refreshCapabilities(const mervin::printing::Printers &printers);
     bool onPrinter(const QString &name) const;
+    bool useSelectedPrinter(QString *gone);
     QString printerGoneNotice(const QString &name) const;
+    void showPrinterGone(const QString &name);
+    void finishCommitting(bool accepted);
     void showNoPrinters();
     QPageSize selectedPrinterDefaultPageSize();
     const PaperCapabilities &selectedPaperCapabilities();
@@ -167,9 +171,14 @@ private:
         bool savedPrinterMissing = false; // saved choices name a printer the list lacked
     };
     std::optional<Opening> opening_;
-    // Set while Print opens the file picker. The newest search waits meanwhile.
+    // Set while Print or the system dialogue button is handled. Qt's password dialog for
+    // the print server, which choosing a printer can open, and the file picker deliver
+    // searches meanwhile, and the newest one waits.
     bool committing_ = false;
     std::optional<mervin::printing::PrinterList> deferred_;
+    // A second press of Print right after it switched away from a gone printer is part
+    // of the first, so the switch's notice is not printed past unread.
+    QDeadlineTimer ignorePrintUntil_;
 
     QComboBox *printerCombo_ = nullptr;
     QComboBox *paperSizeCombo_ = nullptr;

@@ -7,6 +7,7 @@
 #include "ui/Icons.h"
 #include "ui/Theme.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -25,6 +26,7 @@
 #include <QPrinterInfo>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QShowEvent>
 #include <QSignalBlocker>
@@ -536,20 +538,20 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     systemButton->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P));
     connect(systemButton, &QPushButton::clicked, this, [this] {
         opening_.reset();
+        committing_ = true;
+        bool accepted = false;
+        const auto finish = qScopeGuard([this, &accepted] { finishCommitting(accepted); });
         // Live preview changes the supplied printer. Restore the saved baseline
         // before native handoff, or the constructor defaults for an unsaved file.
         printer_->setOutputFileName(QString());
         printer_->setOutputFormat(QPrinter::NativeFormat);
         // The system dialogue opens on the selected printer, or on the printer that
         // replaces it when it is gone.
-        for (;;) {
-            const QString name = printerCombo_->currentData().toString();
-            printer_->setPrinterName(name);
-            if (onPrinter(name))
-                break;
-            if (name.isEmpty())
-                return;
-            replaceSelectedPrinter(name);
+        QString gone;
+        if (!useSelectedPrinter(&gone)) {
+            if (!gone.isEmpty())
+                showPrinterGone(gone);
+            return;
         }
         printer_->setPageLayout(nativeSettings_.layout);
         if (printerSelectionChanged_) {
@@ -564,6 +566,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
         printer_->setFromTo(nativeSettings_.from, nativeSettings_.to);
         printer_->setPrintRange(nativeSettings_.range);
         useSystemDialog_ = true;
+        accepted = true;
         QDialog::accept();
     });
     connect(printButton_, &QPushButton::clicked, this, &PrintDialog::accept);
@@ -857,6 +860,42 @@ bool PrintDialog::onPrinter(const QString &name) const
     if (printerCheck_)
         return printerCheck_(*printer_, name);
     return printer_->outputFormat() == QPrinter::NativeFormat && printer_->printerName() == name;
+}
+
+// Puts the QPrinter on the selected printer, or on the printer that replaces it as when a
+// search no longer finds it, until one takes it or none is left. Returns whether one took
+// it. `gone` receives the first printer that could not be used.
+bool PrintDialog::useSelectedPrinter(QString *gone)
+{
+    for (;;) {
+        const QString name = printerCombo_->currentData().toString();
+        printer_->setPrinterName(name);
+        if (onPrinter(name))
+            return true;
+        if (name.isEmpty())
+            return false;
+        if (gone->isEmpty())
+            *gone = name;
+        replaceSelectedPrinter(name);
+    }
+}
+
+// Shows the notice for `name` in place of the preview until the next change or Print.
+void PrintDialog::showPrinterGone(const QString &name)
+{
+    // The switch can leave Print disabled until its preview update, which the notice
+    // replaces, so validate now.
+    refreshPreview();
+    preview_->clear(printerGoneNotice(name));
+    ignorePrintUntil_.setRemainingTime(QApplication::doubleClickInterval());
+}
+
+void PrintDialog::finishCommitting(bool accepted)
+{
+    committing_ = false;
+    const auto list = std::exchange(deferred_, std::nullopt);
+    if (list && !accepted)
+        updatePrinters(*list);
 }
 
 QString PrintDialog::printerGoneNotice(const QString &name) const
@@ -1368,8 +1407,13 @@ void PrintDialog::updateNavigation()
 
 void PrintDialog::accept()
 {
+    if (!ignorePrintUntil_.hasExpired())
+        return;
     // Pressing Print is the user's choice, which a later search must not redo.
     opening_.reset();
+    committing_ = true;
+    bool accepted = false;
+    const auto finish = qScopeGuard([this, &accepted] { finishCommitting(accepted); });
     // Flush pending edits before opening the file picker or handing off to the printer.
     if (!refreshPreview()) {
         if (customRadio_->isChecked())
@@ -1377,14 +1421,10 @@ void PrintDialog::accept()
         return;
     }
     if (!printToFile_->isChecked()) {
-        const QString name = printerCombo_->currentData().toString();
-        if (!onPrinter(name)) {
-            replaceSelectedPrinter(name);
-            // The switch shows the new printer's preview. The notice replaces it until the
-            // next change or Print, which shows the preview again.
-            previewTimer_->stop();
-            previewPending_ = false;
-            preview_->clear(printerGoneNotice(name));
+        QString gone;
+        useSelectedPrinter(&gone);
+        if (!gone.isEmpty()) {
+            showPrinterGone(gone);
             return;
         }
     }
@@ -1396,18 +1436,13 @@ void PrintDialog::accept()
         const QString base = suggestedFileName_.isEmpty() ? tr("document") : suggestedFileName_;
         const QString suggested = QDir(directory).filePath(base + QStringLiteral(".pdf"));
         // The output must match the choices shown when the picker opened.
-        committing_ = true;
         const QString path = QFileDialog::getSaveFileName(this, tr("Print to file"), suggested,
                                                          //: File type filter. Keep "(*.pdf)".
                                                          tr("PDF files (*.pdf)"));
-        committing_ = false;
-        if (path.isEmpty()) {
-            if (const auto list = std::exchange(deferred_, std::nullopt))
-                updatePrinters(*list);
+        if (path.isEmpty())
             return;
-        }
         printer_->setOutputFileName(path);
     }
-    deferred_.reset();
+    accepted = true;
     QDialog::accept();
 }

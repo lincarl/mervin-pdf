@@ -287,7 +287,11 @@ private slots:
     void identicalSearchChangesNothing();
     void dialogOpensOnTheListDefault();
     void printRefusesAPrinterTheQPrinterIsNotOn();
+    void printSkipsEveryGonePrinter();
+    void secondPrintRightAfterASwitchIsIgnored();
+    void searchesWaitWhilePrintersAreChosen();
     void systemDialogueOpensOnTheReplacementPrinter();
+    void systemDialogueWithNoPrinterLeftSaysSo();
     void firstSearchShowsWhatAFreshListWouldShow();
     void searchesWaitWhilePrintIsCarriedOut();
     void newPrinterDetailsRefreshPaperSizes();
@@ -2069,23 +2073,120 @@ void TstPrintDialog::printRefusesAPrinterTheQPrinterIsNotOn()
     print->click();
     QVERIFY(dialog.isVisible());
     QCOMPARE(dialog.result(), int(QDialog::Rejected));
-    QCOMPARE(listedPrinters(*printers), QStringList{office});
-    QCOMPARE(printers->currentData().toString(), office);
-    QVERIFY(!toFile->isChecked());
-    // It says which printer is gone until the next change.
+    // Qt can switch to neither printer, so only Print to file is left.
+    QCOMPARE(printers->itemText(0), QStringLiteral("No printers available"));
+    QVERIFY(toFile->isChecked());
+    QVERIFY(!system->isEnabled());
+    // It says which printer is gone until the next change, with Print available.
     QVERIFY(preview->message().contains(home));
     QVERIFY(print->isEnabled());
     QTest::qWait(250);
     QVERIFY(preview->message().contains(home));
+    QVERIFY(print->isEnabled());
     copies->setValue(2);
     QTRY_VERIFY(preview->isReady());
+}
 
-    system->click();
+// Print goes on past every printer Qt cannot switch to, and prints nothing.
+void TstPrintDialog::printSkipsEveryGonePrinter()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    // Only Office exists. Lab is the default printer.
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(), listOf({"Home", "Lab", "Office"}, "Lab"),
+                       [](const QPrinter &, const QString &name) { return name == "Office"; });
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    auto *preview = dialog.findChild<PrintPreviewWidget *>();
+    QVERIFY(printers && toFile && print && preview);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    toFile->setChecked(false);
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    QTRY_VERIFY(print->isEnabled());
+    print->click();
     QVERIFY(dialog.isVisible());
-    QVERIFY(!dialog.useSystemDialog());
-    QCOMPARE(printers->itemText(0), QStringLiteral("No printers available"));
-    QVERIFY(toFile->isChecked());
-    QVERIFY(!system->isEnabled());
+    QCOMPARE(dialog.result(), int(QDialog::Rejected));
+    QCOMPARE(listedPrinters(*printers), QStringList{"Office"});
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+    QVERIFY(preview->message().contains(QStringLiteral("Home")));
+}
+
+// A double-click on Print, or Enter twice, must not print on the replacement before
+// the notice about the gone printer can be read.
+void TstPrintDialog::secondPrintRightAfterASwitchIsIgnored()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"),
+                       [](const QPrinter &, const QString &name) { return name == "Office"; });
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    auto *preview = dialog.findChild<PrintPreviewWidget *>();
+    QVERIFY(printers && toFile && print && preview);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    toFile->setChecked(false);
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    QTRY_VERIFY(print->isEnabled());
+    print->click();
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+    QTest::keyClick(&dialog, Qt::Key_Return);
+    QVERIFY(dialog.isVisible());
+    QVERIFY(preview->message().contains(QStringLiteral("Home")));
+
+    QTest::qWait(QApplication::doubleClickInterval() + 50);
+    QTest::keyClick(&dialog, Qt::Key_Return);
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+}
+
+// Choosing a printer can open Qt's password dialog for the print server, whose event
+// loop delivers searches. They must not change the dialog until Print or the system
+// dialogue button is handled, and apply only if the dialog stays open.
+void TstPrintDialog::searchesWaitWhilePrintersAreChosen()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    for (const bool systemDialogue : {false, true}) {
+        QPrinter printer;
+        configurePrinter(printer);
+        PrintDialog *self = nullptr;
+        bool delivered = false;
+        PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+            "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"),
+            [&self, &delivered](const QPrinter &, const QString &name) {
+                if (self && !std::exchange(delivered, true))
+                    self->updatePrinters({namedPrinters({"Home"}), "Home"});
+                return name == "Office";
+            });
+        self = &dialog;
+        auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+        auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
+        QVERIFY(printers && toFile && print && system);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        toFile->setChecked(false);
+        QTRY_VERIFY(print->isEnabled());
+        (systemDialogue ? system : print)->click();
+        QVERIFY(delivered);
+        QCOMPARE(dialog.result(), int(QDialog::Accepted));
+        QCOMPARE(dialog.useSystemDialog(), systemDialogue);
+        QCOMPARE(dialog.preferences().printerName, QStringLiteral("Office"));
+        QCOMPARE(listedPrinters(*printers), (QStringList{"Office", "Home"}));
+    }
 }
 
 // The system dialogue opens on the printer that replaces a gone one, also from Print
@@ -2115,6 +2216,37 @@ void TstPrintDialog::systemDialogueOpensOnTheReplacementPrinter()
         QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
         QCOMPARE(listedPrinters(*printers), QStringList{"Office"});
     }
+}
+
+// The system dialogue button says which printer is gone when no printer is left.
+void TstPrintDialog::systemDialogueWithNoPrinterLeftSaysSo()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"),
+                       [](const QPrinter &, const QString &) { return false; });
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
+    auto *preview = dialog.findChild<PrintPreviewWidget *>();
+    QVERIFY(printers && toFile && print && system && preview);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    toFile->setChecked(false);
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    QTRY_VERIFY(print->isEnabled());
+    system->click();
+    QVERIFY(dialog.isVisible());
+    QVERIFY(!dialog.useSystemDialog());
+    QVERIFY(toFile->isChecked());
+    QVERIFY(!system->isEnabled());
+    QVERIFY(preview->message().contains(QStringLiteral("Home")));
+    QVERIFY(print->isEnabled());
 }
 
 // The dialog opened from a list without printers. The search Print started finds some.
