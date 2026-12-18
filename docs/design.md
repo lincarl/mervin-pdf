@@ -162,9 +162,10 @@ static destructors while any is left (`main.cpp`). A stuck call keeps its thread
 work is bounded by its caller, one task per drive or per user action, never one per
 file. `background::SerialQueue` runs a caller's jobs one at a time on such a task,
 so one that is stuck holds up only the jobs behind it, on one thread. Work that
-nothing can tell to stop, such as a printer search, uses `background::startUnawaited`:
-the 200 ms that exit gives background work does not wait for it, and the process
-ends at once without static destructors while it runs.
+nothing can tell to stop, such as a printer search, uses `background::startUnawaited`.
+Exit gives it its own short wait before it destroys the application, and while it
+still runs, the process ends without destroying the application or running static
+destructors (see the printer search under Save and print pipeline).
 
 Work that reads a document follows the same rule. The render workers, the find
 search, OCR recognition and a tab's asynchronous load all run on background tasks,
@@ -425,8 +426,9 @@ process lives, and takes the lock as stale once it has ended. QLockFile counts a
 lock as stale when the process it names has ended or runs another program. On
 Windows the open handle also keeps another process from deleting the file until
 then. That copy can be the one `relaunch::startIfDue()` starts at once on Windows.
-After the exit wait the process only tears down the application and gives
-background work 200 ms before it ends, so the copy normally waits well under
+After the exit wait the process gives a running printer search 200 ms, or 3 s while it
+owns the clipboard, then tears down the application and gives other background work
+200 ms before it ends, so the copy normally waits well under
 `ipc::kLaunchWaitMs`. A write stuck in a request the system cannot abort, as on a
 FUSE or network folder that stopped answering, keeps the process from ending until
 the request returns. A launch then waits `ipc::kLaunchWaitMs` and opens its files
@@ -1775,11 +1777,14 @@ after the QPrinter exists, as before. The dialog reuses the found printers' deta
 for paper sizes instead of querying each selected printer again. Records Qt could not
 resolve have no name and are left out.
 
-Exit tells a running search to stop at its next step and gives it 200 ms. A search
-still inside Qt then would use the print support that destroying the application
-frees, so the process ends without destroying the application or running static
-destructors, after flushing its own output. That skips handing the clipboard over to
-the system's clipboard manager.
+Exit tells a running search to stop at its next step and gives it 200 ms, or 3 s while
+the application owns the clipboard. A search still inside Qt then would use the print
+support that destroying the application frees, so the process ends without
+destroying the application or running static destructors, after flushing its own
+output. That skips handing copied text to the system's clipboard manager, so a search
+stuck longer than 3 s loses text copied just before quitting. The single-instance lock
+is normally released by then. When writes of the app's own files are stuck, the
+process keeps it until it ends, and the next copy waits up to these 3 s longer.
 
 The Print dialog opens on the default printer of the last search, which can be up
 to five minutes old, and keeps that selection. Every search that finishes while the
