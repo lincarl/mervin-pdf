@@ -17,6 +17,8 @@
 #include <QGroupBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QInputMethodEvent>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -538,7 +540,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     systemButton->setAutoDefault(false);
     systemButton->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P));
     connect(systemButton, &QPushButton::clicked, this, [this] {
-        opening_.reset();
+        endOpening();
         committing_ = true;
         bool accepted = false;
         const auto finish = qScopeGuard([this, &accepted] { finishCommitting(accepted); });
@@ -657,6 +659,61 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     // Wrapped selection captions must not push navigation over the preview.
     mervin::followLayoutMinimum(*this, QSize(800, 480));
     opening_ = Opening{preferences(), std::nullopt, false};
+    // Input reaches the dialog's popups, such as an open list, outside its widget tree
+    // walk from the window, so watch the application's events.
+    qApp->installEventFilter(this);
+}
+
+// The user's first input ends what the first search may change, also when it has not
+// changed a value yet, as when Copies is cleared to type another number. A held key
+// repeating, as the Ctrl+P that opened the dialog, and a modifier alone are no input.
+bool PrintDialog::eventFilter(QObject *watched, QEvent *event)
+{
+    bool input = false;
+    switch (event->type()) {
+    case QEvent::KeyPress: {
+        const auto *key = static_cast<QKeyEvent *>(event);
+        switch (key->key()) {
+        case Qt::Key_Shift: case Qt::Key_Control: case Qt::Key_Meta: case Qt::Key_Alt:
+        case Qt::Key_AltGr: case Qt::Key_Super_L: case Qt::Key_Super_R: case Qt::Key_Hyper_L:
+        case Qt::Key_Hyper_R: case Qt::Key_CapsLock: case Qt::Key_NumLock:
+        case Qt::Key_ScrollLock:
+            break;
+        default:
+            input = !key->isAutoRepeat();
+        }
+        break;
+    }
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick:
+    case QEvent::Wheel:
+    case QEvent::TabletPress:
+    case QEvent::TouchBegin:
+        input = true;
+        break;
+    case QEvent::InputMethod: {
+        const auto *method = static_cast<QInputMethodEvent *>(event);
+        input = !method->commitString().isEmpty() || !method->preeditString().isEmpty();
+        break;
+    }
+    default:
+        break;
+    }
+    if (input) {
+        for (QObject *object = watched; object; object = object->parent()) {
+            if (object == this) {
+                endOpening();
+                break;
+            }
+        }
+    }
+    return QDialog::eventFilter(watched, event);
+}
+
+void PrintDialog::endOpening()
+{
+    opening_.reset();
+    qApp->removeEventFilter(this);
 }
 
 QString PrintDialog::printerLabel(const mervin::printing::Printer &printer)
@@ -680,6 +737,7 @@ void PrintDialog::updatePrinters(const mervin::printing::PrinterList &list)
     }
     unswitchable_.clear();
     const std::optional<Opening> opening = std::exchange(opening_, std::nullopt);
+    endOpening();
     const bool untouched = opening && preferences() == opening->shown;
     const bool hadPrinters = !printerCombo_->itemData(0).toString().isEmpty();
     defaultName_ = list.defaultName;
@@ -1444,7 +1502,7 @@ void PrintDialog::accept()
     if (!ignorePrintUntil_.hasExpired())
         return;
     // Pressing Print is the user's choice, which a later search must not redo.
-    opening_.reset();
+    endOpening();
     committing_ = true;
     bool accepted = false;
     const auto finish = qScopeGuard([this, &accepted] { finishCommitting(accepted); });

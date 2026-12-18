@@ -79,10 +79,11 @@ public:
     // join the list and removed ones leave it, and when the selected printer is gone,
     // the dialog switches to the default printer, the first one left, or Print to file,
     // as choosing it by hand would. Printers whose details changed have their paper
-    // sizes read again. A list with no changes changes nothing. While every choice is
-    // still as the dialog opened, the first search also shows what the dialog would
-    // have opened with when it opened without printers, and restores the saved choices
-    // when it opened without their printer. While Print or the system dialogue button is
+    // sizes read again. A list with no changes changes nothing. Until the user's first
+    // input in the dialog, and while every choice is still as the dialog opened, the
+    // first search also shows what the dialog would have opened with when it opened
+    // without printers, and restores the saved choices when it opened without their
+    // printer. While Print or the system dialogue button is
     // handled, the newest search waits and applies only if the dialog stays open.
     void updatePrinters(const mervin::printing::PrinterList &list);
 
@@ -106,6 +107,8 @@ public:
 
 private:
     void showEvent(QShowEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void endOpening();
     void growToFitSettings();
     void accept() override;
     QList<int> resolvePages(QString *error) const;
@@ -169,7 +172,7 @@ private:
     QString defaultName_; // the default printer of the newest search
     QString unswitchable_; // the printer Qt last could not switch the QPrinter to
     // The choices the dialog opened with, and the saved choices restored then, until
-    // the first search arrives or Print is pressed.
+    // the first search arrives, the user's first input in the dialog or Print.
     struct Opening
     {
         mervin::printing::Preferences shown;

@@ -6,11 +6,13 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QAbstractItemView>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QInputMethodEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
@@ -279,6 +281,8 @@ private slots:
     void removedSelectedPrinterSwitchesLikeAManualChoice();
     void foundPrintersKeepTheDialogSize();
     void firstSearchRestoresAMissingSavedPrinter();
+    void firstInputEndsTheFirstSearchExceptions_data();
+    void firstInputEndsTheFirstSearchExceptions();
     void changedChoicesKeepTheirPrinterWhenTheSavedOneReturns();
     void laterSearchesKeepTheSelectionWhenTheSavedPrinterReturns();
     void savedPrintToFileReturnsWithItsPrinter();
@@ -1836,6 +1840,77 @@ void TstPrintDialog::foundPrintersKeepTheDialogSize()
     QTRY_COMPARE(settings->width(), column);
     QTRY_COMPARE(settings->widget()->width(), content);
     QTRY_COMPARE(printers->width(), combo);
+}
+
+void TstPrintDialog::firstInputEndsTheFirstSearchExceptions_data()
+{
+    QTest::addColumn<QString>("input");
+    QTest::addColumn<bool>("counts");
+    QTest::newRow("Copies cleared to type another number") << "copies" << true;
+    QTest::newRow("a press in the open printer list") << "popup" << true;
+    QTest::newRow("input method text being composed") << "compose" << true;
+    QTest::newRow("a wheel turn") << "wheel" << true;
+    QTest::newRow("the Ctrl+P that opened the dialog, held") << "held" << false;
+    QTest::newRow("Shift alone") << "shift" << false;
+}
+
+// The first search may restore saved choices whose printer was missing at opening. The
+// user's first input ends that, also before it changes a value, which an edit just
+// begun has not done yet.
+void TstPrintDialog::firstInputEndsTheFirstSearchExceptions()
+{
+    QFETCH(QString, input);
+    QFETCH(bool, counts);
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(), listOf({"Office"}, "Office"));
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *copies = dialog.findChild<QSpinBox *>("printCopies");
+    QVERIFY(printers && copies);
+    dialog.restorePreferences(savedForHome(dialog));
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *copiesEdit = copies->findChild<QLineEdit *>();
+    QVERIFY(copiesEdit);
+    if (input == "copies") {
+        copiesEdit->setFocus();
+        copiesEdit->selectAll();
+        QTest::keyClick(copiesEdit, Qt::Key_Backspace);
+        QCOMPARE(copiesEdit->text(), QString());
+    } else if (input == "popup") {
+        printers->setEnabled(true);
+        printers->showPopup();
+        QWidget *list = printers->view()->viewport();
+        QTRY_VERIFY(list->isVisible());
+        QMouseEvent press(QEvent::MouseButtonPress, QPointF(1, 1), list->mapToGlobal(QPointF(1, 1)),
+                          Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(list, &press);
+        printers->hidePopup();
+    } else if (input == "compose") {
+        QInputMethodEvent compose(QStringLiteral("5"), {});
+        QCoreApplication::sendEvent(copiesEdit, &compose);
+    } else if (input == "wheel") {
+        QWheelEvent wheel(QPointF(5, 5), dialog.mapToGlobal(QPointF(5, 5)), QPoint(), QPoint(0, 120),
+                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(&dialog, &wheel);
+    } else if (input == "held") {
+        QKeyEvent repeat(QEvent::KeyPress, Qt::Key_P, Qt::ControlModifier, QStringLiteral("p"), true);
+        QCoreApplication::sendEvent(&dialog, &repeat);
+    } else if (input == "shift") {
+        QTest::keyPress(copiesEdit, Qt::Key_Shift);
+        QTest::keyRelease(copiesEdit, Qt::Key_Shift);
+    }
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+
+    dialog.updatePrinters({namedPrinters({"Office", "Home"}), "Office"});
+    QCOMPARE(printers->currentData().toString(),
+             counts ? QStringLiteral("Office") : QStringLiteral("Home"));
+    if (input == "copies")
+        QCOMPARE(copiesEdit->text(), QString());
 }
 
 // A list up to one search interval old can lack the file's saved printer. The first
