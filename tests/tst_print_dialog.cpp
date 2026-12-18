@@ -217,6 +217,18 @@ PrintDialog::PaperQuery onePaperEach()
     };
 }
 
+// Choices saved for printing to Home on Letter paper, which only Home offers.
+printing::Preferences savedForHome(PrintDialog &dialog)
+{
+    auto saved = dialog.preferences();
+    saved.printerName = QStringLiteral("Home");
+    saved.printToFile = false;
+    saved.paperKey = QPageSize(QPageSize::Letter).key();
+    saved.paperPoints = QPageSize(QPageSize::Letter).size(QPageSize::Point);
+    saved.copies = 3;
+    return saved;
+}
+
 } // namespace
 
 class TstPrintDialog : public QObject
@@ -254,6 +266,10 @@ private slots:
     void foundPrintersJoinAndLeaveWithoutChangingTheSelection();
     void removedSelectedPrinterSwitchesLikeAManualChoice();
     void foundPrintersKeepTheDialogSize();
+    void firstSearchRestoresAMissingSavedPrinter();
+    void changedChoicesKeepTheirPrinterWhenTheSavedOneReturns();
+    void laterSearchesKeepTheSelectionWhenTheSavedPrinterReturns();
+    void savedPrintToFileIsNotRestoredAgain();
 
 private:
     QTemporaryDir files_;
@@ -1782,6 +1798,109 @@ void TstPrintDialog::foundPrintersKeepTheDialogSize()
     QCOMPARE(settings->width(), column);
     QCOMPARE(settings->widget()->width(), content);
     QCOMPARE(printers->width(), combo);
+}
+
+// A list up to one search interval old can lack the file's saved printer. The first
+// search after opening brings it back as a list that had it would have shown it.
+void TstPrintDialog::firstSearchRestoresAMissingSavedPrinter()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(), namedPrinters({"Office"}));
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    auto *copies = dialog.findChild<QSpinBox *>("printCopies");
+    QVERIFY(printers && paper && copies);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    const auto saved = savedForHome(dialog);
+    dialog.restorePreferences(saved);
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+    QCOMPARE(copies->value(), 3);
+
+    QPrinter freshPrinter;
+    configurePrinter(freshPrinter);
+    PrintDialog fresh(&freshPrinter, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                      "coloured", nullptr, onePaperEach(), namedPrinters({"Office", "Home"}));
+    fresh.restorePreferences(saved);
+    auto *freshPaper = fresh.findChild<QComboBox *>("printPaperSize");
+    QVERIFY(freshPaper);
+
+    dialog.updatePrinters({namedPrinters({"Office", "Home"}), "Office"});
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
+    QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::Letter);
+    QCOMPARE(paperIds(*paper), paperIds(*freshPaper));
+    QCOMPARE(dialog.preferences().toJson(), fresh.preferences().toJson());
+    QCOMPARE(printer.pageLayout().pageSize().id(), freshPrinter.pageLayout().pageSize().id());
+}
+
+void TstPrintDialog::changedChoicesKeepTheirPrinterWhenTheSavedOneReturns()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(), namedPrinters({"Office"}));
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *copies = dialog.findChild<QSpinBox *>("printCopies");
+    QVERIFY(printers && copies);
+    dialog.restorePreferences(savedForHome(dialog));
+    copies->setValue(2);
+
+    dialog.updatePrinters({namedPrinters({"Office", "Home"}), "Office"});
+    QCOMPARE(listedPrinters(*printers), (QStringList{"Office", "Home"}));
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+    QCOMPARE(copies->value(), 2);
+}
+
+void TstPrintDialog::laterSearchesKeepTheSelectionWhenTheSavedPrinterReturns()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(), namedPrinters({"Office"}));
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *copies = dialog.findChild<QSpinBox *>("printCopies");
+    QVERIFY(printers && copies);
+    dialog.restorePreferences(savedForHome(dialog));
+
+    // The first search after opening does not find it, so the chance is gone.
+    dialog.updatePrinters({namedPrinters({"Office", "Lab"}), "Office"});
+    dialog.updatePrinters({namedPrinters({"Office", "Lab", "Home"}), "Office"});
+    QCOMPARE(listedPrinters(*printers), (QStringList{"Office", "Lab", "Home"}));
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+    QCOMPARE(copies->value(), 3);
+}
+
+void TstPrintDialog::savedPrintToFileIsNotRestoredAgain()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(), namedPrinters({"Office"}));
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    QVERIFY(printers && toFile);
+    auto saved = savedForHome(dialog);
+    saved.printToFile = true;
+    dialog.restorePreferences(saved);
+    QVERIFY(toFile->isChecked());
+
+    dialog.updatePrinters({namedPrinters({"Office", "Home"}), "Office"});
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+    QVERIFY(toFile->isChecked());
 }
 
 QTEST_MAIN(TstPrintDialog)

@@ -68,7 +68,9 @@ public:
     // removed ones leave it, without changing the selection or the dialog's size.
     // When the selected printer is gone, it switches to the default printer, the
     // first one left, or Print to file, as choosing it by hand would. A list with no
-    // changes changes nothing.
+    // changes changes nothing. When the first search after restorePreferences() finds
+    // the saved printer that was missing, and nothing has changed since, the saved
+    // choices are restored again, as a list that had it would have shown them.
     void updatePrinters(const mervin::printing::PrinterList &list);
 
     // Each search can wait for network discovery. On Linux it runs on another thread,
@@ -95,6 +97,7 @@ private:
     QList<int> resolvePages(QString *error) const;
     QPrinterInfo printerInfo(const QString &name) const;
     static QString printerLabel(const mervin::printing::Printer &printer);
+    void applyPrinters(const mervin::printing::PrinterList &list);
     void showNoPrinters();
     QPageSize selectedPrinterDefaultPageSize();
     const PaperCapabilities &selectedPaperCapabilities();
@@ -136,6 +139,14 @@ private:
     PaperQuery paperQuery_;
     QHash<QString, PaperCapabilities> paperCapabilities_;
     QHash<QString, QPrinterInfo> printers_;
+    // Saved choices whose printer was missing when they were restored, and the
+    // dialog's choices right after, until the next search arrives.
+    struct MissingPrinter
+    {
+        mervin::printing::Preferences saved;
+        mervin::printing::Preferences restored;
+    };
+    std::optional<MissingPrinter> missingPrinter_;
 
     QComboBox *printerCombo_ = nullptr;
     QComboBox *paperSizeCombo_ = nullptr;

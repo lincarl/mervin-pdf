@@ -1774,6 +1774,13 @@ one left, as choosing it by hand would, with its paper sizes and preview, or Pri
 file when none is left. While Print to file is selected, it stays selected. As with a
 choice by hand, the new selection is remembered only when the user then prints.
 
+A list up to one search interval old can lack a printer that a file's saved choices
+name. When the dialog opened without that printer, the first search that finishes
+afterwards and finds it restores the saved choices again, as a dialog opened from a
+list that had it would have shown them, provided the dialog's choices still equal
+those it opened with. Saved choices that print to a file are not restored again, and
+later searches keep the selection.
+
 Print to file reserves and checks the destination against source and open tabs before
 output begins. QPrinter writes a private local PDF, then closes before the worker
 replaces the destination through DocumentOutput. Stop before that guarded replacement

@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <limits>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 using mervin::printing::Alignment;
@@ -660,6 +661,15 @@ void PrintDialog::showNoPrinters()
 
 void PrintDialog::updatePrinters(const mervin::printing::PrinterList &list)
 {
+    const std::optional<MissingPrinter> missing = std::exchange(missingPrinter_, std::nullopt);
+    const bool untouched = missing && preferences() == missing->restored;
+    applyPrinters(list);
+    if (untouched && printerCombo_->findData(missing->saved.printerName) >= 0)
+        restorePreferences(missing->saved);
+}
+
+void PrintDialog::applyPrinters(const mervin::printing::PrinterList &list)
+{
     const mervin::printing::Printers &printers = list.printers;
     const auto listed = [&printers](const QString &name) {
         return std::ranges::any_of(printers, [&name](const auto &found) { return found.name == name; });
@@ -824,6 +834,8 @@ void PrintDialog::restorePreferences(const mervin::printing::Preferences &saved)
         blockers.emplace_back(control);
 
     const int printerIndex = printerCombo_->findData(saved.printerName);
+    const bool printerMissing = printerIndex < 0 && !saved.printerName.isEmpty()
+        && !saved.printToFile;
     if (printerIndex >= 0 && printerIndex != printerCombo_->currentIndex()) {
         printerSelectionChanged_ = true;
         printerCombo_->setCurrentIndex(printerIndex);
@@ -909,6 +921,10 @@ void PrintDialog::restorePreferences(const mervin::printing::Preferences &saved)
     nativeSettings_.from = rangeRadio_->isChecked() ? fromSpin_->value() : 1;
     nativeSettings_.to = rangeRadio_->isChecked() ? toSpin_->value() : qMax(1, pageCount_);
     printerSelectionChanged_ = false;
+    // A printer list up to one search interval old can lack a printer that is there.
+    missingPrinter_.reset();
+    if (printerMissing)
+        missingPrinter_ = MissingPrinter{saved, preferences()};
 }
 
 // Keeps repeat-only controls and scale wording consistent without changing saved values.
