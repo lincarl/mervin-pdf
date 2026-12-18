@@ -544,7 +544,12 @@ private slots:
         const auto discard = qScopeGuard(&openprefetch::discard);
         auto launchRead = std::make_shared<std::atomic<bool>>(true);
         job::testing::holdWhen([path, launchRead](job::Step step, const QString &file) {
-            return step == job::Step::Reading && file == path && launchRead->exchange(false);
+            if (step != job::Step::Reading || file != path || !launchRead->exchange(false))
+                return false;
+            // The held launch read has progressed, so a tab waiting for it forwards that
+            // progress, which shows the tab has reached the wait.
+            job::progressed();
+            return true;
         });
         const auto releaseHold = qScopeGuard(&job::testing::release);
         openprefetch::start(engine->opener(), engine->baseContext().get(), path);
@@ -557,11 +562,12 @@ private slots:
             const job::Scope scope(tab);
             doc = opener->open(path, QString(), &error);
         });
-        const auto joinWorker = qScopeGuard([&worker] {
+        const auto finishWorker = qScopeGuard([&worker] {
+            job::testing::release();
             if (worker.joinable())
                 worker.join();
         });
-        QTRY_COMPARE_WITH_TIMEOUT(tab.snapshot().step, job::Step::Reading, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(tab.snapshot().ticks > 0, 10000);
         tab.stop();
         worker.join();
         QVERIFY(!doc);
