@@ -1777,26 +1777,29 @@ frees, so the process ends without destroying the application or running static
 destructors, after flushing its own output. That skips handing the clipboard over to
 the system's clipboard manager.
 
-The first search that finishes after the Print dialog opened makes the dialog show
-what it would have opened with from that search, as long as every choice is still as
-it opened: the file's saved printer if it is listed, else the default printer, else
-the first one, Print to file only when the saved choices say so or no printer is
-left, the printer's default paper, colour and two-sided printing, and then the saved
-choices. A list up to one search interval old can lack a printer, or have none, or an
-old default printer. When nothing differs, nothing changes on screen. Pressing Print
-or the system dialogue button ends this chance, as does any change the user makes.
+The Print dialog opens on the default printer of the last search, which can be up
+to five minutes old, and keeps that selection. Every search that finishes while the
+dialog is open updates its printer list, including the first one after opening. New
+printers join the list and printers that left disappear, without changing the
+selection, the focus, the preview or the dialog's size. A name wider than the list is
+shortened until the list opens. A changed default printer does not change the
+selection. When the selected printer leaves, the dialog selects the default printer,
+else the first one left, as choosing it by hand would, with its paper sizes and
+preview, or Print to file when none is left. While Print to file is selected, it stays
+selected. As with a choice by hand, the new selection is remembered only when the user
+then prints. A search brings new details for each printer, so paper sizes read from
+older details are read again. The selected printer's paper list changes only when
+they differ, and its paper stays when the printer still takes it.
 
-Every other search updates the open dialog's printer list. New printers join it and
-printers that left disappear, without changing the selection, the focus, the preview
-or the dialog's size. A name wider than the list is shortened until the list opens. A
-changed default printer does not change the selection. When the selected printer
-leaves, the dialog selects the default printer, else the first one left, as choosing
-it by hand would, with its paper sizes and preview, or Print to file when none is
-left. While Print to file is selected, it stays selected. As with a choice by hand,
-the new selection is remembered only when the user then prints. A search brings new
-details for each printer, so paper sizes read from older details are read again. The
-selected printer's paper list changes only when they differ, and its paper stays when
-the printer still takes it.
+In two cases the first search after opening does more, as long as every choice is
+still as the dialog opened and neither Print nor the system dialogue button was
+pressed. When the dialog opened without printers and the search finds some, it shows
+what it would have opened with: the default printer, else the first, with the
+defaults a new QPrinter on it has, read by the same code as when the dialog opens,
+Print to file cleared, and then the file's saved choices, which can select Print to
+file again. Reading those defaults asks the print server for that printer. When the
+saved choices name a printer the list lacked and the search finds it, they are
+restored again. In every other case the first search changes no more than any other.
 
 Print and the system dialogue button proceed only when the QPrinter is on the
 selected printer. Qt leaves a QPrinter on its previous printer when the selected one

@@ -282,6 +282,9 @@ private slots:
     void changedChoicesKeepTheirPrinterWhenTheSavedOneReturns();
     void laterSearchesKeepTheSelectionWhenTheSavedPrinterReturns();
     void savedPrintToFileStaysWhenTheSavedPrinterReturns();
+    void changedDefaultPrinterKeepsTheSelection();
+    void firstSearchReplacesARemovedPrinterWithItsPaper();
+    void identicalSearchChangesNothing();
     void dialogOpensOnTheListDefault();
     void printRefusesAPrinterTheQPrinterIsNotOn();
     void firstSearchShowsWhatAFreshListWouldShow();
@@ -1911,22 +1914,111 @@ void TstPrintDialog::savedPrintToFileStaysWhenTheSavedPrinterReturns()
     configurePrinter(printer);
     PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office"}, "Office"));
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
-    QVERIFY(toFile);
+    QVERIFY(printers && toFile);
     auto saved = savedForHome(dialog);
     saved.printToFile = true;
     dialog.restorePreferences(saved);
     QVERIFY(toFile->isChecked());
 
-    QPrinter freshPrinter;
-    configurePrinter(freshPrinter);
-    PrintDialog fresh(&freshPrinter, &engine, document.get(), 0, QPageLayout::Portrait, 1,
-                      "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"));
-    fresh.restorePreferences(saved);
-
     dialog.updatePrinters({namedPrinters({"Office", "Home"}), "Office"});
     QVERIFY(toFile->isChecked());
-    QCOMPARE(dialog.preferences().toJson(), fresh.preferences().toJson());
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+}
+
+// The default printer can change between searches. A selection still listed stays.
+void TstPrintDialog::changedDefaultPrinterKeepsTheSelection()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"));
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    QVERIFY(printers);
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+    const auto opened = dialog.preferences();
+
+    dialog.updatePrinters({namedPrinters({"Office", "Home"}), "Home"});
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+    QCOMPARE(dialog.preferences().toJson(), opened.toJson());
+}
+
+// The first search after opening switches away from a removed printer as any later
+// one does, with the new printer's paper sizes, and to Print to file when none is left.
+void TstPrintDialog::firstSearchReplacesARemovedPrinterWithItsPaper()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"));
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    QVERIFY(printers && paper && toFile);
+    // Opened on Office, as from saved choices that print there.
+    auto saved = dialog.preferences();
+    saved.printerName = QStringLiteral("Office");
+    saved.printToFile = false;
+    dialog.restorePreferences(saved);
+    QVERIFY(!toFile->isChecked());
+    QCOMPARE(paperIds(*paper), QList<QPageSize::PageSizeId>{QPageSize::A4});
+
+    dialog.updatePrinters({namedPrinters({"Home"}), "Home"});
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
+    QCOMPARE(paperIds(*paper), (QList<QPageSize::PageSizeId>{QPageSize::Letter, QPageSize::A4}));
+
+    dialog.updatePrinters({});
+    QVERIFY(toFile->isChecked());
+    QVERIFY(paper->count() >= 9);
+}
+
+// A search that finds the same printers changes nothing the dialog shows, including
+// the percentage Fit to page computed and the saved colour.
+void TstPrintDialog::identicalSearchChangesNothing()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"));
+    auto *percent = dialog.findChild<QSpinBox *>("printScalePercent");
+    auto *colour = dialog.findChild<QComboBox *>("printColour");
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    auto *preview = dialog.findChild<PrintPreviewWidget *>();
+    QVERIFY(percent && colour && paper && preview);
+    auto saved = dialog.preferences();
+    saved.printerName = QStringLiteral("Office");
+    saved.settings.scaleMode = printing::ScaleMode::FitToPage;
+    saved.settings.scalePercent = 77;
+    saved.settings.colourMode = printing::ColourMode::Grayscale;
+    dialog.restorePreferences(saved);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QTRY_VERIFY(preview->isReady());
+    QCoreApplication::processEvents();
+    const int shownPercent = percent->value();
+    QVERIFY(shownPercent != 77);
+    const int shownColour = colour->currentIndex();
+    const auto shownPaper = paperIds(*paper);
+    const auto opened = dialog.preferences();
+    PaintCounter previewPaints(preview);
+
+    dialog.updatePrinters({namedPrinters({"Office", "Home"}), "Office"});
+    QCoreApplication::processEvents();
+    QCOMPARE(percent->value(), shownPercent);
+    QCOMPARE(colour->currentIndex(), shownColour);
+    QCOMPARE(paperIds(*paper), shownPaper);
+    QCOMPARE(dialog.preferences().toJson(), opened.toJson());
+    QCOMPARE(previewPaints.paints, 0);
 }
 
 void TstPrintDialog::dialogOpensOnTheListDefault()

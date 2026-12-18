@@ -71,15 +71,15 @@ public:
                 std::optional<mervin::printing::PrinterList> printers = std::nullopt,
                 PrinterCheck printerCheck = {});
 
-    // Applies a newer search to the open dialog without resizing it. The first search
-    // after opening, while every choice is still as it opened, makes the dialog show
-    // what it would have opened with from this search, saved choices included.
-    // Otherwise added printers join the list and removed ones leave it, and when the
-    // selected printer is gone, the dialog switches to the default printer, the first
-    // one left, or Print to file, as choosing it by hand would. Printers whose details
-    // changed have their paper sizes read again. A list with no changes changes
-    // nothing. While Print is being carried out, the newest search waits and applies
-    // only if the dialog stays open.
+    // Applies a newer search to the open dialog without resizing it. Added printers
+    // join the list and removed ones leave it, and when the selected printer is gone,
+    // the dialog switches to the default printer, the first one left, or Print to file,
+    // as choosing it by hand would. Printers whose details changed have their paper
+    // sizes read again. A list with no changes changes nothing. While every choice is
+    // still as the dialog opened, the first search also shows what the dialog would
+    // have opened with when it opened without printers, and restores the saved choices
+    // when it opened without their printer. While Print is being carried out, the
+    // newest search waits and applies only if the dialog stays open.
     void updatePrinters(const mervin::printing::PrinterList &list);
 
     // Each search can wait for network discovery. On Linux it runs on another thread,
@@ -94,7 +94,7 @@ public:
     // Captures dialog choices without the output filename or computed automatic scale.
     mervin::printing::Preferences preferences() const;
     // Restores saved choices against this document and the available printers. The
-    // first search after opening restores them again (see updatePrinters()).
+    // first search after opening can restore them again (see updatePrinters()).
     void restorePreferences(const mervin::printing::Preferences &preferences);
 
     // The caller should open the native print dialog instead of using this selection.
@@ -107,10 +107,10 @@ private:
     QList<int> resolvePages(QString *error) const;
     QPrinterInfo printerInfo(const QString &name) const;
     static QString printerLabel(const mervin::printing::Printer &printer);
-    void applyPrinters(const mervin::printing::PrinterList &list, bool quietly);
-    void replaceSelectedPrinter(const QString &removed, bool quietly);
-    void showAsOpened(const std::optional<mervin::printing::Preferences> &saved);
-    void applyPreferences(const mervin::printing::Preferences &preferences, bool refresh);
+    void applyPrinters(const mervin::printing::PrinterList &list);
+    void replaceSelectedPrinter(const QString &removed);
+    void takePrinterDefaults(const QPrinter &printer);
+    void showOpenedWithPrinters(const std::optional<mervin::printing::Preferences> &saved);
     void refreshCapabilities(const mervin::printing::Printers &printers);
     bool onSelectedPrinter();
     void showNoPrinters();
@@ -131,6 +131,7 @@ private:
     int previewIndex_ = 0; // index into pages_, including repeated custom pages
     int customScalePercent_ = 100;
     QString suggestedFileName_;
+    QPageLayout::Orientation initialOrientation_;
     QMarginsF preferredMargins_;
     QList<int> pages_;
     bool useSystemDialog_ = false;
@@ -162,6 +163,7 @@ private:
     {
         mervin::printing::Preferences shown;
         std::optional<mervin::printing::Preferences> saved;
+        bool savedPrinterMissing = false; // saved choices name a printer the list lacked
     };
     std::optional<Opening> opening_;
     // Set while Print opens the file picker. The newest search waits meanwhile.
