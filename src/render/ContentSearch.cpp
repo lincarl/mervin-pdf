@@ -127,16 +127,65 @@ fz_document *openDocument(fz_context *ctx, const QByteArray &utf8)
     fz_var(doc);
     fz_try(ctx) {
         doc = fz_open_document(ctx, utf8.constData());
-        // Find the first page read without loading the whole page tree, which takes
-        // long in large files and is wasted when that page has the hit.
-        // Scan::readPages turns the tree back on after that page.
-        if (pdf_document *pdf = pdf_specifics(ctx, doc))
-            pdf_set_page_tree_cache(ctx, pdf, 0);
     }
     fz_catch(ctx) {
         doc = nullptr;
     }
     return doc;
+}
+
+// The page that the page tree cache numbers first, when it is the leaf reached through
+// the first kid of each /Pages node, as the cache classifies them. Null otherwise.
+pdf_obj *firstKidLeaf(fz_context *ctx, pdf_document *pdf)
+{
+    pdf_obj *node = nullptr;
+    pdf_obj *leaf = nullptr;
+    pdf_mark_list visited;
+    pdf_mark_list_init(ctx, &visited);
+    fz_var(node);
+    fz_var(leaf);
+    fz_try(ctx) {
+        node = pdf_dict_getp(ctx, pdf_trailer(ctx, pdf), "Root/Pages");
+        while (pdf_name_eq(ctx, pdf_dict_get(ctx, node, PDF_NAME(Type)), PDF_NAME(Pages))
+               && !pdf_mark_list_push(ctx, &visited, node))
+            node = pdf_array_get(ctx, pdf_dict_get(ctx, node, PDF_NAME(Kids)), 0);
+        if (pdf_name_eq(ctx, pdf_dict_get(ctx, node, PDF_NAME(Type)), PDF_NAME(Page)))
+            leaf = node;
+    }
+    fz_always(ctx) {
+        pdf_mark_list_free(ctx, &visited);
+    }
+    fz_catch(ctx) {
+        leaf = nullptr;
+    }
+    return leaf;
+}
+
+// Looks up the first page without loading the whole page tree, which takes long in
+// large files and is wasted when that page has the hit. Scan::readPages turns the tree
+// back on after that page. The lookup without the tree trusts each /Pages node's
+// /Count, so the tree stays on unless that lookup finds the page the tree would.
+void skipPageTreeForFirstPage(fz_context *ctx, fz_document *doc)
+{
+    pdf_document *pdf = pdf_specifics(ctx, doc);
+    if (!pdf)
+        return;
+    pdf_set_page_tree_cache(ctx, pdf, 0);
+    bool same = false;
+    fz_var(same);
+    fz_try(ctx) {
+        pdf_obj *found = pdf_lookup_page_obj(ctx, pdf, 0);
+        pdf_obj *first = firstKidLeaf(ctx, pdf);
+        same = found && first
+            && (found == first
+                || (pdf_is_indirect(ctx, found) && pdf_is_indirect(ctx, first)
+                    && pdf_to_num(ctx, found) == pdf_to_num(ctx, first)));
+    }
+    fz_catch(ctx) {
+        same = false;
+    }
+    if (!same)
+        pdf_set_page_tree_cache(ctx, pdf, 1);
 }
 
 int workerCount()
@@ -343,6 +392,7 @@ struct ContentSearch::Scan
                 fz_catch(ctx) {
                     pages = 0;
                 }
+                skipPageTreeForFirstPage(ctx, doc);
             }
         }
         lock.lock();

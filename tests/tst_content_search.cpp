@@ -31,6 +31,7 @@ private slots:
     void findsTermInRealPdf();
     void reportsFilesInPathOrder();
     void missesAbsentTerm();
+    void findsTheFirstPageDespiteAWrongPageCount();
     void replacedQueryRejectsQueuedResults();
     void destroyedSearchDropsQueuedResults();
     void activeSearchStops_data();
@@ -250,6 +251,48 @@ void TstContentSearch::missesAbsentTerm()
     QVERIFY(!cs.isRunning());
 }
 
+
+// A readable file whose nested /Pages node claims no pages while it holds the first
+// page. Its first page is the one inside that node, as when the file is shown.
+void TstContentSearch::findsTheFirstPageDespiteAWrongPageCount()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const auto page = [](int parent, int contents) {
+        return "<< /Type /Page /Parent " + QByteArray::number(parent)
+               + " 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 8 0 R >> >> /Contents "
+               + QByteArray::number(contents) + " 0 R >>";
+    };
+    const auto stream = [](const QByteArray &text) {
+        const QByteArray content = "BT /F1 10 Tf 50 740 Td (" + text + ") Tj ET";
+        return "<< /Length " + QByteArray::number(content.size()) + " >>\nstream\n" + content
+               + "\nendstream";
+    };
+    const QByteArray pdf = assemblePdf({
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
+        "<< /Type /Pages /Parent 2 0 R /Kids [4 0 R] /Count 0 >>",
+        page(3, 6),
+        page(2, 7),
+        stream("First page with a lantern"),
+        stream("Second page"),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    });
+    const QString path = files.filePath(QStringLiteral("miscounted.pdf"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write(pdf), pdf.size());
+    file.close();
+
+    ContentSearch cs;
+    QSignalSpy hits(&cs, &ContentSearch::hit);
+    QSignalSpy done(&cs, &ContentSearch::finished);
+    cs.start({path}, QStringLiteral("lantern"));
+    QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+    QCOMPARE(hits.count(), 1);
+    QCOMPARE(hits.at(0).at(1).toInt(), 1);
+    QCOMPARE(hits.at(0).at(2).toString(), QStringLiteral("First page with a lantern"));
+}
 
 // Settle workers without GUI dispatch, so old hits, progress and completion are queued.
 void TstContentSearch::replacedQueryRejectsQueuedResults()
