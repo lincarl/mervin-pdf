@@ -1,6 +1,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QPointer>
 #include <QLocale>
 #include <QSettings>
@@ -240,6 +241,11 @@ int runUi(QApplication &app, const CliOptions &cli, const QStringList &cliPaths,
           std::unique_ptr<SingleInstanceServer> server, bool ownsState)
 {
     app.setQuitOnLastWindowClosed(false); // WindowManager drives process exit
+#ifdef Q_OS_LINUX
+    // Qt reads the font configuration on the first text layout, which the first
+    // window would otherwise wait for.
+    mervin::background::start([] { QFontDatabase::families(); });
+#endif
     mervin::externalopen::install(&app);
     mervin::Settings::setPersistenceEnabled(ownsState);
     QStringList paths = cliPaths;
