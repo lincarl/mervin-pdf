@@ -1769,10 +1769,15 @@ background, or fail, which looks like a list without printers. Each search there
 sets a callback on its thread that refuses without asking and notes the request, and
 restores CUPS's own afterwards. The search finds `cupsSetPasswordCB2` in the libcups
 (`libcups.so.2`) that Qt's print support loaded, so building needs no CUPS development
-package. Without that library or symbol, no callback is set. A search during which the server asked for a password counts
-as failed: its list is not published and does not change an open dialog. From then on
-no search runs on its own, and Print searches on the GUI thread, where Qt's password
-dialog answers the server.
+package. Without that library or symbol, no callback is set. A search that was refused
+a password while it made its list drops that list, which may lack every printer, so
+the last list stays and an open dialog does not change. Until a later search makes its
+list without a request, Print searches on the GUI thread, where Qt's password dialog
+answers the server, and starts no search on another thread, which would be refused
+again. Searches still run on their own at the interval, so when the server stops asking,
+lists and live updates return without a restart. A search refused a password only
+while it built the QPrinter for the next dialog keeps its list, and Print builds that
+QPrinter on the GUI thread.
 
 This relies on CUPS. The CUPS print devices keep no shared state, CUPS keeps its
 connection state per thread, and QPrinter, its PDF and CUPS engines and QPrinterInfo

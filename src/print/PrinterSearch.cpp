@@ -108,7 +108,7 @@ struct PrinterSearch::Job
     bool listTaken = false;          // guarded by mutex
     std::unique_ptr<QPrinter> printer; // guarded by mutex
     QString printerFor;              // guarded by mutex
-    bool passwordNeeded = false;     // guarded by mutex: the print server asked for one
+    bool passwordNeeded = false;     // guarded by mutex: the list was refused a password
     bool done = false;               // guarded by mutex
     std::atomic<bool> abandoned{false};
 };
@@ -190,7 +190,7 @@ void PrinterSearch::checkDue()
     const qint64 now = backend_.now();
     const bool due = lastStart_ ? now - *lastStart_ >= kIntervalMs
                                 : !firstSearchAt_ || now >= *firstSearchAt_;
-    if (shown_ && !job_ && !passwordNeeded_ && due)
+    if (shown_ && !job_ && due)
         start();
     schedule();
 }
@@ -207,7 +207,7 @@ void PrinterSearch::schedule()
     // A running search schedules the next one when it ends, so a search that never
     // returns starts no other.
     const std::optional<qint64> at = lastStart_ ? *lastStart_ + kIntervalMs : firstSearchAt_;
-    if (!shown_ || job_ || passwordNeeded_ || !at) {
+    if (!shown_ || job_ || !at) {
         timer_->stop();
         return;
     }
@@ -266,17 +266,14 @@ void PrinterSearch::start()
         if (job->abandoned)
             return;
         std::unique_ptr<QPrinter> prepared;
-        const bool asked = refusing([&prepared, &printer, &use] {
-            prepared = printer(use ? &*use : nullptr);
-        });
+        // A QPrinter made while a password was refused may lack the printer's details,
+        // so the GUI thread builds that one, where Qt's dialog can answer.
+        if (refusing([&prepared, &printer, &use] { prepared = printer(use ? &*use : nullptr); }))
+            prepared.reset();
         {
             const std::lock_guard<std::mutex> lock(job->mutex);
-            if (asked) {
-                job->passwordNeeded = true;
-            } else {
-                job->printer = std::move(prepared);
-                job->printerFor = wanted;
-            }
+            job->printer = std::move(prepared);
+            job->printerFor = wanted;
             job->done = true;
         }
         background::post(self, take);
@@ -312,9 +309,9 @@ void PrinterSearch::take()
         }
     }
     if (done) {
+        // A refused list leaves the last one, and the QPrinter prepared for it, current.
         if (passwordNeeded) {
             passwordNeeded_ = true;
-            ready_.reset();
         } else {
             ready_ = std::move(printer);
             readyFor_ = printerFor;
@@ -322,16 +319,21 @@ void PrinterSearch::take()
         job_.reset();
         schedule();
     }
-    if (list)
+    if (list) {
+        passwordNeeded_ = false;
         setList(std::move(*list));
+    }
 }
 
 PrinterSearch::Ready PrinterSearch::forDialog()
 {
     take();
     if (passwordNeeded_) {
-        // Here Qt's password dialog can answer the print server.
+        // Here Qt's password dialog can answer the print server. A search on another
+        // thread would be refused again, as CUPS keeps the answer on this thread's
+        // connection, so this one counts as the search Print starts.
         lastStart_ = backend_.now();
+        schedule();
         setList(backend_.search());
         auto printer = printerForList();
         return {*list_, std::move(printer)};

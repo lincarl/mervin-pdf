@@ -42,9 +42,13 @@ struct PrinterList
 // setShown(true) after delayFirstSearch(), every kIntervalMs while a window is shown,
 // and at each forDialog(). A search that never returns holds its thread and stops
 // further searches. The GUI thread never asks the print server anything, except when
-// forDialog() has no list or no prepared QPrinter to give. Once the print server asks
-// a search for a password, which only Qt's password dialog on the GUI thread can
-// answer, no search runs on its own, and forDialog() searches on the GUI thread.
+// forDialog() has no list or no prepared QPrinter to give. A search refuses the print
+// server's password requests, which only Qt's password dialog on the GUI thread can
+// answer. When the latest search was refused a password while it made its list, that
+// list is dropped and forDialog() searches on the GUI thread instead of starting one.
+// Searches still run on their own, and the next one that makes its list without a
+// request ends this. A QPrinter refused a password is dropped, so forDialog() builds
+// the QPrinter for that list on the GUI thread.
 //
 // Use it only where Qt's print devices may be searched for on another thread while
 // the GUI thread uses its own, as with CUPS on Linux.
@@ -121,7 +125,7 @@ private:
     QTimer *timer_ = nullptr;
     bool shown_ = false;
     bool pluginLoaded_ = false;
-    bool passwordNeeded_ = false;
+    bool passwordNeeded_ = false; // the latest search was refused a password for its list
     std::optional<qint64> lastStart_;
     std::optional<qint64> firstSearchAt_;
     std::optional<PrinterList> list_;
