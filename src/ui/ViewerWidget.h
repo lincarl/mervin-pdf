@@ -700,7 +700,8 @@ private:
     // Find helpers.
     // Searches the edited text again. The current match stays current where the new
     // text still has a match at its page and offset; otherwise none is current and the
-    // next step goes on from that place. The view does not move.
+    // next step goes on from that place. The view does not move. A startFind() still
+    // waiting for its matches starts again instead.
     void refreshFind();
     // The first match at or after `place`, or matchCount() when none is.
     int firstMatchFrom(const TextMatch &place) const;
@@ -783,6 +784,8 @@ private:
     // Where Next and Previous go on from while no match is current (page -1: before
     // the first match).
     TextMatch findPlace_{-1, 0, 0};
+    // Whether startFind() waits for its matches, to go to the one nearest the view.
+    bool findPending_ = false;
     QString findQuery_;
     bool findCaseSensitive_ = false;
     bool findWholeWord_ = false;

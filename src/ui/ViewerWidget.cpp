@@ -414,6 +414,7 @@ void ViewerWidget::restoreFind(const QString &query, bool caseSensitive, bool wh
     findCaseSensitive_ = caseSensitive;
     findWholeWord_ = wholeWord;
     findPlace_ = {-1, 0, 0};
+    findPending_ = false;
     // Rebuild search results without moving the restored reading position.
     documentSearch_->start(doc_, query, caseSensitive, wholeWord,
                            [this, match = currentMatch](std::vector<TextMatch> matches) {
@@ -430,6 +431,10 @@ void ViewerWidget::refreshFind()
 {
     if (findQuery_.isEmpty())
         return;
+    if (findPending_) {
+        startFind(findQuery_, findCaseSensitive_, findWholeWord_);
+        return;
+    }
     if (currentMatch_ >= 0 && currentMatch_ < static_cast<int>(matches_.size()))
         findPlace_ = matches_[currentMatch_];
     else if (findPlace_.page < 0)
@@ -562,6 +567,7 @@ void ViewerWidget::setDocument(Document *doc)
     matches_.shrink_to_fit();
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
+    findPending_ = false;
     findQuery_.clear();
     emit findStatusChanged(0, 0);
 
@@ -2231,6 +2237,7 @@ void ViewerWidget::startFind(const QString &query, bool caseSensitive, bool whol
     matches_.clear();
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
+    findPending_ = true;
 
     documentSearch_->cancel();
     emit findStatusChanged(0, 0);
@@ -2239,6 +2246,7 @@ void ViewerWidget::startFind(const QString &query, bool caseSensitive, bool whol
     documentSearch_->start(doc_, query, caseSensitive, wholeWord,
                            [this](std::vector<TextMatch> matches) {
         matches_ = std::move(matches);
+        findPending_ = false;
 
     if (!matches_.empty()) {
         // Prefer the first match at or after the current page.
@@ -2285,6 +2293,7 @@ void ViewerWidget::clearFind()
     matches_.clear();
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
+    findPending_ = false;
     emit findStatusChanged(0, 0);
     viewport()->update();
 }

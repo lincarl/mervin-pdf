@@ -2434,6 +2434,50 @@ private slots:
         viewer.setDocument(nullptr);
     }
 
+    // An edit that ends while a new search still waits for its matches does not take
+    // that search's place: it still goes to the first match from the current page on.
+    void findStillGoesToTheNearestMatchAfterAnEditDuringIt()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 700);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setZoomMode(ViewerWidget::ZoomMode::FitPage);
+        viewer.setFormMode(true);
+        viewer.goToPage(1);
+        QLineEdit *field = fieldEditor(viewer, QStringLiteral("value-1"));
+        QVERIFY(field);
+        QCOMPARE(viewer.currentPage(), 1);
+        field->setText(QStringLiteral("Done"));
+
+        auto entered = std::make_shared<QSemaphore>();
+        auto release = std::make_shared<QSemaphore>();
+        auto held = std::make_shared<std::atomic<bool>>(false);
+        DocumentSearch::testing::observe([entered, release, held](auto phase, const QString &) {
+            if (phase == DocumentSearch::testing::Phase::Started && !held->exchange(true)) {
+                entered->release();
+                release->tryAcquire(1, 10000);
+            }
+        });
+        const auto reset = qScopeGuard([release] {
+            release->release();
+            DocumentSearch::testing::observe({});
+        });
+        viewer.startFind(QStringLiteral("value"), false, false);
+        QVERIFY(entered->tryAcquire(1, 5000));
+        QSignalSpy edits(&viewer, &ViewerWidget::formEditsChanged);
+        viewer.commitActiveFormEditor();
+        QTRY_COMPARE(edits.size(), 2); // accepted, then in the document
+        release->release();
+        QTRY_COMPARE(viewer.matchCount(), 3);
+        QCOMPARE(viewer.currentMatchNumber(), 2); // value-2 on page 2
+        QTRY_COMPARE(viewer.currentPage(), 2);
+        viewer.setDocument(nullptr);
+    }
+
     // Each tab keeps its own field, result count and navigation; dismiss clears only its viewer.
     void tabFindStateAndClearAreIndependent()
     {

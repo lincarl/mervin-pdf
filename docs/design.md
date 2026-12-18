@@ -960,6 +960,8 @@ runs again without moving the view. The current match stays current when the new
 still has a match at its page and offset. Otherwise no match is current, the counter
 shows 0 of the new total, and Next or Previous goes to the first match after that
 place or the last one before it.
+An edit that ends while a new search still waits for its matches starts that search
+again, so it still goes to the first match from the current page on and shows it.
 
 Recent-file content search runs on its own worker and opens files independently. It
 returns the first matching page and a short snippet for each file. The Recent page's
