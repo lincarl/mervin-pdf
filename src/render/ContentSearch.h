@@ -40,8 +40,10 @@ public:
     bool isRunning() const { return running_; }
 
     struct testing {
-        // PageRead follows the reading of one page of the file it names.
-        enum class Phase { Started, Opening, PageRead };
+        // PageRead follows the reading of one page of the file it names. HelperOpened
+        // follows a helper's own open of a file it joins, once the stamp matched and
+        // before it takes pages, and HelperDone follows its leaving that file.
+        enum class Phase { Started, Opening, PageRead, HelperOpened, HelperDone };
         // Observes actual worker phases. Set before start. Callbacks run off the UI thread,
         // on several worker threads at once.
         static void observe(ContentSearch &search,

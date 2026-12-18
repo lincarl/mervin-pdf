@@ -326,15 +326,16 @@ struct ContentSearch::Scan
         deliverReady();
     }
 
-    // Reads pages of `index` on `doc` until none is left. Returns true when the file
-    // changed while it was read and this thread is to open it again.
+    // Reads pages of `index` on `doc`, opened for read `round`, until none is left.
+    // Returns true when the file changed while it was read and this thread is to open
+    // it again.
     bool readPages(std::unique_lock<std::mutex> &lock, fz_context *ctx, fz_document *doc,
-                   std::size_t index, const std::function<void(testing::Phase, const QString &)> &observer)
+                   std::size_t index, int round,
+                   const std::function<void(testing::Phase, const QString &)> &observer)
     {
         pdf_document *pdf = pdf_specifics(ctx, doc);
         bool first = true;
         fz_cookie cookie;
-        const int round = files[index].round;
         for (int page = claim(index, round, &cookie); page >= 0; page = claim(index, round, &cookie)) {
             lock.unlock();
             QString text;
@@ -417,18 +418,24 @@ struct ContentSearch::Scan
             const QString path = files[index].path;
             const QString key = files[index].key;
             const SourceStamp version = *files[index].version;
+            // A read that starts while this thread opens the file is of another version.
+            const int round = files[index].round;
             lock.unlock();
             // Like the opening thread, skip a file a writer has started on since.
             fz_document *doc = job::destinationInUse(key) ? nullptr : openDocument(ctx, path.toUtf8());
             // A file replaced or changed since the opening thread read it could give
             // different pages. Checked after the open, which fixes the version read.
             const bool same = doc && sourceStamp(path) == version;
+            if (same && observer)
+                observer(testing::Phase::HelperOpened, path);
             lock.lock();
             if (!doc)
                 continue;
-            const bool again = same && readPages(lock, ctx, doc, index, observer);
+            const bool again = same && readPages(lock, ctx, doc, index, round, observer);
             lock.unlock();
             fz_drop_document(ctx, doc);
+            if (same && observer)
+                observer(testing::Phase::HelperDone, path);
             if (again)
                 open(lock, ctx, index, path, observer);
             else
@@ -489,7 +496,7 @@ struct ContentSearch::Scan
         --file.busy;
         deliverReady(); // a skipped writer still counts as a checked input
         if (doc) {
-            const bool again = readPages(lock, ctx, doc, index, observer);
+            const bool again = readPages(lock, ctx, doc, index, file.round, observer);
             lock.unlock();
             fz_drop_document(ctx, doc);
             if (again)

@@ -980,7 +980,8 @@ joins it. Each search reads files on up to four threads, the task and three help
 with cloned contexts, each file on a document of its own. A thread that finds no
 unopened file helps with the remaining pages of an open file once its first page has
 no match. It reads them only when its own open finds the source stamp that the
-opening thread read before its open, and skips a file that a writer has taken since.
+opening thread read before its open and no new read of the file started meanwhile,
+and skips a file that a writer has taken since.
 The opening thread looks up the first page without loading the page tree when that
 lookup, which trusts each `/Pages` node's `/Count`, finds the page the tree numbers
 first. MuPDF reads pages on demand, so a file another program rewrites in place

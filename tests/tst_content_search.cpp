@@ -14,9 +14,15 @@
 #include <QStringList>
 #include <QTest>
 #include <QTemporaryDir>
+#include <QThread>
 
 #include <memory>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
+#include <thread>
 
 using mervin::ContentSearch;
 
@@ -43,6 +49,7 @@ private slots:
     void finishesAFileThatKeepsChanging();
     void rereadsAfterAFailedOpen_data();
     void rereadsAfterAFailedOpen();
+    void helperLeavesAFileReadAgainWhileItOpens();
 };
 
 namespace {
@@ -641,6 +648,106 @@ void TstContentSearch::rereadsAfterAFailedOpen()
                                                    : QStringLiteral("Short filler 1 with juniper"));
     QVERIFY(!done[0][0].toBool());
     QCOMPARE(done[0][1].toInt(), 1);
+}
+
+// A helper opens its own copy of the file. Before it takes pages, another program
+// rewrites the file and the opening thread starts reading it again. The helper must not
+// read pages of the new read with its copy, which it opened on the old version.
+void TstContentSearch::helperLeavesAFileReadAgainWhileItOpens()
+{
+    if (QThread::idealThreadCount() < 2)
+        QSKIP("With one thread, the scan has no helpers.");
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    QList<QByteArray> before;
+    QList<QByteArray> after;
+    for (int page = 1; page <= 6; ++page) {
+        before << "A longer filler line " + QByteArray::number(page);
+        after << "Short filler " + QByteArray::number(page);
+    }
+    before[1] += " with juniper";
+    const QString path = writePagesPdf(files, QStringLiteral("rewritten.pdf"), before);
+    const QByteArray rewritten = pagesPdfBytes(files, QStringLiteral("next.pdf"), after);
+    QVERIFY(!path.isEmpty() && !rewritten.isEmpty());
+
+    struct Steps
+    {
+        std::mutex mutex;
+        std::condition_variable changed;
+        std::thread::id opener;
+        int openerPages = 0;
+        int joined = 0;
+        int left = 0;
+        bool released = false;
+        bool rereadWaits = false; // the reread waits at its first page for the helpers
+        int helperPagesInReread = 0; // pages helpers read meanwhile
+        bool failed = false; // a wait ran out or the rewrite failed
+        bool wait(std::unique_lock<std::mutex> &lock, const std::function<bool()> &done)
+        {
+            if (!changed.wait_for(lock, std::chrono::seconds(10), done))
+                failed = true;
+            return !failed;
+        }
+    };
+    auto steps = std::make_shared<Steps>();
+    ContentSearch search;
+    ContentSearch::testing::observe(search, [steps, path, rewritten](auto phase, const QString &file) {
+        using Phase = ContentSearch::testing::Phase;
+        if (file != path)
+            return;
+        std::unique_lock lock(steps->mutex);
+        switch (phase) {
+        case Phase::Opening:
+            if (steps->opener == std::thread::id())
+                steps->opener = std::this_thread::get_id();
+            break;
+        case Phase::HelperOpened:
+            ++steps->joined;
+            steps->changed.notify_all();
+            steps->wait(lock, [&] { return steps->released; });
+            break;
+        case Phase::HelperDone:
+            ++steps->left;
+            steps->changed.notify_all();
+            break;
+        case Phase::PageRead:
+            if (std::this_thread::get_id() != steps->opener) {
+                if (steps->rereadWaits)
+                    ++steps->helperPagesInReread;
+                break;
+            }
+            // The second page of the first read: a helper has opened the file meanwhile.
+            if (++steps->openerPages == 2 && steps->wait(lock, [&] { return steps->joined > 0; })
+                && !rewrite(path, rewritten)) {
+                steps->failed = true;
+            }
+            // The first page of the reread: the helpers go on and leave the file.
+            if (steps->openerPages == 3) {
+                steps->released = true;
+                steps->rereadWaits = true;
+                steps->changed.notify_all();
+                steps->wait(lock, [&] { return steps->left == steps->joined; });
+                steps->rereadWaits = false;
+            }
+            break;
+        default:
+            break;
+        }
+    });
+    QSignalSpy hits(&search, &ContentSearch::hit);
+    QSignalSpy done(&search, &ContentSearch::finished);
+    search.start({path}, QStringLiteral("juniper"));
+    QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 30000);
+    {
+        std::lock_guard lock(steps->mutex);
+        QVERIFY(!steps->failed);
+        QVERIFY(steps->openerPages >= 3); // the reread started
+        QVERIFY(steps->joined > 0);
+        QCOMPARE(steps->helperPagesInReread, 0);
+    }
+    QCOMPARE(hits.size(), 0);
+    QVERIFY(!done[0][0].toBool());
+    QCOMPARE(done[0][1].toInt(), 0);
 }
 
 QTEST_GUILESS_MAIN(TstContentSearch)
