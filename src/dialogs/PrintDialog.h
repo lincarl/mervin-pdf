@@ -108,6 +108,8 @@ private:
     bool useSystemDialog_ = false;
     bool printerSelectionChanged_ = false;
     bool previewPending_ = false;
+    // Set while typed page numbers are applied, which wait for a pause before rendering.
+    bool typingPages_ = false;
     // Saved choices replace constructor defaults for native handoff. Live custom
     // edits leave this baseline intact, as they did before preference persistence.
     struct NativeSettings

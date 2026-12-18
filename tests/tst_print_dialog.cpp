@@ -188,6 +188,7 @@ private slots:
     void customOrderValidationAndStaleResults();
     void sheetAlwaysFitsAfterResizeAndOrientation();
     void settingsChangesRenderAtOnceAndCoalesceBursts();
+    void typedPageSelectionsWaitForAPause();
     void blackAndWhitePreviewConvertsOnce();
     void previewReportsAnUnrenderablePage();
     void previewPredictsAPrintRefusal();
@@ -1212,11 +1213,75 @@ void TstPrintDialog::settingsChangesRenderAtOnceAndCoalesceBursts()
         QVERIFY2(std::abs(width - widthAt(150)) <= 2 || std::abs(width - widthAt(300)) <= 2,
                  qPrintable(QStringLiteral("unexpected %1 px render").arg(width)));
     }
+}
 
-    // Typed page selections wait for a pause even when nothing else changed recently.
-    custom->setText(QStringLiteral("1"));
+// Typing "15" must not render page 1 first, so typed page numbers wait for a pause even
+// after a quiet interval. The preview keeps the previous page until then. Steps with the
+// arrows still render at once.
+void TstPrintDialog::typedPageSelectionsWaitForAPause()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    // Pages 1, 2 and 3 are red, green and blue at the preview's centre.
+    const auto shows = [](PrintPreviewWidget *preview, int page) {
+        const QColor colour = centreColour(preview);
+        const int channels[] = {colour.red(), colour.green(), colour.blue()};
+        for (int i = 0; i < 3; ++i) {
+            if ((i == page - 1) != (channels[i] > 150))
+                return false;
+        }
+        return preview->isReady();
+    };
+
+    // Typing in the custom field selects Custom, and still waits.
+    {
+        PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
+        dialog.show();
+        auto *preview = dialog.findChild<PrintPreviewWidget *>();
+        auto *customRadio = dialog.findChild<QRadioButton *>("printCustomPages");
+        auto *custom = dialog.findChild<QLineEdit *>("printPages");
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        QVERIFY(preview && customRadio && custom && print);
+        QTRY_VERIFY(preview->isReady());
+        QVERIFY(print->isEnabled());
+        QVERIFY(!customRadio->isChecked());
+        QTest::keyClicks(custom, QStringLiteral("2"));
+        QVERIFY(customRadio->isChecked());
+        QVERIFY(!print->isEnabled());
+        QVERIFY(shows(preview, 1));
+        QTRY_VERIFY(print->isEnabled());
+        QTRY_VERIFY(shows(preview, 2));
+    }
+
+    // Typing in a page range box waits. An arrow step after the pause renders at once.
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
+    auto *preview = dialog.findChild<PrintPreviewWidget *>();
+    auto *range = dialog.findChild<QRadioButton *>("printPageRange");
+    auto *from = dialog.findChild<QSpinBox *>("printFromPage");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    QVERIFY(preview && range && from && print);
+    range->setChecked(true);
     QVERIFY(!print->isEnabled());
+    dialog.show();
+    // The change made while hidden renders after a pause, which leaves the dialog idle.
     QTRY_VERIFY(print->isEnabled());
+    QTRY_VERIFY(shows(preview, 1));
+    from->setFocus();
+    from->selectAll();
+    QTest::keyClicks(from, QStringLiteral("3"));
+    QCOMPARE(from->value(), 3);
+    QVERIFY(!print->isEnabled());
+    QVERIFY(shows(preview, 1));
+    QTRY_VERIFY(print->isEnabled());
+    QTRY_VERIFY(shows(preview, 3));
+    QTest::keyClick(from, Qt::Key_Down);
+    QCOMPARE(from->value(), 2);
+    QVERIFY(print->isEnabled());
+    QVERIFY(!preview->isReady());
+    QTRY_VERIFY(shows(preview, 2));
 }
 
 void TstPrintDialog::blackAndWhitePreviewConvertsOnce()

@@ -263,6 +263,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     customRow->addWidget(customEdit_, 1);
     pagesLayout->addLayout(customRow);
     connect(customEdit_, &QLineEdit::textEdited, this, [this] {
+        typingPages_ = true;
         customRadio_->setChecked(true);
     });
     settingsLayout->addWidget(pagesBox);
@@ -552,7 +553,19 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                 schedulePreview();
         });
     }
-    connect(customEdit_, &QLineEdit::textChanged, this, [this] { queuePreview(false); });
+    connect(customEdit_, &QLineEdit::textChanged, this, [this] {
+        queuePreview(false);
+        typingPages_ = false;
+    });
+    // QLineEdit emits textEdited just before textChanged, and QSpinBox applies typed
+    // text from its own earlier textChanged connection. Changes made in between come
+    // from typing, while arrow steps and wheel turns emit neither signal.
+    for (QSpinBox *spin : {fromSpin_, toSpin_}) {
+        if (auto *edit = spin->findChild<QLineEdit *>(QString(), Qt::FindDirectChildrenOnly)) {
+            connect(edit, &QLineEdit::textEdited, this, [this] { typingPages_ = true; });
+            connect(edit, &QLineEdit::textChanged, this, [this] { typingPages_ = false; });
+        }
+    }
     connect(printToFile_, &QCheckBox::toggled, this, [this] {
         refreshPaperSizes(paperSizeCombo_->currentData().value<QPageSize>());
         schedulePreview();
@@ -806,7 +819,7 @@ QList<int> PrintDialog::resolvePages(QString *error) const
 
 void PrintDialog::schedulePreview()
 {
-    queuePreview(true);
+    queuePreview(!typingPages_);
 }
 
 // Refreshes at once when no change arrived during the last interval, then waits for a
