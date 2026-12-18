@@ -40,6 +40,7 @@
 #include <QSet>
 #include <QSignalBlocker>
 #include <QShowEvent>
+#include <QStyle>
 #include <QTextDocument>
 #include <QTimer>
 #include <QToolTip>
@@ -47,6 +48,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <map>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -58,6 +60,17 @@ const QColor &kFormFieldColor = theme::doc().formField;            // fillable f
 const QColor &kFormRequiredColor = theme::doc().formFieldRequired; // required-but-empty
 const QColor &kFormFieldBorder = theme::doc().formFieldBorder;     // field outline
 const QColor &kFormFocusBorder = theme::doc().formFieldFocus;      // Tab-focused outline
+// The editor property that selects a find match tint in the editors' style sheet.
+constexpr char kFindMatchProperty[] = "mervinFindMatch";
+
+// `top` drawn over the opaque `base`.
+QColor over(const QColor &top, const QColor &base)
+{
+    const double a = top.alphaF();
+    return QColor::fromRgbF(base.redF() + (top.redF() - base.redF()) * a,
+                            base.greenF() + (top.greenF() - base.greenF()) * a,
+                            base.blueF() + (top.blueF() - base.blueF()) * a);
+}
 
 /// Read option identity independently of display text and appended custom values.
 int choiceEditorIndex(QWidget *editor)
@@ -617,10 +630,14 @@ QWidget *ViewerWidget::createFormEditor(const FormField &f, int page, int fieldI
                        // selectors above reach it; without this the field is a pale
                        // blue input whose list opens as a dark chrome menu.
                        "QComboBox QAbstractItemView { background:%1; color:%2;"
-                       " selection-background-color:%4; selection-color:%5; }")
+                       " selection-background-color:%4; selection-color:%5; }"
+                       "[mervinFindMatch=\"match\"] { background:%6; }"
+                       "[mervinFindMatch=\"current\"] { background:%7; }")
             .arg(theme::css(d.formEditorSurface), theme::css(d.formEditorInk),
                  theme::css(d.formEditorBorder), theme::css(d.formEditorSelection),
-                 theme::css(d.formEditorSelectionInk)));
+                 theme::css(d.formEditorSelectionInk),
+                 theme::css(over(d.findMatch, d.formEditorSurface)),
+                 theme::css(over(d.findMatchCurrent, d.formEditorSurface))));
     w->setProperty("mervinFormValue", f.value);
     w->setProperty("mervinFormChoiceIndex", f.choiceIndex);
     w->installEventFilter(this);
@@ -701,6 +718,48 @@ void ViewerWidget::syncFormEditors()
         }
     }
     syncingFormEditors_ = false;
+    syncFormEditorMatches();
+}
+
+void ViewerWidget::syncFormEditorMatches()
+{
+    bool tinted = false;
+    // Per page: the centre of each match's text and whether it is the current match.
+    std::map<int, std::vector<std::pair<QPointF, bool>>> centers;
+    for (const FormEditor &editor : formEditors_) {
+        if (!editor.widget)
+            continue;
+        QByteArray state;
+        if (formModel_ && textIndex_ && !matches_.empty()) {
+            auto [page, added] = centers.try_emplace(editor.page);
+            if (added) {
+                auto m = std::partition_point(matches_.begin(), matches_.end(),
+                    [p = editor.page](const TextMatch &match) { return match.page < p; });
+                for (; m != matches_.end() && m->page == editor.page; ++m) {
+                    const bool current = m - matches_.begin() == currentMatch_;
+                    for (const QRectF &rect : textIndex_->rangeRects(m->page, m->start, m->length))
+                        page->second.emplace_back(rect.center(), current);
+                }
+            }
+            const std::vector<FormField> &fields = formModel_->pageFields(editor.page);
+            if (editor.fieldIndex < static_cast<int>(fields.size())) {
+                for (const auto &[center, current] : page->second) {
+                    if (!fields[editor.fieldIndex].rect.contains(center))
+                        continue;
+                    state = current ? "current" : "match";
+                    if (current)
+                        break;
+                }
+            }
+        }
+        tinted = tinted || !state.isEmpty();
+        if (editor.widget->property(kFindMatchProperty).toByteArray() == state)
+            continue;
+        editor.widget->setProperty(kFindMatchProperty, state);
+        editor.widget->style()->unpolish(editor.widget);
+        editor.widget->style()->polish(editor.widget);
+    }
+    formMatchTinted_ = tinted;
 }
 
 void ViewerWidget::destroyFormEditors()
@@ -712,6 +771,7 @@ void ViewerWidget::destroyFormEditors()
         }
     }
     formEditors_.clear();
+    formMatchTinted_ = false;
 }
 
 void ViewerWidget::commitFormEditor(int editorIndex)

@@ -983,6 +983,14 @@ or the place of a removed one, comes back with the document. Recovery files stor
 the current match's index, as before. Save reopens the document with the find card's
 newest query and target, so the same match stays current without moving the view.
 
+In Fill Forms mode the opaque editors over editable text and choice fields cover the
+page's find highlights. So the viewer tints the editor of each field that holds a match,
+judged by the centre of the match's text, with the find match colour blended over the
+editor surface, and the current match's editor with the current-match colour. The tint
+follows the results, the current match and the committed field text, and editors made
+later start with it. Fields without an editor, such as read-only ones, keep the page
+highlight.
+
 Recent-file content search runs on its own worker and opens files independently. It
 returns the first matching page and a short snippet for each file. The Recent page's
 All scope lists file-name matches at once and scans only the remaining files. Generation tokens are checked when queued results reach the UI.

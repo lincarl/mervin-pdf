@@ -919,6 +919,10 @@ private:
     };
     std::vector<FormEditor> formEditors_;
     bool syncingFormEditors_ = false; // re-entrancy guard for syncFormEditors()
+    // Tints each form editor whose field holds a find match, as the opaque editors cover
+    // the page's highlights: the current match's editor in its own colour.
+    void syncFormEditorMatches();
+    bool formMatchTinted_ = false; // an editor shows a find match tint
     // Tab / Shift+Tab order: every editable field, page then field order. Built
     // lazily on first Tab and dropped when the document changes.
     std::vector<std::pair<int, int>> formFieldOrder_;

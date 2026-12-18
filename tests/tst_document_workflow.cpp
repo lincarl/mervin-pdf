@@ -2662,6 +2662,88 @@ private slots:
         viewer.setDocument(nullptr);
     }
 
+    // In Fill Forms mode the opaque editors cover the page's highlights, so the editor of
+    // a field holding a match is tinted, the current match's in its own colour. The tint
+    // follows Next, keeps the focused editor's typing, cursor and selection, goes with an
+    // edit that removes the match and with clearing, and reaches editors made later.
+    void formEditorsShowFindMatches()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&viewer));
+        viewer.setScale(0.25);
+        viewer.setFormMode(true);
+        const auto tint = [](QWidget *editor) { return editor->property("mervinFindMatch").toByteArray(); };
+        const auto editors = [&viewer] {
+            QList<QLineEdit *> found;
+            for (int field = 0; field < 4; ++field)
+                found << fieldEditor(viewer, QStringLiteral("value-%1").arg(field));
+            return found;
+        };
+        // The editor's own surface, away from its text.
+        const auto surface = [](QWidget *editor) {
+            const QImage image = editor->grab().toImage();
+            return image.pixelColor(image.width() - 4, image.height() / 2);
+        };
+        const auto near = [](const QColor &a, const QColor &b) {
+            return std::abs(a.red() - b.red()) <= 3 && std::abs(a.green() - b.green()) <= 3
+                && std::abs(a.blue() - b.blue()) <= 3;
+        };
+        viewer.startFind(QStringLiteral("value"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 4);
+        QVERIFY(goToMatch(viewer, 2)); // value-1
+        QList<QLineEdit *> fields = editors();
+        QVERIFY(!fields.contains(nullptr));
+        QTRY_COMPARE(tint(fields[1]), QByteArray("current"));
+        QCOMPARE(tint(fields[0]), QByteArray("match"));
+        QCOMPARE(tint(fields[3]), QByteArray("match"));
+        QVERIFY(near(surface(fields[1]), QColor(0xf0, 0xb3, 0x69)));
+        QVERIFY(near(surface(fields[0]), QColor(0xe9, 0xe8, 0x9e)));
+
+        viewer.findNext(); // value-2
+        QCOMPARE(tint(fields[2]), QByteArray("current"));
+        QCOMPARE(tint(fields[1]), QByteArray("match"));
+
+        QLineEdit *typing = fields[3];
+        typing->setFocus();
+        QTRY_VERIFY(typing->hasFocus());
+        typing->setText(QStringLiteral("value-3 and more"));
+        typing->setSelection(0, 5);
+        viewer.findNext(); // value-3, whose committed text still matches
+        QCOMPARE(tint(typing), QByteArray("current"));
+        QVERIFY(typing->hasFocus());
+        QCOMPARE(typing->text(), QStringLiteral("value-3 and more"));
+        QCOMPARE(typing->selectedText(), QStringLiteral("value"));
+        typing->setText(QStringLiteral("value-3"));
+
+        fields[0]->setText(QStringLiteral("Done"));
+        viewer.commitActiveFormEditor();
+        QTRY_COMPARE(viewer.matchCount(), 3);
+        QTRY_COMPARE(tint(fields[0]), QByteArray());
+        QCOMPARE(tint(fields[3]), QByteArray("current"));
+
+        viewer.setFormMode(false);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        viewer.setFormMode(true);
+        QLineEdit *later = fieldEditor(viewer, QStringLiteral("value-3"));
+        QVERIFY(later);
+        QTRY_COMPARE(tint(later), QByteArray("current"));
+        QLineEdit *other = fieldEditor(viewer, QStringLiteral("value-1"));
+        QVERIFY(other);
+        QCOMPARE(tint(other), QByteArray("match"));
+
+        viewer.clearFind();
+        QCOMPARE(tint(later), QByteArray());
+        QCOMPARE(tint(other), QByteArray());
+        viewer.setDocument(nullptr);
+    }
+
     // Each tab keeps its own field, result count and navigation; dismiss clears only its viewer.
     void tabFindStateAndClearAreIndependent()
     {

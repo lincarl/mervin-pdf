@@ -492,6 +492,7 @@ void ViewerWidget::applyFindResults(std::vector<TextMatch> matches)
     }
     emit findStatusChanged(currentMatch_ + 1, n);
     viewport()->update();
+    syncFormEditorMatches();
 }
 
 int ViewerWidget::firstMatchFrom(const TextMatch &place) const
@@ -2280,6 +2281,8 @@ void ViewerWidget::startFind(const QString &query, bool caseSensitive, bool whol
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
     findTarget_ = FindTarget{FindTarget::Kind::Nearest};
+    if (formMatchTinted_)
+        syncFormEditorMatches();
 
     documentSearch_->cancel();
     emit findStatusChanged(0, 0);
@@ -2313,6 +2316,7 @@ void ViewerWidget::stepToMatch(int index)
                                  pendingMatchScroll_ == currentMatch_};
     emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
     viewport()->update();
+    syncFormEditorMatches();
 }
 
 void ViewerWidget::clearFind()
@@ -2325,6 +2329,8 @@ void ViewerWidget::clearFind()
     findPlace_ = {-1, 0, 0};
     findTarget_.reset();
     findSearching_ = false;
+    if (formMatchTinted_)
+        syncFormEditorMatches();
     emit findStatusChanged(0, 0);
     viewport()->update();
 }
