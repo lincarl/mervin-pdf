@@ -1838,8 +1838,8 @@ file, so the system dialogue opens on that printer and Print to file saves it as
 file's printer. In every other case the first search changes no more than any other.
 
 Print and the system dialogue button check that the QPrinter is on the selected
-printer, which asks nobody. Qt leaves a QPrinter on its previous printer when the
-selected one no longer exists. A printer Qt cannot switch to counts as gone and the
+printer. That comparison of names asks nobody. Qt leaves a QPrinter on its previous
+printer when the selected one no longer exists. A printer Qt cannot switch to counts as gone and the
 dialog switches as above, and again past every further printer Qt cannot switch to,
 until one takes it or none is left. Print then stays open and names the first printer
 that is no longer available in the preview area until the next change or Print, with
@@ -1860,6 +1860,14 @@ server does not answer. The dialog therefore asks Qt about such a printer once, 
 again until the selection changes, saved choices are restored or a search delivers a
 list. Meanwhile the preview stays on the QPrinter's previous printer or on PDF output,
 and Print treats the printer as gone without asking again.
+
+The GUI thread can still ask the print server in these places, and a server that does
+not answer then holds the dialog: when a printer is chosen, as Qt looks it up to switch
+the QPrinter to it, once for a printer it cannot switch to; when the first search shows
+what a dialog opened with its printers would show, as that reads the new printer's
+defaults; when Print finds no prepared QPrinter for the list's default printer or no
+list yet; and when Print searches on the GUI thread after a search was refused a
+password.
 
 A queue removed after the dialog switched to it is found by the print job. On Linux the
 job asks the print server about the queue before it submits anything, on its worker
