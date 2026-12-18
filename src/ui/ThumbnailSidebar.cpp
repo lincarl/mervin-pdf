@@ -15,6 +15,9 @@ namespace mervin {
 
 namespace {
 constexpr int kThumbW = 140; // device pixels
+constexpr int kRenderDelayMs = 20;
+// While a job holds the document, rows in view are tried again this often.
+constexpr int kBusyRetryMs = 100;
 } // namespace
 
 // Rows derive from the page count, so switching documents costs the same at any length.
@@ -88,7 +91,7 @@ ThumbnailSidebar::ThumbnailSidebar(RenderEngine *engine, QWidget *parent)
 
     renderTimer_ = new QTimer(this);
     renderTimer_->setSingleShot(true);
-    renderTimer_->setInterval(20);
+    renderTimer_->setInterval(kRenderDelayMs);
     connect(renderTimer_, &QTimer::timeout, this, &ThumbnailSidebar::renderVisible);
 
     connect(list_->verticalScrollBar(), &QScrollBar::valueChanged, this,
@@ -156,6 +159,7 @@ void ThumbnailSidebar::resizeEvent(QResizeEvent *event)
 
 void ThumbnailSidebar::renderVisible()
 {
+    renderTimer_->setInterval(kRenderDelayMs);
     // Thumbnails render on the UI thread under the document lock, which would delay
     // the page itself, so a closed sidebar renders none.
     if (!doc_ || !engine_ || paused_ || !isVisible())
@@ -185,7 +189,12 @@ void ThumbnailSidebar::renderVisible()
         }
         const double wPts = doc_->pageSize(page).width();
         const double scale = wPts > 0 ? kThumbW / wPts : 0.2;
-        const QImage img = engine_->renderPageImage(doc_, page, scale, 0);
+        bool busy = false;
+        const QImage img = engine_->renderPageImage(doc_, page, scale, 0, &busy);
+        if (busy) {
+            renderTimer_->start(kBusyRetryMs);
+            return;
+        }
         if (!img.isNull()) {
             const QPixmap pm = QPixmap::fromImage(img);
             cache_.put(page, pm);

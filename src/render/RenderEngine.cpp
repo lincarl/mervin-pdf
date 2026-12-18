@@ -723,14 +723,18 @@ std::unique_ptr<Document> RenderEngine::open(fz_context *ctx, std::shared_ptr<fz
     return std::make_unique<Document>(ctx, doc, true, std::move(base));
 }
 
-QImage RenderEngine::renderPageImage(Document *doc, int pageNo, double scale, int rotation)
+QImage RenderEngine::renderPageImage(Document *doc, int pageNo, double scale, int rotation,
+                                     bool *busy)
 {
     fz_context *base = base_.get();
     if (!doc)
         return {};
     const Document::ScreenQuery query(*doc->lifetime(), "RenderEngine::renderPageImage");
-    if (query.refused())
+    if (query.refused()) {
+        if (busy)
+            *busy = true;
         return {};
+    }
 
     // Serialize this document's object cache against worker and TextIndex reads.
     // This synchronous path uses the base context on the engine's thread. Shared
