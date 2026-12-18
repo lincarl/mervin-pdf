@@ -254,25 +254,29 @@ PrinterSearch::Ready PrinterSearch::forDialog()
         lastStart_ = backend_.now();
     schedule();
     if (!list_) {
+        // Building a QPrinter can show Qt's password dialog for the print server, whose
+        // event loop can take the search's result meanwhile, so read the state after it.
         auto printer = backend_.printer(nullptr);
-        const std::shared_ptr<Job> job = job_;
-        bool takeOver = false;
-        {
-            const std::lock_guard<std::mutex> lock(job->mutex);
-            takeOver = !job->begun;
-            job->takenOver = takeOver;
-        }
-        if (takeOver) {
-            // Its thread has not begun even after the QPrinter was built, so it may
-            // never begin.
-            job_.reset();
-            schedule();
-            setList(backend_.search());
-        } else {
-            std::unique_lock<std::mutex> lock(job->mutex);
-            job->changed.wait(lock, [&job] { return job->list.has_value(); });
-            lock.unlock();
-            take();
+        if (!list_) {
+            const std::shared_ptr<Job> job = job_; // only a job that has handed over its list ends
+            bool takeOver = false;
+            {
+                const std::lock_guard<std::mutex> lock(job->mutex);
+                takeOver = !job->begun;
+                job->takenOver = takeOver;
+            }
+            if (takeOver) {
+                // Its thread has not begun even after the QPrinter was built, so it may
+                // never begin.
+                job_.reset();
+                schedule();
+                setList(backend_.search());
+            } else {
+                std::unique_lock<std::mutex> lock(job->mutex);
+                job->changed.wait(lock, [&job] { return job->list.has_value(); });
+                lock.unlock();
+                take();
+            }
         }
         return {*list_, std::move(printer)};
     }

@@ -151,6 +151,7 @@ private slots:
     void firstSearchWaitsForItsDelay();
     void printSearchesHereWhenTheSearchNeverBegins();
     void unnamedPrintersAreLeftOut();
+    void resultsArrivingWhileAPrinterIsBuilt();
     void exitLeavesARunningSearchBehind();
     void windowStatesPauseAndResumeSearches();
 };
@@ -427,6 +428,43 @@ void TstPrinterSearch::printSearchesHereWhenTheSearchNeverBegins()
     QVERIFY(fake->parked);
     fake->parked();
     QCOMPARE(fake->started(), 1);
+}
+
+// Building a QPrinter can show Qt's password dialog, whose event loop delivers results.
+void TstPrinterSearch::resultsArrivingWhileAPrinterIsBuilt()
+{
+    {
+        // Before any list: the search's list and end arrive during the build.
+        auto fake = std::make_shared<FakeSystem>();
+        fake->found = printerList({"Office"}, "Office");
+        PrinterSearch search(FakeSystem::backend(fake));
+        fake->onGuiPrinter = [&search] {
+            QVERIFY(QTest::qWaitFor([&search] { return !search.searching(); }, 10000));
+        };
+        const auto ready = search.forDialog();
+        QCOMPARE(names(ready.list), QStringList{"Office"});
+        QVERIFY(!search.searching());
+    }
+    {
+        // With a list: a newer one arrives while the next QPrinter is built.
+        auto fake = std::make_shared<FakeSystem>();
+        fake->found = printerList({"Office"}, "Office");
+        PrinterSearch search(FakeSystem::backend(fake));
+        search.setShown(true);
+        QTRY_VERIFY(!search.searching());
+        {
+            const std::lock_guard<std::mutex> lock(fake->mutex);
+            fake->hold = true;
+            fake->found = printerList({"Office", "Home"}, "Office");
+        }
+        search.forDialog(); // takes the prepared QPrinter and starts a search
+        fake->onGuiPrinter = [&fake, &search] {
+            fake->release();
+            QVERIFY(QTest::qWaitFor([&search] { return !search.searching(); }, 10000));
+        };
+        const auto ready = search.forDialog();
+        QCOMPARE(names(ready.list), (QStringList{"Office", "Home"}));
+    }
 }
 
 void TstPrinterSearch::unnamedPrintersAreLeftOut()
