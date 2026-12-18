@@ -3,6 +3,7 @@
 #include "render/Document.h"
 #include "render/DocumentSearch.h"
 #include "render/FormModel.h"
+#include "render/OpenPrefetch.h"
 #include "render/RenderEngine.h"
 #include "render/TextIndex.h"
 #include "Stalls.h"
@@ -81,6 +82,19 @@ QString writePdf(const QTemporaryDir &dir, const QString &name,
     if (!file.open(QIODevice::WriteOnly) || file.write(pdf) != pdf.size())
         return {};
     return path;
+}
+
+QString writeEmptyPages(const QTemporaryDir &dir, const QString &name, int pages)
+{
+    QByteArray kids;
+    QList<QByteArray> objects{"<< /Type /Catalog /Pages 2 0 R >>", {}};
+    for (int page = 0; page < pages; ++page) {
+        kids += QByteArray::number(page + 3) + " 0 R ";
+        objects.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>");
+    }
+    objects[1] = "<< /Type /Pages /Kids [" + kids + "] /Count " + QByteArray::number(pages)
+                 + " >>";
+    return writePdf(dir, name, objects);
 }
 
 // Writes a one-page PDF to `dir` with the web address text "Visit www.inet.se now."
@@ -497,6 +511,25 @@ private slots:
         QVERIFY(!document->renderPage(0, 1.0, 0).isNull());
         document.reset();
         QVERIFY(background::settle(10000));
+    }
+
+    void launchReadOfAChangedFileIsNotUsed()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = writeEmptyPages(dir, QStringLiteral("changed.pdf"), 1);
+        QVERIFY(!path.isEmpty());
+        auto engine = std::make_unique<RenderEngine>();
+        const auto discard = qScopeGuard(&openprefetch::discard);
+        openprefetch::start(engine->opener(), engine->baseContext().get(), path);
+        const auto tabOpen = engine->opener();
+        // Without the engine's workers, settle() waits only for the read ahead.
+        engine.reset();
+        QVERIFY(background::settle(10000));
+        QCOMPARE(writeEmptyPages(dir, QStringLiteral("changed.pdf"), 2), path);
+        auto doc = tabOpen->open(path);
+        QVERIFY(doc);
+        QCOMPARE(doc->pageCount(), 2);
     }
 
     // Quitting waits for a close whose follow-up removes a file, such as a tab's

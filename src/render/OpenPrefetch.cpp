@@ -62,19 +62,17 @@ void start(std::shared_ptr<DocumentOpener> opener, const fz_context *base, const
     background::start([prefetch, opener = std::move(opener)] {
         std::unique_ptr<Document> document;
         SourceStamp before;
-        bool unchanged = false;
         {
             const job::Scope scope(prefetch->state);
             prefetching = true;
             before = sourceStamp(prefetch->path);
             document = opener->open(prefetch->path, QString(), nullptr, nullptr);
-            unchanged = document && before == sourceStamp(prefetch->path);
             prefetching = false;
         }
         {
             std::lock_guard lock(prefetch->mutex);
             prefetch->done = true;
-            if (!prefetch->abandoned && unchanged) {
+            if (!prefetch->abandoned) {
                 prefetch->document = std::move(document);
                 prefetch->stamp = before;
             }

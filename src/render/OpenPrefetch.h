@@ -12,7 +12,7 @@ class Document;
 class DocumentOpener;
 
 // The document a launch shows first, opened on a background thread while the window
-// is built (see RenderEngine::prefetch).
+// is built and taken by the tab's open in RenderEngine::open.
 namespace openprefetch {
 
 // Opens `path` without a password through `opener`, whose context comes from `base`.
