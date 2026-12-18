@@ -19,7 +19,7 @@ namespace mervin {
 // on a share that stopped answering cannot hold up the window. A search stuck in such a file
 // keeps only the newest query waiting and starts it once the file answers, so stuck searches
 // never collect threads. A file that changed while it was read is read again, up to twice,
-// and the last read counts. It shares nothing with the render engine.
+// and the last read that opened the file counts. It shares nothing with the render engine.
 class ContentSearch : public QObject
 {
     Q_OBJECT

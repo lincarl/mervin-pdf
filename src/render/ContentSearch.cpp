@@ -194,7 +194,8 @@ int workerCount()
     return std::clamp(QThread::idealThreadCount(), 1, 4);
 }
 
-// How often a file that changed while it was read is read again. The last read counts.
+// How often a file that changed while it was read is read again, counting attempts that
+// could not open it. The last read that opened the file counts.
 constexpr int kRereads = 2;
 
 } // namespace
@@ -229,6 +230,9 @@ struct ContentSearch::Scan
         int round = 0; // counts reads of the file, so a reader of an earlier one stops
         int match = std::numeric_limits<int>::max();
         QString snippet;
+        // The result of the last read that opened the file, while it is read again.
+        int lastMatch = std::numeric_limits<int>::max();
+        QString lastSnippet;
         std::vector<std::pair<int, fz_cookie *>> reading; // pages being read and their cookies
 
         int end() const { return std::min(pages, match); }
@@ -374,9 +378,8 @@ struct ContentSearch::Scan
         file.next = 0;
         file.busy = 1;
         file.firstMissed = false;
-        file.version.reset();
-        file.match = std::numeric_limits<int>::max();
-        file.snippet.clear();
+        file.lastMatch = std::exchange(file.match, std::numeric_limits<int>::max());
+        file.lastSnippet = std::exchange(file.snippet, QString());
         return true;
     }
 
@@ -463,6 +466,23 @@ struct ContentSearch::Scan
         }
         lock.lock();
         File &file = files[index];
+        // A reread that cannot open the file, as while its writer is not done, keeps the
+        // stamp of the last read that did.
+        if (!doc && file.rereads > 0 && current()) {
+            if (file.rereads < kRereads) {
+                ++file.rereads;
+                lock.unlock();
+                open(lock, ctx, index, path, observer);
+                return;
+            }
+            file.pages = 0;
+            file.match = file.lastMatch;
+            file.snippet = file.lastSnippet;
+            file.checked = true;
+            --file.busy;
+            deliverReady();
+            return;
+        }
         file.pages = std::max(pages, 0);
         file.key = key;
         file.version = version;

@@ -986,7 +986,10 @@ lookup, which trusts each `/Pages` node's `/Count`, finds the page the tree numb
 first. MuPDF reads pages on demand, so a file another program rewrites in place
 during the scan could mix both versions. The thread that finishes a file's last page
 reads its source stamp once more, and a file whose stamp changed is read again from
-the start, at most twice. After that the last read counts. Hits and progress are
+the start, at most twice. An attempt that cannot open the file, as while its writer
+is not done, counts as one of these and keeps the earlier stamp. After that the last
+read that opened the file counts, so a file that cannot be opened again keeps the
+hit or miss of its earlier read. Hits and progress are
 reported in path order, each file once it is complete, and a match abandons the
 file's later pages. The next query starts only
 after the helpers end. A newer search or destroying the service stops the running one

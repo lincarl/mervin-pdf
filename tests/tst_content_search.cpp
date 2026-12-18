@@ -41,6 +41,8 @@ private slots:
     void skipsTakenDestinations();
     void rereadsAFileRewrittenWhileRead();
     void finishesAFileThatKeepsChanging();
+    void rereadsAfterAFailedOpen_data();
+    void rereadsAfterAFailedOpen();
 };
 
 namespace {
@@ -515,6 +517,13 @@ QList<QByteArray> termPages(bool first)
     return pages;
 }
 
+// Replaces the contents of `path` with `bytes`, as a program rewriting it in place does.
+bool rewrite(const QString &path, const QByteArray &bytes)
+{
+    QFile out(path);
+    return out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size();
+}
+
 // The bytes of a PDF with `pages`, or empty on failure.
 QByteArray pagesPdfBytes(const QTemporaryDir &dir, const QString &name, const QList<QByteArray> &pages)
 {
@@ -587,6 +596,51 @@ void TstContentSearch::finishesAFileThatKeepsChanging()
     QCOMPARE(progress.size(), 1);
     QCOMPARE(progress[0][0].toInt(), 1);
     QCOMPARE(progress[0][1].toInt(), 1);
+}
+
+void TstContentSearch::rereadsAfterAFailedOpen_data()
+{
+    QTest::addColumn<bool>("writerFinishes");
+    QTest::newRow("writer finishes") << true;
+    QTest::newRow("writer never finishes") << false;
+}
+
+// Another program starts rewriting the file in place after its first page is read, so
+// the reread cannot open it. That counts as one reread, and the next one is still made.
+// If the writer has finished by then, its version counts; otherwise the first read does.
+void TstContentSearch::rereadsAfterAFailedOpen()
+{
+    QFETCH(bool, writerFinishes);
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QString path = writePagesPdf(files, QStringLiteral("rewritten.pdf"), termPages(true));
+    const QByteArray finished = pagesPdfBytes(files, QStringLiteral("next.pdf"), termPages(false));
+    QVERIFY(!path.isEmpty() && !finished.isEmpty());
+    ContentSearch search;
+    auto opens = std::make_shared<std::atomic<int>>(0);
+    auto started = std::make_shared<std::atomic<bool>>(false);
+    auto failedWrites = std::make_shared<std::atomic<int>>(0);
+    ContentSearch::testing::observe(search, [=](auto phase, const QString &file) {
+        if (phase == ContentSearch::testing::Phase::Opening) {
+            if (++*opens == 3 && writerFinishes && !rewrite(path, finished))
+                ++*failedWrites;
+        } else if (phase == ContentSearch::testing::Phase::PageRead && file == path
+                   && !started->exchange(true) && !rewrite(path, "%PDF-1.7\n")) {
+            ++*failedWrites;
+        }
+    });
+    QSignalSpy hits(&search, &ContentSearch::hit);
+    QSignalSpy done(&search, &ContentSearch::finished);
+    search.start({path}, QStringLiteral("juniper"));
+    QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+    QCOMPARE(failedWrites->load(), 0);
+    QCOMPARE(opens->load(), 3);
+    QCOMPARE(hits.size(), 1);
+    QCOMPARE(hits[0][1].toInt(), writerFinishes ? 6 : 1);
+    QCOMPARE(hits[0][2].toString(), writerFinishes ? QStringLiteral("A longer filler line 6 with juniper")
+                                                   : QStringLiteral("Short filler 1 with juniper"));
+    QVERIFY(!done[0][0].toBool());
+    QCOMPARE(done[0][1].toInt(), 1);
 }
 
 QTEST_GUILESS_MAIN(TstContentSearch)
