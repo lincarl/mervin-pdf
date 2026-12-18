@@ -850,16 +850,13 @@ void PrintDialog::replaceSelectedPrinter(const QString &removed)
 }
 
 // Print must not go to another printer than the one shown. Qt keeps a QPrinter on its
-// previous printer when asked for one that no longer exists. A QPrinter can also be on
-// a printer whose queue is gone, and Qt's CUPS engine ignores the print server's
-// refusal of the job, so the job would be lost without a word. Asking the server here
-// is one call, made when the job is about to go to the same server anyway.
+// previous printer when asked for one that no longer exists. A queue removed after the
+// switch is left to the print job, which asks the print server away from the GUI thread.
 bool PrintDialog::onPrinter(const QString &name) const
 {
     if (printerCheck_)
         return printerCheck_(*printer_, name);
-    return printer_->outputFormat() == QPrinter::NativeFormat && printer_->printerName() == name
-        && !QPrinterInfo::printerInfo(name).isNull();
+    return printer_->outputFormat() == QPrinter::NativeFormat && printer_->printerName() == name;
 }
 
 QString PrintDialog::printerGoneNotice(const QString &name) const
@@ -867,10 +864,11 @@ QString PrintDialog::printerGoneNotice(const QString &name) const
     // The preview is at least this wide, so the name fits at any dialog size.
     const QString shown = preview_->fontMetrics().elidedText(
         name, Qt::ElideMiddle, preview_->minimumWidth() - 40);
-    //: Shown in the print preview area after Print found that the selected printer
-    //: no longer exists, for example because it was removed or left the network.
-    //: %1 is the printer's name. The dialog has already selected another printer, or
-    //: Print to file when none is left, and pressing Print again uses that.
+    //: Says that a printer no longer exists, for example because it was removed or
+    //: left the network. %1 is the printer's name. Shown in the print preview area
+    //: after Print found it gone, when the dialog has already selected another printer,
+    //: or Print to file when none is left. Also shown in a message after a print job
+    //: found it gone, when nothing was printed.
     return tr("The printer %1 is no longer available.")
         .arg(QChar(0x2068) + shown + QChar(0x2069));
 }

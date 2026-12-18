@@ -115,7 +115,8 @@ struct PreparedPrintDocument
 // Carries printer start, page and final submission failures to GUI reporting.
 struct PrintResult
 {
-    enum class Failure { None, DestinationOpen, TemporaryFile, Start, NextPage, Render, End, Write };
+    enum class Failure { None, DestinationOpen, TemporaryFile, Start, PrinterGone, NextPage, Render,
+                         End, Write };
     Failure failure = Failure::None;
     QString error;
     int page = 0;
@@ -145,6 +146,21 @@ void printPages(QPrinter &printer, const std::shared_ptr<mervin::DocumentLifetim
         result.failure = PrintResult::Failure::Start;
         return;
     }
+#ifndef Q_OS_WIN
+    // Qt's CUPS engine ignores the print server's refusal of a job, so a queue removed
+    // after the dialog chose it would lose the job without a word. Asking here keeps a
+    // server that does not answer under the job's waiting notice. Windows is not asked:
+    // Qt's Windows printers share an unlocked list, which only the GUI thread uses.
+    if (printer.outputFormat() == QPrinter::NativeFormat) {
+        const QString queue = printer.printerName();
+        if (!printing::testing::checkpoint({printing::testing::Phase::CheckPrinter, 0, 0, queue},
+                                           [&queue] { return !QPrinterInfo::printerInfo(queue).isNull(); })) {
+            result.failure = PrintResult::Failure::PrinterGone;
+            result.error = queue;
+            return;
+        }
+    }
+#endif
     const int resolution = printer.resolution();
     const int renderDpi = qMin(resolution, qMax(72, settings.qualityDpi));
     const QRectF printable = printer.pageLayout().paintRect(QPageLayout::Point);
@@ -2597,6 +2613,10 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             break;
         case PrintResult::Failure::Start:
             message = tr("Could not start the print job.");
+            break;
+        case PrintResult::Failure::PrinterGone:
+            message = QCoreApplication::translate("PrintDialog", "The printer %1 is no longer available.")
+                          .arg(QChar(0x2068) + result->error + QChar(0x2069));
             break;
         case PrintResult::Failure::NextPage:
             message = tr("Could not start the next printed page.");

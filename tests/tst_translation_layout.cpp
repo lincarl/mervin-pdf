@@ -1822,6 +1822,12 @@ void TstTranslationLayout::print()
     QVERIFY2(messageArea.contains(messageNeeds),
              "The printer notice does not fit the print preview");
 
+    QMessageBox printerGone(QMessageBox::Warning, MainWindow::tr("Print"),
+        PrintDialog::tr("The printer %1 is no longer available.")
+            .arg(QChar(0x2068) + gone + QChar(0x2069)),
+        QMessageBox::Ok);
+    inspect(printerGone, QStringLiteral("Print job printer no longer available"));
+
     QMessageBox warning(QMessageBox::Warning, MainWindow::tr("Print"),
         MainWindow::tr("Could not finish the print job.") + QStringLiteral("\n\n")
             + MainWindow::tr("Pages sent to the printer may already have printed."),

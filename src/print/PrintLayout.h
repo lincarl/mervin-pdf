@@ -101,10 +101,10 @@ void drawImage(QPainter &painter, const QImage &prepared, const QRectF &target,
                const QRectF &printableRect, ColourMode mode, bool smoothPreview = false);
 
 // Semantic worker checkpoints for deterministic output, driver-wait and fault tests.
-// Begin, NewPage, CancelJob and FinishJob wrap driver calls. RenderBand can reject a
+// CheckPrinter, Begin, NewPage, CancelJob and FinishJob wrap driver calls. RenderBand can reject a
 // render for fault tests. Other phases observe work.
 namespace testing {
-enum class Phase { RenderBand, Begin, NewPage, BandDrawn, PageSubmitted, CancelJob,
+enum class Phase { RenderBand, CheckPrinter, Begin, NewPage, BandDrawn, PageSubmitted, CancelJob,
                    FinishJob, PublishFile, PrinterClosed };
 struct Event
 {

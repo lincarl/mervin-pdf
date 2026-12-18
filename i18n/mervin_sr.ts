@@ -905,7 +905,7 @@ Button: starts printing.</extracomment>
     </message>
     <message>
         <source>The printer %1 is no longer available.</source>
-        <extracomment>Shown in the print preview area after Print found that the selected printer no longer exists, for example because it was removed or left the network. %1 is the printer&apos;s name. The dialog has already selected another printer, or Print to file when none is left, and pressing Print again uses that.</extracomment>
+        <extracomment>Says that a printer no longer exists, for example because it was removed or left the network. %1 is the printer&apos;s name. Shown in the print preview area after Print found it gone, when the dialog has already selected another printer, or Print to file when none is left. Also shown in a message after a print job found it gone, when nothing was printed.</extracomment>
         <translation>Штампач %1 више није доступан.</translation>
     </message>
     <message>
