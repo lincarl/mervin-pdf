@@ -956,7 +956,10 @@ match that text on the UI thread and post the result, so it arrives before the n
 paint. Larger documents keep matching on the worker. A form field or annotation edit
 changes the page text, so it drops the edited pages from the viewer's `TextIndex` and
 the search cache, along with the text kept for small documents, and an open search
-runs again.
+runs again without moving the view. The current match stays current when the new text
+still has a match at its page and offset. Otherwise no match is current, the counter
+shows 0 of the new total, and Next or Previous goes to the first match after that
+place or the last one before it.
 
 Recent-file content search runs on its own worker and opens files independently. It
 returns the first matching page and a short snippet for each file. The Recent page's

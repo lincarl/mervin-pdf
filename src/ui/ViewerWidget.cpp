@@ -413,6 +413,7 @@ void ViewerWidget::restoreFind(const QString &query, bool caseSensitive, bool wh
     findQuery_ = query;
     findCaseSensitive_ = caseSensitive;
     findWholeWord_ = wholeWord;
+    findPlace_ = {-1, 0, 0};
     // Rebuild search results without moving the restored reading position.
     documentSearch_->start(doc_, query, caseSensitive, wholeWord,
                            [this, match = currentMatch](std::vector<TextMatch> matches) {
@@ -423,6 +424,36 @@ void ViewerWidget::restoreFind(const QString &query, bool caseSensitive, bool wh
         viewport()->update();
     });
     viewport()->update();
+}
+
+void ViewerWidget::refreshFind()
+{
+    if (findQuery_.isEmpty())
+        return;
+    if (currentMatch_ >= 0 && currentMatch_ < static_cast<int>(matches_.size()))
+        findPlace_ = matches_[currentMatch_];
+    else if (findPlace_.page < 0)
+        findPlace_ = {currentPage_, 0, 0};
+    const bool scrollPending = pendingMatchScroll_ >= 0 && pendingMatchScroll_ == currentMatch_;
+    documentSearch_->start(doc_, findQuery_, findCaseSensitive_, findWholeWord_,
+                           [this, scrollPending](std::vector<TextMatch> matches) {
+        matches_ = std::move(matches);
+        const int at = firstMatchFrom(findPlace_);
+        const bool kept = at < static_cast<int>(matches_.size()) && matches_[at].page == findPlace_.page
+            && matches_[at].start == findPlace_.start;
+        currentMatch_ = kept ? at : -1;
+        pendingMatchScroll_ = scrollPending && kept ? at : -1;
+        emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
+        viewport()->update();
+    });
+}
+
+int ViewerWidget::firstMatchFrom(const TextMatch &place) const
+{
+    const auto at = std::partition_point(matches_.begin(), matches_.end(), [&place](const TextMatch &m) {
+        return m.page < place.page || (m.page == place.page && m.start < place.start);
+    });
+    return static_cast<int>(at - matches_.begin());
 }
 
 void ViewerWidget::setDocument(Document *doc)
@@ -530,6 +561,7 @@ void ViewerWidget::setDocument(Document *doc)
     matches_ = {};
     matches_.shrink_to_fit();
     currentMatch_ = -1;
+    findPlace_ = {-1, 0, 0};
     findQuery_.clear();
     emit findStatusChanged(0, 0);
 
@@ -2198,6 +2230,7 @@ void ViewerWidget::startFind(const QString &query, bool caseSensitive, bool whol
     const bool highlighted = !matches_.empty();
     matches_.clear();
     currentMatch_ = -1;
+    findPlace_ = {-1, 0, 0};
 
     documentSearch_->cancel();
     emit findStatusChanged(0, 0);
@@ -2226,7 +2259,8 @@ void ViewerWidget::findNext()
 {
     if (matches_.empty())
         return;
-    currentMatch_ = (currentMatch_ + 1) % static_cast<int>(matches_.size());
+    const int n = static_cast<int>(matches_.size());
+    currentMatch_ = currentMatch_ >= 0 ? (currentMatch_ + 1) % n : firstMatchFrom(findPlace_) % n;
     scrollToMatch(currentMatch_);
     emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
     viewport()->update();
@@ -2237,7 +2271,7 @@ void ViewerWidget::findPrev()
     if (matches_.empty())
         return;
     const int n = static_cast<int>(matches_.size());
-    currentMatch_ = (currentMatch_ - 1 + n) % n;
+    currentMatch_ = ((currentMatch_ >= 0 ? currentMatch_ : firstMatchFrom(findPlace_)) - 1 + n) % n;
     scrollToMatch(currentMatch_);
     emit findStatusChanged(currentMatch_ + 1, n);
     viewport()->update();
@@ -2250,6 +2284,7 @@ void ViewerWidget::clearFind()
     findQuery_.clear();
     matches_.clear();
     currentMatch_ = -1;
+    findPlace_ = {-1, 0, 0};
     emit findStatusChanged(0, 0);
     viewport()->update();
 }

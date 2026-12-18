@@ -698,6 +698,12 @@ private:
     void idleAnnotGesture();
 
     // Find helpers.
+    // Searches the edited text again. The current match stays current where the new
+    // text still has a match at its page and offset; otherwise none is current and the
+    // next step goes on from that place. The view does not move.
+    void refreshFind();
+    // The first match at or after `place`, or matchCount() when none is.
+    int firstMatchFrom(const TextMatch &place) const;
     void scrollToMatch(int matchIndex);
     void ensureCanvasRectVisible(const QRectF &canvasRect);
     void keepClearOfFindCard(const QRectF &canvasRect); // after scrolling to a match
@@ -774,6 +780,9 @@ private:
     // Find state.
     std::vector<TextMatch> matches_; // ordered by page, then start
     int currentMatch_ = -1;
+    // Where Next and Previous go on from while no match is current (page -1: before
+    // the first match).
+    TextMatch findPlace_{-1, 0, 0};
     QString findQuery_;
     bool findCaseSensitive_ = false;
     bool findWholeWord_ = false;

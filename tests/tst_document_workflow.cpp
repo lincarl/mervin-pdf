@@ -82,6 +82,28 @@ private:
     std::shared_ptr<QSemaphore> queued_ = std::make_shared<QSemaphore>();
 };
 
+// The viewer's editor of the form field showing `value`, once it has one.
+QLineEdit *fieldEditor(ViewerWidget &viewer, const QString &value)
+{
+    QLineEdit *field = nullptr;
+    const bool shown = QTest::qWaitFor([&] {
+        for (auto *line : viewer.viewport()->findChildren<QLineEdit *>(Qt::FindDirectChildrenOnly)) {
+            if (line->text() == value)
+                field = line;
+        }
+        return field != nullptr;
+    }, 5000);
+    return shown ? field : nullptr;
+}
+
+// Steps with Next until match `number` (1-based) is current.
+bool goToMatch(ViewerWidget &viewer, int number)
+{
+    for (int step = 0; step < viewer.matchCount() && viewer.currentMatchNumber() != number; ++step)
+        viewer.findNext();
+    return viewer.currentMatchNumber() == number;
+}
+
 // Loads what the app saved, once its background writes are done.
 bool loadSaved(SessionStore &store)
 {
@@ -2358,6 +2380,57 @@ private slots:
         QTRY_COMPARE(viewer.matchCount(), 0);
         viewer.startFind(QStringLiteral("Cedar"), false, false);
         QTRY_COMPARE(viewer.matchCount(), 1);
+        viewer.setDocument(nullptr);
+    }
+
+    void findKeepsItsPlaceAfterAnEdit_data()
+    {
+        QTest::addColumn<bool>("forward");
+        QTest::newRow("next") << true;
+        QTest::newRow("previous") << false;
+    }
+
+    // Each page of the form has one field, "value-0" to "value-3". Editing the current
+    // match away leaves none current, and Next or Previous goes on from its place.
+    // Editing another match keeps the current one.
+    void findKeepsItsPlaceAfterAnEdit()
+    {
+        QFETCH(bool, forward);
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(0.25);
+        viewer.setFormMode(true);
+        const auto edit = [&viewer](const QString &value) {
+            QLineEdit *field = fieldEditor(viewer, value);
+            if (field) {
+                field->setText(QStringLiteral("Done"));
+                viewer.commitActiveFormEditor();
+            }
+            return field != nullptr;
+        };
+        viewer.startFind(QStringLiteral("value"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 4);
+        QVERIFY(goToMatch(viewer, 2));
+
+        QVERIFY(edit(QStringLiteral("value-1")));
+        QTRY_COMPARE(viewer.matchCount(), 3);
+        QCOMPARE(viewer.currentMatchNumber(), 0);
+        if (forward)
+            viewer.findNext();
+        else
+            viewer.findPrev();
+        QCOMPARE(viewer.currentMatchNumber(), forward ? 2 : 1); // value-2 or value-0
+
+        QVERIFY(edit(QStringLiteral("value-0")));
+        QTRY_COMPARE(viewer.matchCount(), 2);
+        QCOMPARE(viewer.currentMatchNumber(), forward ? 1 : 0); // value-2 kept, or none
+        viewer.findNext();
+        QCOMPARE(viewer.currentMatchNumber(), forward ? 2 : 1); // value-3, or value-2
         viewer.setDocument(nullptr);
     }
 

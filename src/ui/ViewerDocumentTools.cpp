@@ -510,8 +510,7 @@ void ViewerWidget::applyAnnotChange(int page)
     if (textIndex_)
         textIndex_->discardPage(page);
     documentSearch_->forgetPages({page});
-    if (!findQuery_.isEmpty())
-        restoreFind(findQuery_, findCaseSensitive_, findWholeWord_, currentMatch_);
+    refreshFind();
     viewport()->update();
 }
 
