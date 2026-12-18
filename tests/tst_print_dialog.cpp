@@ -161,16 +161,18 @@ bool previewRenderRetired(const RenderEngine &engine, const QSignalSpy &results)
     return RenderEngine::testing::pendingRequests(engine, result.requester) == 0;
 }
 
-// Whether a render delivered from index `from` on satisfies `matches`. Earlier requests
-// can still finish after a later one, so the last delivery need not be the latest state.
-template<typename Matches>
-bool delivered(const QSignalSpy &results, qsizetype from, Matches matches)
+// The render delivered from index `from` on with the newest epoch, which is the one the
+// preview shows. Earlier requests can still finish after a later one, and the preview
+// drops their renders, so the last delivery need not be the one shown.
+RenderResult newestRender(const QSignalSpy &results, qsizetype from)
 {
+    RenderResult newest;
     for (qsizetype i = from; i < results.size(); ++i) {
-        if (matches(results.at(i).constFirst().value<RenderResult>()))
-            return true;
+        auto result = results.at(i).constFirst().value<RenderResult>();
+        if (result.epoch >= newest.epoch)
+            newest = std::move(result);
     }
-    return false;
+    return newest;
 }
 
 } // namespace
@@ -1210,16 +1212,18 @@ void TstPrintDialog::settingsChangesRenderAtOnceAndCoalesceBursts()
     QVERIFY(!print->isEnabled());
     QTRY_VERIFY(print->isEnabled());
     // Black and white renders at the print quality. The page is fitted to the printable
-    // width or height, whichever is smaller relative to the page. Wait for the final
-    // state's 150 dpi render, since the first change's 300 dpi render can finish later.
+    // width or height, whichever is smaller relative to the page. The preview shows the
+    // final state's 150 dpi render, although the first change's 300 dpi render can
+    // arrive after it.
     const QRectF printable = printer.pageLayout().paintRect(QPageLayout::Point);
     const double fit = std::min(printable.width() / 100, printable.height() / 160);
     const auto widthAt = [fit](int dpi) { return 100 * fit * dpi / 72; };
-    QTRY_VERIFY(delivered(results, earlier, [&](const RenderResult &result) {
-        return std::abs(result.image.width() - widthAt(150)) <= 2;
-    }));
+    QTRY_VERIFY(std::abs(newestRender(results, earlier).image.width() - widthAt(150)) <= 2);
     QTRY_VERIFY(previewRenderRetired(engine, results));
     QVERIFY(preview->isReady());
+    const int shown = newestRender(results, earlier).image.width();
+    QVERIFY2(std::abs(shown - widthAt(150)) <= 2,
+             qPrintable(QStringLiteral("%1 px wide").arg(shown)));
     QVERIFY(RenderEngine::testing::rasterizations(engine) - rasterizations <= 2);
     for (qsizetype i = earlier; i < results.size(); ++i) {
         const int width = results.at(i).constFirst().value<RenderResult>().image.width();
@@ -1513,11 +1517,13 @@ void TstPrintDialog::previewShowsTheVisiblePartOfALargePage()
     colour->setCurrentIndex(2);
     // The scale change renders in colour at once. Black and white follows after a pause,
     // at the 300 dpi print quality, which the colour preview's screen resolution is not.
-    QTRY_VERIFY(delivered(results, earlier, [](const RenderResult &result) {
-        return std::abs(result.scale - 300.0 / 72) < 0.001;
-    }));
+    const auto showsBlackAndWhite = [&results, earlier] {
+        return std::abs(newestRender(results, earlier).scale - 300.0 / 72) < 0.001;
+    };
+    QTRY_VERIFY(showsBlackAndWhite());
     QTRY_VERIFY(previewRenderRetired(engine, results));
     QVERIFY(preview->isReady());
+    QVERIFY(showsBlackAndWhite());
 
     // The page centre lands at the printable area's centre, in sheet points.
     const QImage image = preview->grab().toImage();
