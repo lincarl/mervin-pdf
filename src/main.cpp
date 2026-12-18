@@ -240,6 +240,9 @@ void attachParentConsole()
 int runUi(QApplication &app, const CliOptions &cli, const QStringList &cliPaths,
           std::unique_ptr<SingleInstanceServer> server, bool ownsState)
 {
+    // Here rather than in main, so a launch that only hands its files to the running
+    // copy does not decode the icon's frames.
+    QApplication::setWindowIcon(mervin::icons::applicationIcon());
     app.setQuitOnLastWindowClosed(false); // WindowManager drives process exit
 #ifdef Q_OS_LINUX
     // Qt reads the font configuration on the first text layout, which the first
@@ -430,7 +433,6 @@ int main(int argc, char *argv[])
     QApplication::setApplicationName(QStringLiteral(MERVIN_APP_NAME));
     QApplication::setOrganizationName(QStringLiteral(MERVIN_ORG_NAME));
     QApplication::setApplicationVersion(QStringLiteral(MERVIN_VERSION_STRING));
-    QApplication::setWindowIcon(mervin::icons::applicationIcon());
 #ifdef Q_OS_LINUX
     // Wayland shells find the installed launcher icon through this desktop ID.
     QApplication::setDesktopFileName(QStringLiteral("mervin-pdf"));
