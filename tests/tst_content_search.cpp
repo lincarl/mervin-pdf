@@ -549,19 +549,22 @@ void TstContentSearch::rereadsAFileRewrittenWhileRead()
     const QString path = writePagesPdf(files, QStringLiteral("rewritten.pdf"), termPages(false));
     const QByteArray rewritten = pagesPdfBytes(files, QStringLiteral("next.pdf"), termPages(true));
     QVERIFY(!path.isEmpty() && !rewritten.isEmpty());
+    // A different size changes the stamp even where the clock does not advance.
+    QVERIFY(QFileInfo(path).size() != rewritten.size());
     ContentSearch search;
     auto rewrites = std::make_shared<std::atomic<int>>(0);
-    ContentSearch::testing::observe(search, [path, rewritten, rewrites](auto phase, const QString &file) {
+    auto failedWrites = std::make_shared<std::atomic<int>>(0);
+    ContentSearch::testing::observe(search, [path, rewritten, rewrites, failedWrites](auto phase, const QString &file) {
         if (phase != ContentSearch::testing::Phase::PageRead || file != path || rewrites->fetch_add(1))
             return;
-        QFile out(path);
-        if (out.open(QIODevice::WriteOnly))
-            out.write(rewritten);
+        if (!rewrite(path, rewritten))
+            ++*failedWrites;
     });
     QSignalSpy hits(&search, &ContentSearch::hit);
     QSignalSpy done(&search, &ContentSearch::finished);
     search.start({path}, QStringLiteral("juniper"));
     QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+    QCOMPARE(failedWrites->load(), 0);
     QCOMPARE(hits.size(), 1);
     QCOMPARE(hits[0][0].toString(), path);
     QCOMPARE(hits[0][1].toInt(), 1);
@@ -577,27 +580,34 @@ void TstContentSearch::finishesAFileThatKeepsChanging()
     QTemporaryDir files;
     QVERIFY(files.isValid());
     const QString path = writePagesPdf(files, QStringLiteral("changing.pdf"), termPages(false));
-    const QByteArray versions[] = {
-        pagesPdfBytes(files, QStringLiteral("first.pdf"), termPages(true)),
-        pagesPdfBytes(files, QStringLiteral("last.pdf"), termPages(false)),
-    };
-    QVERIFY(!path.isEmpty() && !versions[0].isEmpty() && !versions[1].isEmpty());
+    QVERIFY(!path.isEmpty());
+    // Each write has a size of its own, so it changes the stamp even where the clock
+    // does not advance between writes. The term moves between the first and last page.
+    QList<QByteArray> versions;
+    for (int write = 0; write < 32; ++write) {
+        QList<QByteArray> pages = termPages(write % 2 == 0);
+        pages[2] += QByteArray(write + 1, '.');
+        versions << pagesPdfBytes(files, QStringLiteral("version.pdf"), pages);
+        QVERIFY(!versions.last().isEmpty());
+    }
     ContentSearch search;
     auto rewrites = std::make_shared<std::atomic<int>>(0);
+    auto failedWrites = std::make_shared<std::atomic<int>>(0);
     auto opens = std::make_shared<std::atomic<int>>(0);
-    ContentSearch::testing::observe(search, [path, versions, rewrites, opens](auto phase, const QString &file) {
+    ContentSearch::testing::observe(search, [=](auto phase, const QString &file) {
         if (phase == ContentSearch::testing::Phase::Opening)
             ++*opens;
         if (phase != ContentSearch::testing::Phase::PageRead || file != path)
             return;
-        QFile out(path);
-        if (out.open(QIODevice::WriteOnly))
-            out.write(versions[rewrites->fetch_add(1) % 2]);
+        const int write = rewrites->fetch_add(1);
+        if (write >= versions.size() || !rewrite(path, versions[write]))
+            ++*failedWrites;
     });
     QSignalSpy progress(&search, &ContentSearch::progress);
     QSignalSpy done(&search, &ContentSearch::finished);
     search.start({path}, QStringLiteral("juniper"));
     QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+    QCOMPARE(failedWrites->load(), 0);
     QVERIFY(!done[0][0].toBool());
     QCOMPARE(opens->load(), 3);
     QCOMPARE(progress.size(), 1);
