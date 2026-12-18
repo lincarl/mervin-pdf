@@ -2478,6 +2478,99 @@ private slots:
         viewer.setDocument(nullptr);
     }
 
+    // An edit that ends while the tab runs an operation starts no search, since the
+    // paused viewer must not read the document. The search runs once the operation
+    // ends, keeping its place.
+    void findWaitsForTheOperationAfterAnEdit()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        QWidget card(viewer.viewport());
+        viewer.setFindCard(&card);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(0.25);
+        viewer.setFormMode(true);
+        viewer.startFind(QStringLiteral("value"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 4);
+        QVERIFY(goToMatch(viewer, 2));
+        QLineEdit *field = fieldEditor(viewer, QStringLiteral("value-1"));
+        QVERIFY(field);
+        field->setText(QStringLiteral("Done"));
+
+        auto started = std::make_shared<std::atomic<int>>(0);
+        DocumentSearch::testing::observe([started](auto phase, const QString &) {
+            if (phase == DocumentSearch::testing::Phase::Started)
+                ++*started;
+        });
+        const auto reset = qScopeGuard([] { DocumentSearch::testing::observe({}); });
+        QSignalSpy edits(&viewer, &ViewerWidget::formEditsChanged);
+        viewer.commitActiveFormEditor(); // as TabPage::startOperation does
+        viewer.pauseForOperation();
+        QTRY_COMPARE(edits.size(), 2); // accepted, then in the document
+        // A search started by the edit would report within this time.
+        QVERIFY(!QTest::qWaitFor([&] { return started->load() > 0; }, 500));
+        QCOMPARE(viewer.matchCount(), 4);
+
+        viewer.resumeAfterOperation();
+        QTRY_COMPARE(viewer.matchCount(), 3);
+        QCOMPARE(viewer.currentMatchNumber(), 0);
+        QCOMPARE(started->load(), 1);
+        viewer.findNext();
+        QCOMPARE(viewer.currentMatchNumber(), 2); // value-2
+        viewer.setDocument(nullptr);
+    }
+
+    // An operation that stops the search an edit started has it run again afterwards,
+    // although the matches from before the edit are still there.
+    void findRunsAgainWhenAnOperationStopsItsRerun()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        QWidget card(viewer.viewport());
+        viewer.setFindCard(&card);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(0.25);
+        viewer.setFormMode(true);
+        viewer.startFind(QStringLiteral("value"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 4);
+        QVERIFY(goToMatch(viewer, 2));
+        QLineEdit *field = fieldEditor(viewer, QStringLiteral("value-1"));
+        QVERIFY(field);
+        field->setText(QStringLiteral("Done"));
+
+        auto entered = std::make_shared<QSemaphore>();
+        auto release = std::make_shared<QSemaphore>();
+        auto held = std::make_shared<std::atomic<bool>>(false);
+        DocumentSearch::testing::observe([entered, release, held](auto phase, const QString &) {
+            if (phase == DocumentSearch::testing::Phase::Started && !held->exchange(true)) {
+                entered->release();
+                release->tryAcquire(1, 10000);
+            }
+        });
+        const auto reset = qScopeGuard([release] {
+            release->release();
+            DocumentSearch::testing::observe({});
+        });
+        viewer.commitActiveFormEditor();
+        QTRY_VERIFY(entered->available() > 0); // the edit ended and its search started
+        viewer.pauseForOperation();
+        release->release();
+        viewer.resumeAfterOperation();
+        QTRY_COMPARE(viewer.matchCount(), 3);
+        QCOMPARE(viewer.currentMatchNumber(), 0);
+        viewer.findPrev();
+        QCOMPARE(viewer.currentMatchNumber(), 1); // value-0
+        viewer.setDocument(nullptr);
+    }
+
     // Each tab keeps its own field, result count and navigation; dismiss clears only its viewer.
     void tabFindStateAndClearAreIndependent()
     {

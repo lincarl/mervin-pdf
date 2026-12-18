@@ -100,8 +100,9 @@ public:
     // document afterwards. The tab hides the viewer until resumeAfterOperation(), so it
     // gets no paint or input meanwhile. Commit the editors first.
     void pauseForOperation();
-    // Searches again if the find card is open and the pause stopped its search. Shown
-    // again, the viewer renders what is visible and builds its form editors.
+    // Searches again if the find card is open and the pause stopped its search or an
+    // edit ended during it. Shown again, the viewer renders what is visible and builds
+    // its form editors.
     void resumeAfterOperation();
 
     int pageCount() const;
@@ -701,7 +702,8 @@ private:
     // Searches the edited text again. The current match stays current where the new
     // text still has a match at its page and offset; otherwise none is current and the
     // next step goes on from that place. The view does not move. A startFind() still
-    // waiting for its matches starts again instead.
+    // waiting for its matches starts again instead. While paused, nothing starts until
+    // resumeAfterOperation().
     void refreshFind();
     // The first match at or after `place`, or matchCount() when none is.
     int firstMatchFrom(const TextMatch &place) const;
@@ -786,6 +788,9 @@ private:
     TextMatch findPlace_{-1, 0, 0};
     // Whether startFind() waits for its matches, to go to the one nearest the view.
     bool findPending_ = false;
+    // Whether matches_ may miss an edit or a query: a search is on its way, or the
+    // pause stopped it or kept it from starting.
+    bool findStale_ = false;
     QString findQuery_;
     bool findCaseSensitive_ = false;
     bool findWholeWord_ = false;

@@ -415,10 +415,12 @@ void ViewerWidget::restoreFind(const QString &query, bool caseSensitive, bool wh
     findWholeWord_ = wholeWord;
     findPlace_ = {-1, 0, 0};
     findPending_ = false;
+    findStale_ = true;
     // Rebuild search results without moving the restored reading position.
     documentSearch_->start(doc_, query, caseSensitive, wholeWord,
                            [this, match = currentMatch](std::vector<TextMatch> matches) {
         matches_ = std::move(matches);
+        findStale_ = false;
         currentMatch_ = matches_.empty() ? -1
             : std::clamp(match, 0, static_cast<int>(matches_.size()) - 1);
         emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
@@ -430,6 +432,9 @@ void ViewerWidget::restoreFind(const QString &query, bool caseSensitive, bool wh
 void ViewerWidget::refreshFind()
 {
     if (findQuery_.isEmpty())
+        return;
+    findStale_ = true;
+    if (queryPaused_)
         return;
     if (findPending_) {
         startFind(findQuery_, findCaseSensitive_, findWholeWord_);
@@ -443,6 +448,7 @@ void ViewerWidget::refreshFind()
     documentSearch_->start(doc_, findQuery_, findCaseSensitive_, findWholeWord_,
                            [this, scrollPending](std::vector<TextMatch> matches) {
         matches_ = std::move(matches);
+        findStale_ = false;
         const int at = firstMatchFrom(findPlace_);
         const bool kept = at < static_cast<int>(matches_.size()) && matches_[at].page == findPlace_.page
             && matches_[at].start == findPlace_.start;
@@ -568,6 +574,7 @@ void ViewerWidget::setDocument(Document *doc)
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
     findPending_ = false;
+    findStale_ = false;
     findQuery_.clear();
     emit findStatusChanged(0, 0);
 
@@ -706,9 +713,8 @@ void ViewerWidget::resumeAfterOperation()
 {
     queryPaused_ = false;
     emit queryDataChanged();
-    // A search that delivered its matches keeps them. One the pause stopped has none.
-    if (findCard_ && !findCard_->isHidden() && !findQuery_.isEmpty() && matches_.empty())
-        restoreFind(findQuery_, findCaseSensitive_, findWholeWord_, currentMatch_);
+    if (findCard_ && !findCard_->isHidden() && findStale_)
+        refreshFind();
     viewport()->update();
 }
 
@@ -2238,6 +2244,7 @@ void ViewerWidget::startFind(const QString &query, bool caseSensitive, bool whol
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
     findPending_ = true;
+    findStale_ = true;
 
     documentSearch_->cancel();
     emit findStatusChanged(0, 0);
@@ -2247,6 +2254,7 @@ void ViewerWidget::startFind(const QString &query, bool caseSensitive, bool whol
                            [this](std::vector<TextMatch> matches) {
         matches_ = std::move(matches);
         findPending_ = false;
+        findStale_ = false;
 
     if (!matches_.empty()) {
         // Prefer the first match at or after the current page.
@@ -2294,6 +2302,7 @@ void ViewerWidget::clearFind()
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
     findPending_ = false;
+    findStale_ = false;
     emit findStatusChanged(0, 0);
     viewport()->update();
 }
