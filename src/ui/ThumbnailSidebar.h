@@ -4,7 +4,7 @@
 
 #include <QWidget>
 
-class QListWidget;
+class QListView;
 class QTimer;
 
 namespace mervin {
@@ -38,7 +38,9 @@ private slots:
 private:
     RenderEngine *engine_ = nullptr;
     Document *doc_ = nullptr;
-    QListWidget *list_ = nullptr;
+    QListView *list_ = nullptr;
+    class Model;
+    Model *model_ = nullptr;
     QTimer *renderTimer_ = nullptr;
     ThumbnailCache cache_;
     bool syncingSelection_ = false;

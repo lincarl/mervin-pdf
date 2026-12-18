@@ -31,7 +31,8 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
+#include <QIcon>
+#include <QListView>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -1206,6 +1207,41 @@ private slots:
         QVERIFY(tab.hasRecoverySnapshot());
     }
 
+    /// Clicking a thumbnail selects its page, and the rows follow the document.
+    void thumbnailsFollowTheDocumentAndSelectPages()
+    {
+        RenderEngine engine;
+        const auto images = engine.openDocument(QStringLiteral(MERVIN_IMAGES_PDF));
+        const auto single = engine.openDocument(QStringLiteral(MERVIN_FIXTURE_PDF));
+        QVERIFY(images && single);
+        QVERIFY(images->pageCount() > 3);
+        ThumbnailSidebar sidebar(&engine);
+        sidebar.resize(220, 700);
+        sidebar.setDocument(images.get());
+        sidebar.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&sidebar));
+        auto *rows = sidebar.findChild<QListView *>();
+        QVERIFY(rows && rows->model());
+        QCOMPARE(rows->model()->rowCount(), images->pageCount());
+        const QModelIndex second = rows->model()->index(1, 0);
+        QCOMPARE(second.data(Qt::DisplayRole).toString(), QStringLiteral("2"));
+        QTRY_VERIFY(!second.data(Qt::DecorationRole).value<QIcon>().isNull());
+
+        QSignalSpy selected(&sidebar, &ThumbnailSidebar::pageSelected);
+        QTest::mouseClick(rows->viewport(), Qt::LeftButton, {}, rows->visualRect(second).center());
+        QCOMPARE(selected.size(), 1);
+        QCOMPARE(selected.first().first().toInt(), 1);
+        sidebar.setCurrentPage(3);
+        QCOMPARE(rows->currentIndex().row(), 3);
+        QCOMPARE(selected.size(), 1);
+
+        sidebar.setDocument(single.get());
+        QCOMPARE(rows->model()->rowCount(), single->pageCount());
+        QVERIFY(rows->model()->index(0, 0).data(Qt::DecorationRole).value<QIcon>().isNull());
+        sidebar.setDocument(nullptr);
+        QCOMPARE(rows->model()->rowCount(), 0);
+    }
+
     /// Restores visible document context after checkpoint failure.
     void failedCheckpointKeepsCurrentDocumentThumbnails()
     {
@@ -1217,10 +1253,10 @@ private slots:
         auto *sidebar = window.findChild<ThumbnailSidebar *>();
         QVERIFY(tab);
         QVERIFY(sidebar);
-        auto *rows = sidebar->findChild<QListWidget *>();
-        QVERIFY(rows);
-        QCOMPARE(rows->count(), tab->viewer()->pageCount());
-        const int pageCount = rows->count();
+        auto *rows = sidebar->findChild<QListView *>();
+        QVERIFY(rows && rows->model());
+        QCOMPARE(rows->model()->rowCount(), tab->viewer()->pageCount());
+        const int pageCount = rows->model()->rowCount();
         QVERIFY(mervin::testing::retryMutation([&] { return (tab->viewer()->annotModel()->addTextNote(
                     0, {60, 60}, Qt::yellow, {}, QStringLiteral("Keep the document loaded")) >= 0); }));
         const QString blocker = profile_->filePath(QStringLiteral("regular-file"));
@@ -1235,10 +1271,10 @@ private slots:
         ConfigPaths::setOverrideDir(profile_->path());
         QVERIFY(tab->isUsable());
         QVERIFY(tab->hasUnsavedEdits());
-        QCOMPARE(rows->count(), pageCount);
+        QCOMPARE(rows->model()->rowCount(), pageCount);
         window.showNormal();
         QCoreApplication::processEvents();
-        QCOMPARE(rows->count(), pageCount);
+        QCOMPARE(rows->model()->rowCount(), pageCount);
     }
 
     /// Preserves the original source stamp for external-change confirmation after resume.
