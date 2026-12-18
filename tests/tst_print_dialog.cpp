@@ -1746,18 +1746,18 @@ void TstPrintDialog::removedSelectedPrinterSwitchesLikeAManualChoice()
     QCOMPARE(paperIds(*paper), QList<QPageSize::PageSizeId>{QPageSize::A4});
     QTRY_VERIFY(print->isEnabled());
 
-    // To the default printer, with its paper sizes.
-    dialog.updatePrinters({namedPrinters({"Lab", "Home"}), "Home"});
+    // To the default printer, not the first one, with its paper sizes.
+    dialog.updatePrinters({namedPrinters({"Lab", "Home"}), "Lab"});
     QCOMPARE(listedPrinters(*printers), (QStringList{"Home", "Lab"}));
-    QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
-    QCOMPARE(paperIds(*paper), (QList<QPageSize::PageSizeId>{QPageSize::Letter, QPageSize::A4}));
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Lab"));
+    QCOMPARE(paperIds(*paper), (QList<QPageSize::PageSizeId>{QPageSize::Legal, QPageSize::A4}));
     QTRY_VERIFY(print->isEnabled());
 
     // To the first printer left when the default printer is not among them.
-    dialog.updatePrinters({namedPrinters({"Lab", "Annex"}), "Home"});
-    QCOMPARE(listedPrinters(*printers), (QStringList{"Lab", "Annex"}));
-    QCOMPARE(printers->currentData().toString(), QStringLiteral("Lab"));
-    QCOMPARE(paperIds(*paper), (QList<QPageSize::PageSizeId>{QPageSize::Legal, QPageSize::A4}));
+    dialog.updatePrinters({namedPrinters({"Home", "Annex"}), "Lab"});
+    QCOMPARE(listedPrinters(*printers), (QStringList{"Home", "Annex"}));
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
+    QCOMPARE(paperIds(*paper), (QList<QPageSize::PageSizeId>{QPageSize::Letter, QPageSize::A4}));
     QTRY_VERIFY(print->isEnabled());
     QVERIFY(!toFile->isChecked());
 
@@ -2153,6 +2153,29 @@ void TstPrintDialog::firstSearchShowsWhatAFreshListWouldShow()
         auto *copies = dialog->findChild<QSpinBox *>("printCopies");
         QVERIFY(toFile && copies);
         copies->setValue(2);
+        dialog->updatePrinters({namedPrinters({"Office", "Home"}), "Home"});
+        QVERIFY(toFile->isChecked());
+    }
+    {
+        // So does pressing Print, even when the file picker is cancelled.
+        QPrinter printer;
+        auto dialog = open(printer);
+        auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+        auto *print = dialog->findChild<QPushButton *>("printConfirm");
+        QVERIFY(toFile && print);
+        dialog->show();
+        QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+        QTRY_VERIFY(print->isEnabled());
+        QTimer cancel;
+        connect(&cancel, &QTimer::timeout, dialog.get(), [] {
+            if (auto *picker = qobject_cast<QFileDialog *>(QApplication::activeModalWidget()))
+                picker->reject();
+        });
+        cancel.start(10);
+        QTimer::singleShot(10000, dialog.get(), &QDialog::reject);
+        print->click();
+        cancel.stop();
+        QVERIFY(dialog->isVisible());
         dialog->updatePrinters({namedPrinters({"Office", "Home"}), "Home"});
         QVERIFY(toFile->isChecked());
     }

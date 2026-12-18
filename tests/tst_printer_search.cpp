@@ -51,6 +51,7 @@ struct FakeSystem
     std::condition_variable changed;
     PrinterList found;       // what the next search finds
     bool hold = false;       // searches wait for release()
+    bool holdPrinters = false; // QPrinters built on a search's thread wait for releasePrinters()
     int searches = 0;        // searches started
     int finished = 0;        // searches that returned their list
     std::atomic<int> workerPrinters{0}; // QPrinters built on a search's thread
@@ -68,6 +69,15 @@ struct FakeSystem
         {
             const std::lock_guard<std::mutex> lock(mutex);
             hold = false;
+        }
+        changed.notify_all();
+    }
+
+    void releasePrinters()
+    {
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            holdPrinters = false;
         }
         changed.notify_all();
     }
@@ -94,6 +104,10 @@ struct FakeSystem
         };
         backend.printer = [fake, gui](const printing::Printer *use) {
             const bool onGui = QThread::currentThread() == gui;
+            if (!onGui) {
+                std::unique_lock<std::mutex> lock(fake->mutex);
+                fake->changed.wait(lock, [&fake] { return !fake->holdPrinters; });
+            }
             auto printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
             printer->setDocName((onGui ? QStringLiteral("gui:") : QStringLiteral("worker:"))
                                 + (use ? use->name : QString()));
@@ -384,6 +398,29 @@ void TstPrinterSearch::preparedPrinterFollowsTheListDefault()
     ready = search.forDialog();
     QCOMPARE(ready.printer->docName(), QStringLiteral("gui:"));
     QVERIFY(finishSearch(*fake, search));
+
+    // A printer prepared for an older list is left once a newer list names another default.
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->found = printerList({"Office", "Home"}, "Home");
+    }
+    fake->now = PrinterSearch::kIntervalMs;
+    search.checkDue();
+    QTRY_VERIFY(!search.searching());
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->found = printerList({"Office", "Home"}, "Office");
+        fake->holdPrinters = true;
+    }
+    const auto releasePrinters = qScopeGuard([&fake] { fake->releasePrinters(); });
+    QSignalSpy found(&search, &PrinterSearch::found);
+    fake->now = 2 * PrinterSearch::kIntervalMs;
+    search.checkDue();
+    QTRY_COMPARE(found.size(), 1);
+    ready = search.forDialog();
+    QCOMPARE(ready.printer->docName(), QStringLiteral("gui:Office"));
+    fake->releasePrinters();
+    QTRY_VERIFY(!search.searching());
 }
 
 void TstPrinterSearch::firstSearchWaitsForItsDelay()
