@@ -1,8 +1,7 @@
 # Pull request CI
 
-Complete local code reviews and valid fixes before pushing the branch and opening
-a regular pull request. PR creation, new commits, reopening, and marking a draft
-ready run full CI automatically.
+Opening a regular pull request, pushing new commits, reopening, and marking a
+draft ready run full CI automatically.
 No GitHub reviewer result or manual CI authorization is required. Draft PRs do
 not start full CI, and converting a regular PR to draft cancels its builds.
 
@@ -27,9 +26,8 @@ through scoped runtime tokens, so PR code cannot save caches that later main or
 release builds might consume. Main and release jobs keep their existing cache
 behavior.
 
-PR code still runs on GitHub-hosted runners. Maintainers finish local reviews
-before publishing their branches. GitHub's normal approval policy for workflows
-from external contributors still applies.
+PR code still runs on GitHub-hosted runners. GitHub's normal approval policy for
+workflows from external contributors still applies.
 
 ## Required verification
 
@@ -119,8 +117,7 @@ rerun from canceling a newer head and replace duplicate queued runs. CI rejects 
 obsolete heads before building and verifies the current head before passing the
 aggregate. Cancellation never makes a required check pass. Inspect a failure and
 use GitHub Actions to rerun failed jobs or the complete run. A rerun keeps the
-immutable source revision. A code fix needs a new commit, local reviews, and CI on
-that revision.
+immutable source revision. A code fix needs a new commit and CI on that revision.
 
 For a same-repository PR, a repeated run can reuse successful test evidence for
 its exact source commit and workflow revision. CI checks the prior run's source,
@@ -159,8 +156,8 @@ migration PR must pass its actual automatic full CI before merging. Do not chang
 branch protection to make that PR merge or replace old results with synthetic
 successes.
 
-Rebase existing PR branches onto the migrated `main`, complete the local
-reviews, and push the new head before merging. Legacy statuses stay on their
+Rebase existing PR branches onto the migrated `main` and push the new head
+before merging. Legacy statuses stay on their
 older commits. If a legacy status still blocks the current revision, report the
 exact status and head rather than invoking the obsolete bot gate or lifting
 protection. A future merge queue needs its own `merge_group` testing policy
