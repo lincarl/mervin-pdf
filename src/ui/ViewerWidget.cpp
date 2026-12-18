@@ -908,7 +908,8 @@ void ViewerWidget::ensureRendered(int pageNo, const QRect &neededCanvas)
     req.rotation = rotation_;
     req.epoch = viewEpoch_;
     req.token = nextToken_++;
-    req.theme = pageTheme_; // Comfort is applied by the worker; Inverted below
+    req.theme = pageTheme_;
+    req.devicePixelRatio = dpr_;
     // Unrenderable giant pages still produce a normal failed result. Avoid
     // converting their potentially overflowing device offsets into a clip first.
     if (clipped && std::max(pr.width(), pr.height()) * dpr_ <= kMaxDevicePixel) {
@@ -945,10 +946,7 @@ void ViewerWidget::onResultReady(const mervin::RenderResult &result)
         return;
     }
 
-    QImage img = result.image;
-    if (pageTheme_ == PageTheme::Inverted)
-        img.invertPixels();
-    img.setDevicePixelRatio(dpr_);
+    const QImage &img = result.image;
     cache_.put(result.pageNo, img, covered);
     if (zoomEase_.active()) {
         // Map fresh tiles into the eased page rectangle so they sharpen in place during animation.

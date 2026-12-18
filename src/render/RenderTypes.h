@@ -35,9 +35,9 @@ struct RenderRequest
     // (scaled+rotated) image top-left. Empty (the default) renders the whole
     // page; a non-empty clip renders only that band for deep-zoom tiling.
     QRect clip;
-    // Comfort is applied in the worker; Light/Inverted render identically here
-    // (the viewer inverts on receipt), so only Comfort changes the output.
     PageTheme theme = PageTheme::Light;
+    // The result image carries this ratio, so the viewer keeps it without a copy.
+    double devicePixelRatio = 1.0;
     // False renders hard edges and draws every stroke at least one pixel wide, as
     // black and white printing does before its colour threshold.
     bool antialias = true;
