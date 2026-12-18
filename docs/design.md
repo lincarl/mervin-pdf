@@ -536,14 +536,15 @@ restored tabs load when selected. Restoring a tab preserves Recent order and its
 last-opened time, and does not re-add a document removed from Recent. Explicit file
 opens still update Recent, including command-line opens that use a recovery copy.
 
-The first window is shown before any document is checked, and command-line files
-create their placeholders at once. While the window is built, a background thread
-opens the last command-line file, which takes the view (`openprefetch`). The first
-load of that path through the same engine without a password takes the document,
-waiting for it as its own read and passing on its progress and Stop. A failed read
-or a source stamp that changed since leaves the load to read the file itself.
-Nothing takes the prefetch of a file that opens from a recovery copy, and it is
-dropped after 10 seconds. Staged batches finish when their shells are queued,
+Before the first window is created, a background thread starts to open the last
+command-line file, which takes the view (`openprefetch`). The window is shown
+without waiting for it or for any other document check, and command-line files
+create their placeholders at once. The first load of that path through the same
+engine without a password takes the document, waiting for it as its own read and
+passing on its progress and Stop. Stop then ends the load without reading the
+file. A failed read or a source stamp that changed since leaves the load to read
+the file itself. A file that opens from a recovery copy starts no such read, and a
+read that nothing takes is dropped after 10 seconds. Staged batches finish when their shells are queued,
 so a command-line read that stopped answering cannot delay session restore. The
 development-only `--quit-after-startup` option separately waits for requested loads
 after both shell batches are queued, so startup timing still measures usable documents.
