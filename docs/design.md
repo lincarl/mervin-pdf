@@ -426,8 +426,8 @@ process lives, and takes the lock as stale once it has ended. QLockFile counts a
 lock as stale when the process it names has ended or runs another program. On
 Windows the open handle also keeps another process from deleting the file until
 then. That copy can be the one `relaunch::startIfDue()` starts at once on Windows.
-After the exit wait the process gives a running printer search 200 ms, or 3 s while it
-owns the clipboard, then tears down the application and gives other background work
+After the exit wait the process gives a running printer search 200 ms, or 3 s on X11
+while it owns the clipboard, then tears down the application and gives other background work
 200 ms before it ends, so the copy normally waits well under
 `ipc::kLaunchWaitMs`. A write stuck in a request the system cannot abort, as on a
 FUSE or network folder that stopped answering, keeps the process from ending until
@@ -1762,6 +1762,18 @@ ahead, then waits for the search if it has begun. A search whose thread has not 
 by then may never begin, so Print searches itself instead, and the thread does nothing
 if it begins later.
 
+A print server can ask for a password. CUPS asks through a callback it keeps per
+thread, and Qt registers its password dialog only on the GUI thread, so on a search's
+thread CUPS would prompt on the terminal, which can stop a process started in the
+background, or fail, which looks like a list without printers. Each search therefore
+sets a callback on its thread that refuses without asking and notes the request, and
+restores CUPS's own afterwards. The search finds `cupsSetPasswordCB2` in the libcups
+(`libcups.so.2`) that Qt's print support loaded, so building needs no CUPS development
+package. Without that library or symbol, no callback is set. A search during which the server asked for a password counts
+as failed: its list is not published and does not change an open dialog. From then on
+no search runs on its own, and Print searches on the GUI thread, where Qt's password
+dialog answers the server.
+
 This relies on CUPS. The CUPS print devices keep no shared state, CUPS keeps its
 connection state per thread, and QPrinter, its PDF and CUPS engines and QPrinterInfo
 have no thread affinity. Qt creates its print support lazily without a lock, and CUPS
@@ -1777,12 +1789,14 @@ after the QPrinter exists, as before. The dialog reuses the found printers' deta
 for paper sizes instead of querying each selected printer again. Records Qt could not
 resolve have no name and are left out.
 
-Exit tells a running search to stop at its next step and gives it 200 ms, or 3 s while
-the application owns the clipboard. A search still inside Qt then would use the print
-support that destroying the application frees, so the process ends without
+Exit tells a running search to stop at its next step and gives it 200 ms, or 3 s on
+X11 while the application owns the clipboard. A search still inside Qt then would use
+the print support that destroying the application frees, so the process ends without
 destroying the application or running static destructors, after flushing its own
-output. That skips handing copied text to the system's clipboard manager, so a search
-stuck longer than 3 s loses text copied just before quitting. The single-instance lock
+output. On X11 that skips handing copied text to the system's clipboard manager, which
+Qt does when the application is destroyed, so a search stuck longer than 3 s loses text
+copied just before quitting. Elsewhere, as on Wayland, the application hands nothing
+over then, so the wait stays 200 ms. The single-instance lock
 is normally released by then. When writes of the app's own files are stuck, the
 process keeps it until it ends, and the next copy waits up to these 3 s longer.
 
@@ -1805,22 +1819,39 @@ still as the dialog opened and neither Print nor the system dialogue button was
 pressed. When the dialog opened without printers and the search finds some, it shows
 what it would have opened with: the default printer, else the first, with the
 defaults a new QPrinter on it has, read by the same code as when the dialog opens,
-Print to file cleared, and then the file's saved choices, which can select Print to
-file again. Reading those defaults asks the print server for that printer. When the
-saved choices name a printer the list lacked and the search finds it, they are
-restored again. In every other case the first search changes no more than any other.
+and then the file's saved choices. Print to file is cleared unless the saved choices
+say Print to file, in which case it stays selected throughout. The defaults and the
+saved choices apply as one change with one preview update. Reading those defaults asks
+the print server for that printer. When the saved choices name a printer the list
+lacked and the search finds it, they are restored again, also when they say Print to
+file, so the system dialogue opens on that printer and Print to file saves it as the
+file's printer. In every other case the first search changes no more than any other.
 
 Print and the system dialogue button check that the QPrinter is on the selected
-printer and ask the print server whether that printer still exists. Qt leaves a
-QPrinter on its previous printer when the selected one no longer exists, and Qt's CUPS
-engine ignores a refusal of the job by the server, so a job for a printer that was
-removed would otherwise be lost without a word. A printer that fails either check
-counts as gone and the dialog switches as above. Print then stays open and names the
-printer that is no longer available in the preview area until the next change or
-Print, which prints on the printer now selected. The system dialogue opens on the
-printer that replaces it. While Print to file shows its file picker, a search that
-finishes waits and applies only if the picker is cancelled. The native print dialog opens after
-the dialog has closed, so no search reaches it.
+printer, which asks nobody. Qt leaves a QPrinter on its previous printer when the
+selected one no longer exists. A printer Qt cannot switch to counts as gone and the
+dialog switches as above, and again past every further printer Qt cannot switch to,
+until one takes it or none is left. Print then stays open and names the first printer
+that is no longer available in the preview area until the next change or Print, with
+Print available. Pressing Print again within the system's double-click interval does
+nothing, so a double-click or a second Enter does not print on the replacement before
+the notice can be read. The system dialogue opens on the printer that replaces the gone
+one, or, when none is left, names the gone printer in the same way. While either button
+is handled, including the file picker and Qt's password dialog for the print server,
+which choosing a printer can open, a search that finishes waits and applies only if the
+dialog stays open. The native print dialog opens after the dialog has closed, so no
+search reaches it. Leaving Print to file switches the QPrinter to the selected printer
+directly, as Qt would otherwise look for a printer itself, which without a default
+printer is a full search.
+
+A queue removed after the dialog switched to it is found by the print job. On Linux the
+job asks the print server whether the queue still exists before it submits anything,
+on its worker thread, so a server that does not answer leaves the windows responsive
+and shows the job's waiting notice with Stop waiting. Qt's CUPS engine ignores a
+refusal of the job by the server, so without this check the job would be lost without
+a word. A queue that is gone ends the job as failed with a message that names the
+printer, and nothing is printed. Windows does not check, as Qt's Windows printers share
+an unlocked list that only the GUI thread uses.
 
 Print to file reserves and checks the destination against source and open tabs before
 output begins. QPrinter writes a private local PDF, then closes before the worker
