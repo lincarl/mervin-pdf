@@ -1734,52 +1734,76 @@ that pause. The preview renders once the dialog has sized itself to its settings
 
 Printer discovery can wait for network browsing, about 250 ms with CUPS and Avahi.
 On Linux, `printing::PrinterSearch` searches for printers ahead of Print, on a
-background thread. The first search starts 2.5 s after startup, and another every 5
-minutes while any window is open and not minimized. The first one loads Qt's print
-plugin on the GUI thread, which takes a few milliseconds, so like the update check it
-waits until the first document has normally been shown. Print before then searches as
-it always did. Searches pause while every window is minimized or hidden in the tray,
-and a window shown again more than 5 minutes after the last search starts one at once.
-Print opens with the last list and starts a new search, which restarts the interval.
-One search runs at a time, so a search that never returns holds one thread and stops
-later ones, and exit does not wait for it.
+background thread. It is installed at startup. Its first search starts on its own
+2.5 s after startup, and another every 5 minutes while any window is open and not
+minimized. Searches pause while every window is minimized or hidden in the tray, and
+a window shown again more than 5 minutes after the last search starts one at once.
+The age of a list counts time the computer was suspended. Print opens with the last
+list and starts a new search, or joins the one already running, and the interval
+starts again. One search runs at a time, so a search that never returns holds one
+thread and stops later ones.
 
 QPrinter, constructed without a printer, searches again itself when there is no
 default printer, so a list alone would not spare Print that wait. After its list,
 each search therefore builds on its thread the QPrinter for the next dialog: for the
-default printer, else the first printer found, else Print to file. Print uses it only
-when the current default printer still leads to the same choice, and each serves one
-dialog. Otherwise Print builds one for the printer the list gives, which needs no
-search, or leaves the choice to QPrinter, which finds a new default printer without a
-search. Before the first list exists, Print waits for the running search, or starts
-one, and builds its QPrinter while it runs, as it did before searches ran ahead.
+default printer it found, else the first printer found, else Print to file. Print and
+its dialog take the default printer from the last list and do not ask the print
+server, which may be a remote one that does not answer. Each prepared QPrinter serves
+one dialog. A second Print before the next search ends builds one for the printer the
+list gives, which reads that printer's details from the server. Before the first list
+exists, Print builds its QPrinter while the search runs, as it did before searches ran
+ahead, then waits for the search if it has begun. A search whose thread has not begun
+by then may never begin, so Print searches itself instead, and the thread does nothing
+if it begins later.
 
 This relies on CUPS. The CUPS print devices keep no shared state, CUPS keeps its
 connection state per thread, and QPrinter, its PDF and CUPS engines and QPrinterInfo
-have no thread affinity. Qt loads its print plugin without a lock, so the GUI thread
-loads it before the first search, which also keeps Qt's CUPS password prompt on the
-GUI thread. A search therefore never shares state with the open dialog, a print job's
-QPrinter on its tab worker or the native print dialog. Qt's Windows print devices
-share an unlocked list, so on Windows, and when the worker cannot start, Print
-searches on the GUI thread after the QPrinter exists, as before. The dialog reuses the
-found printers' details for paper sizes instead of querying each selected printer
-again.
+have no thread affinity. Qt creates its print support lazily without a lock, and CUPS
+keeps the password prompt Qt registers then per thread. The GUI thread therefore
+creates it before any search, with `printing::loadPrintSupport()`. No public Qt call
+does this without asking the print server, so on Linux that function uses Qt's private
+print support API. Creating it loads libcups and its libraries, which takes a few
+milliseconds, so the first automatic search waits 2.5 s, like the update check. A
+search never shares state with the open dialog, a print job's QPrinter on its tab
+worker or the native print dialog. Qt's Windows print devices share an unlocked list,
+so on Windows, and when the worker cannot start, Print searches on the GUI thread
+after the QPrinter exists, as before. The dialog reuses the found printers' details
+for paper sizes instead of querying each selected printer again. Records Qt could not
+resolve have no name and are left out.
 
-A search that finishes while the Print dialog is open updates its printer list. New
-printers join it and printers that left disappear, without changing the selection,
-the focus, the preview or the dialog's size. A name wider than the list is shortened
-until the list opens. A changed default printer does not change the selection. When
-the selected printer leaves, the dialog selects the default printer, else the first
-one left, as choosing it by hand would, with its paper sizes and preview, or Print to
-file when none is left. While Print to file is selected, it stays selected. As with a
-choice by hand, the new selection is remembered only when the user then prints.
+Exit tells a running search to stop at its next step and gives it 200 ms. A search
+still inside Qt then would use the print support that destroying the application
+frees, so the process ends without destroying the application or running static
+destructors, after flushing its own output. That skips handing the clipboard over to
+the system's clipboard manager.
 
-A list up to one search interval old can lack a printer that a file's saved choices
-name. When the dialog opened without that printer, the first search that finishes
-afterwards and finds it restores the saved choices again, as a dialog opened from a
-list that had it would have shown them, provided the dialog's choices still equal
-those it opened with. Saved choices that print to a file are not restored again, and
-later searches keep the selection.
+The first search that finishes after the Print dialog opened makes the dialog show
+what it would have opened with from that search, as long as every choice is still as
+it opened: the file's saved printer if it is listed, else the default printer, else
+the first one, Print to file only when the saved choices say so or no printer is
+left, the printer's default paper, colour and two-sided printing, and then the saved
+choices. A list up to one search interval old can lack a printer, or have none, or an
+old default printer. When nothing differs, nothing changes on screen. Pressing Print
+or the system dialogue button ends this chance, as does any change the user makes.
+
+Every other search updates the open dialog's printer list. New printers join it and
+printers that left disappear, without changing the selection, the focus, the preview
+or the dialog's size. A name wider than the list is shortened until the list opens. A
+changed default printer does not change the selection. When the selected printer
+leaves, the dialog selects the default printer, else the first one left, as choosing
+it by hand would, with its paper sizes and preview, or Print to file when none is
+left. While Print to file is selected, it stays selected. As with a choice by hand,
+the new selection is remembered only when the user then prints. A search brings new
+details for each printer, so paper sizes read from older details are read again. The
+selected printer's paper list changes only when they differ, and its paper stays when
+the printer still takes it.
+
+Print and the system dialogue button proceed only when the QPrinter is on the
+selected printer. Qt leaves a QPrinter on its previous printer when the selected one
+no longer exists, so that printer then counts as gone, the dialog switches as above
+and stays open. While Print to file shows its file picker, a search that finishes
+waits and applies only if the picker is cancelled. The native print dialog opens after
+the dialog has closed, so no search reaches it.
 
 Print to file reserves and checks the destination against source and open tabs before
 output begins. QPrinter writes a private local PDF, then closes before the worker

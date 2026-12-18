@@ -2404,16 +2404,20 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
                                            : tab->viewer()->document();
     mervin::printing::PrinterSearch *search = wm_ ? wm_->printerSearch() : nullptr;
     std::unique_ptr<QPrinter> printer;
-    mervin::printing::Printers printers;
+    mervin::printing::PrinterList list;
     if (search) {
         auto ready = search->forDialog();
         printer = std::move(ready.printer);
-        printers = std::move(ready.list.printers);
+        list = std::move(ready.list);
     } else {
         auto found = PrintDialog::findPrinters();
         printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
-        printers = mervin::printing::printersFrom(found.get());
+        list.printers = mervin::printing::printersFrom(found.get());
+        // QPrinter chose the default printer, or the first one when there is none.
+        if (printer->outputFormat() == QPrinter::NativeFormat)
+            list.defaultName = printer->printerName();
     }
+    mervin::printing::Printers &printers = list.printers;
     if (printer->outputFormat() == QPrinter::NativeFormat) {
         const auto info = std::ranges::find(printers, printer->printerName(),
                                             &mervin::printing::Printer::name);
@@ -2428,7 +2432,7 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     printer->setPageOrientation(request->orientation);
     const QPointer<PrintDialog> dialog(new PrintDialog(
         printer.get(), engine_, document, request->rotation, request->orientation,
-        request->currentPage + 1, request->baseName, this, {}, std::move(printers)));
+        request->currentPage + 1, request->baseName, this, {}, std::move(list)));
     if (search) {
         connect(search, &mervin::printing::PrinterSearch::found, dialog.data(),
                 &PrintDialog::updatePrinters);
