@@ -2,6 +2,7 @@
 
 #include "io/Background.h"
 
+#include <QGuiApplication>
 #include <QPointer>
 #include <QPrinter>
 #include <QTimer>
@@ -110,6 +111,15 @@ PrinterSearch::PrinterSearch(Backend backend, QObject *parent)
 {
     timer_->setSingleShot(true);
     connect(timer_, &QTimer::timeout, this, &PrinterSearch::checkDue);
+    // The timer stops while the computer is suspended. The application usually becomes
+    // active again afterwards, as when the screen is unlocked.
+    if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        connect(app, &QGuiApplication::applicationStateChanged, this,
+                [this](Qt::ApplicationState state) {
+                    if (state == Qt::ApplicationActive)
+                        checkDue();
+                });
+    }
 }
 
 PrinterSearch::~PrinterSearch()
@@ -284,7 +294,12 @@ PrinterSearch::Ready PrinterSearch::forDialog()
     if (ready_ && readyFor_ == wanted)
         return {*list_, std::move(ready_)};
     ready_.reset();
-    return {*list_, backend_.printer(findPrinter(list_->printers, wanted))};
+    std::optional<Printer> use;
+    if (const Printer *found = findPrinter(list_->printers, wanted))
+        use = *found;
+    auto printer = backend_.printer(use ? &*use : nullptr);
+    // A newer list may have arrived while the QPrinter was built.
+    return {*list_, std::move(printer)};
 }
 
 } // namespace mervin::printing

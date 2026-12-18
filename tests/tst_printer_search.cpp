@@ -10,6 +10,7 @@
 #include <QPrinter>
 #include <QPrinterInfo>
 #include <QScopeGuard>
+#include <QGuiApplication>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QtTest>
@@ -152,6 +153,7 @@ private slots:
     void printSearchesHereWhenTheSearchNeverBegins();
     void unnamedPrintersAreLeftOut();
     void resultsArrivingWhileAPrinterIsBuilt();
+    void becomingActiveSearchesWhenOverdue();
     void exitLeavesARunningSearchBehind();
     void windowStatesPauseAndResumeSearches();
 };
@@ -465,6 +467,26 @@ void TstPrinterSearch::resultsArrivingWhileAPrinterIsBuilt()
         const auto ready = search.forDialog();
         QCOMPARE(names(ready.list), (QStringList{"Office", "Home"}));
     }
+}
+
+// The interval timer stops during suspend. An overdue search starts when the
+// application becomes active again.
+void TstPrinterSearch::becomingActiveSearchesWhenOverdue()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    PrinterSearch search(FakeSystem::backend(fake));
+    search.setShown(true);
+    QTRY_VERIFY(!search.searching());
+    // The offscreen platform has no application states of its own, so send them.
+    emit qGuiApp->applicationStateChanged(Qt::ApplicationActive);
+    QCOMPARE(fake->started(), 1);
+
+    fake->now = PrinterSearch::kIntervalMs;
+    emit qGuiApp->applicationStateChanged(Qt::ApplicationInactive);
+    QVERIFY(!search.searching());
+    emit qGuiApp->applicationStateChanged(Qt::ApplicationActive);
+    QVERIFY(search.searching());
+    QTRY_COMPARE(fake->started(), 2);
 }
 
 void TstPrinterSearch::unnamedPrintersAreLeftOut()

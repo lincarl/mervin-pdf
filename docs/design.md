@@ -1738,7 +1738,11 @@ background thread. It is installed at startup. Its first search starts on its ow
 2.5 s after startup, and another every 5 minutes while any window is open and not
 minimized. Searches pause while every window is minimized or hidden in the tray, and
 a window shown again more than 5 minutes after the last search starts one at once.
-The age of a list counts time the computer was suspended. Print opens with the last
+The age of a list counts time the computer was suspended. The interval timer stops
+during a suspend, so an overdue search also starts when the application becomes active
+again, as when the screen is unlocked after a suspend. An application that stays
+active through a suspend searches when the timer next fires, up to five minutes late.
+Print opens with the last
 list and starts a new search, or joins the one already running, and the interval
 starts again. One search runs at a time, so a search that never returns holds one
 thread and stops later ones.
