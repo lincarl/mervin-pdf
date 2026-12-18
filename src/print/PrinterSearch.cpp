@@ -290,16 +290,36 @@ PrinterSearch::Ready PrinterSearch::forDialog()
         }
         return {*list_, std::move(printer)};
     }
-    const QString wanted = wantedPrinter(list_->defaultName, list_->printers);
-    if (ready_ && readyFor_ == wanted)
-        return {*list_, std::move(ready_)};
-    ready_.reset();
-    std::optional<Printer> use;
-    if (const Printer *found = findPrinter(list_->printers, wanted))
-        use = *found;
-    auto printer = backend_.printer(use ? &*use : nullptr);
-    // A newer list may have arrived while the QPrinter was built.
+    // The list can change while the QPrinter is built, so read it after.
+    auto printer = printerForList();
     return {*list_, std::move(printer)};
 }
+
+// A QPrinter for the printer the list wants, which may change while it is built.
+std::unique_ptr<QPrinter> PrinterSearch::printerForList()
+{
+    const QString wanted = wantedPrinter(list_->defaultName, list_->printers);
+    if (ready_ && readyFor_ == wanted)
+        return std::move(ready_);
+    ready_.reset();
+    auto printer = buildPrinter(wanted);
+    // Building can show Qt's password dialog for the print server, whose event loop can
+    // take a newer list and a QPrinter prepared for it meanwhile.
+    const QString newest = wantedPrinter(list_->defaultName, list_->printers);
+    if (newest == wanted)
+        return printer;
+    if (ready_ && readyFor_ == newest)
+        return std::move(ready_);
+    return buildPrinter(newest);
+}
+
+std::unique_ptr<QPrinter> PrinterSearch::buildPrinter(const QString &name)
+{
+    std::optional<Printer> use;
+    if (const Printer *found = findPrinter(list_->printers, name))
+        use = *found;
+    return backend_.printer(use ? &*use : nullptr);
+}
+
 
 } // namespace mervin::printing

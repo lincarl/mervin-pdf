@@ -87,7 +87,8 @@ public:
     // Starts a search unless one is running, and the interval starts again. Waits only
     // while there is no list yet: builds the QPrinter here meanwhile, as Print did
     // before searches ran ahead, then waits for the search if it has begun, or else
-    // searches here itself.
+    // searches here itself. The QPrinter is for the default printer of the list it
+    // returns, unless yet another list arrived while it was built.
     Ready forDialog();
 
     // Starts the periodic search if it is due. The interval timer calls this.
@@ -108,6 +109,8 @@ private:
     void take(); // takes what the running search has finished so far
     void schedule();
     void setList(PrinterList list);
+    std::unique_ptr<QPrinter> printerForList();
+    std::unique_ptr<QPrinter> buildPrinter(const QString &name);
 
     Backend backend_;
     QTimer *timer_ = nullptr;

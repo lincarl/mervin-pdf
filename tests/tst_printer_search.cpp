@@ -504,6 +504,35 @@ void TstPrinterSearch::resultsArrivingWhileAPrinterIsBuilt()
         const auto ready = search.forDialog();
         QCOMPARE(names(ready.list), (QStringList{"Office", "Home"}));
     }
+    for (const bool prepared : {true, false}) {
+        // A newer list names another default printer while the QPrinter is built. The
+        // QPrinter is for that one, prepared by the search when it is ready.
+        auto fake = std::make_shared<FakeSystem>();
+        fake->found = printerList({"Office", "Home"}, "Office");
+        PrinterSearch search(FakeSystem::backend(fake));
+        search.setShown(true);
+        QTRY_VERIFY(!search.searching());
+        {
+            const std::lock_guard<std::mutex> lock(fake->mutex);
+            fake->hold = true;
+            fake->holdPrinters = !prepared;
+            fake->found = printerList({"Office", "Home"}, "Home");
+        }
+        const auto releasePrinters = qScopeGuard([&fake] { fake->releasePrinters(); });
+        search.forDialog(); // takes the prepared QPrinter and starts a search
+        fake->onGuiPrinter = [&fake, &search, prepared] {
+            fake->release();
+            QVERIFY(QTest::qWaitFor([&search, prepared] {
+                return prepared ? !search.searching()
+                                : search.list()->defaultName == QStringLiteral("Home");
+            }, 10000));
+        };
+        const auto ready = search.forDialog();
+        fake->onGuiPrinter = nullptr;
+        QCOMPARE(ready.list.defaultName, QStringLiteral("Home"));
+        QCOMPARE(ready.printer->docName(),
+                 prepared ? QStringLiteral("worker:Home") : QStringLiteral("gui:Home"));
+    }
 }
 
 // The interval timer stops during suspend. An overdue search starts when the
