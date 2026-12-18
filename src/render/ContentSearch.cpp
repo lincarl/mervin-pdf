@@ -564,8 +564,8 @@ void ContentSearch::run(const std::shared_ptr<Shared> &shared, const QStringList
             scan->workers = int(helpers.size());
         }
         for (fz_context *clone : helpers) {
-            background::start([scan, clone] {
-                scan->work(clone, {});
+            background::start([scan, clone, observer] {
+                scan->work(clone, observer);
                 fz_drop_context(clone);
                 std::lock_guard lock(scan->mutex);
                 --scan->workers;

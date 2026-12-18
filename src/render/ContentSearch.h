@@ -40,7 +40,8 @@ public:
 
     struct testing {
         enum class Phase { Started, Opening };
-        // Observes actual worker phases. Set before start; callbacks run off the UI thread.
+        // Observes actual worker phases. Set before start. Callbacks run off the UI thread,
+        // on several worker threads at once.
         static void observe(ContentSearch &search,
                             std::function<void(Phase, const QString &)> observer);
     };
