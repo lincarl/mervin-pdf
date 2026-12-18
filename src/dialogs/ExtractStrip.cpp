@@ -38,6 +38,8 @@ constexpr int kPad = 6;                // thumbnail inset inside a cell
 constexpr qreal kDeletedOpacity = 0.3; // a page Delete mode leaves out, under its red line
 constexpr qreal kStrikeWidth = 2.0;    // that line, corner to corner
 constexpr int kRenderDebounceMs = 150; // typing 4, 40, 400 renders nothing in between
+// While a job holds the document, the pages in view are tried again this often.
+constexpr int kBusyRetryMs = 100;
 
 // `shape` scaled to fit inside `box`, centred. The whole box when shape is empty.
 QRect fitted(const QRect &box, const QSizeF &shape)
@@ -553,7 +555,12 @@ void ExtractStrip::pump()
         // A cached render drawn smaller is fine; only growth past 10% re-renders.
         if (cache_.contains(c.page) && cache_.get(c.page).width() >= 0.9 * pts.width() * scale)
             continue;
-        const QImage img = engine_->renderPageImage(doc_, c.page, scale, 0);
+        bool busy = false;
+        const QImage img = engine_->renderPageImage(doc_, c.page, scale, 0, &busy);
+        if (busy) {
+            renderTimer_->start(kBusyRetryMs);
+            return;
+        }
         if (img.isNull())
             continue;
         cache_.put(c.page, QPixmap::fromImage(img));
