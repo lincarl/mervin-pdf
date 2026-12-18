@@ -800,6 +800,10 @@ void TstPrintOutput::printerSwitchSavesOnlyWithPrint()
     };
     backend.now = [found] { return found->now; };
     backend.run = background::startUnawaited;
+    backend.refusingPasswords = [](const std::function<void()> &work) {
+        work();
+        return false;
+    };
     // Runs a search as the interval would, with the given printers.
     const auto searchNow = [found](printing::PrinterSearch &search, const QStringList &names) {
         {

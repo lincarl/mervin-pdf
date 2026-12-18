@@ -52,6 +52,7 @@ struct FakeSystem
     PrinterList found;       // what the next search finds
     bool hold = false;       // searches wait for release()
     bool holdPrinters = false; // QPrinters built on a search's thread wait for releasePrinters()
+    bool askPassword = false; // the print server asks searches on their own thread for one
     int searches = 0;        // searches started
     int finished = 0;        // searches that returned their list
     std::atomic<int> workerPrinters{0}; // QPrinters built on a search's thread
@@ -124,6 +125,11 @@ struct FakeSystem
             else
                 fake->parked = std::move(work);
         };
+        backend.refusingPasswords = [fake](const std::function<void()> &work) {
+            work();
+            const std::lock_guard<std::mutex> lock(fake->mutex);
+            return fake->askPassword;
+        };
         return backend;
     }
 
@@ -168,6 +174,8 @@ private slots:
     void unnamedPrintersAreLeftOut();
     void resultsArrivingWhileAPrinterIsBuilt();
     void becomingActiveSearchesWhenOverdue();
+    void passwordRequestMovesSearchesToPrint();
+    void printWithoutAListSearchesHereAfterAPasswordRequest();
     void exitLeavesARunningSearchBehind();
     void windowStatesPauseAndResumeSearches();
 };
@@ -553,6 +561,71 @@ void TstPrinterSearch::becomingActiveSearchesWhenOverdue()
     emit qGuiApp->applicationStateChanged(Qt::ApplicationActive);
     QVERIFY(search.searching());
     QTRY_COMPARE(fake->started(), 2);
+}
+
+// A print server that asks for a password can only be answered by Qt's dialog on the
+// GUI thread. A search on its own thread refuses, and its list, which may lack every
+// printer, is left out. From then on only Print searches, on the GUI thread.
+void TstPrinterSearch::passwordRequestMovesSearchesToPrint()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    fake->found = printerList({"Office"}, "Office");
+    PrinterSearch search(FakeSystem::backend(fake));
+    QSignalSpy found(&search, &PrinterSearch::found);
+    search.setShown(true);
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(found.size(), 1);
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->askPassword = true;
+        fake->found = printerList({}, QString());
+    }
+    fake->now = PrinterSearch::kIntervalMs;
+    search.checkDue();
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->started(), 2);
+    QCOMPARE(found.size(), 1);
+    QCOMPARE(names(*search.list()), QStringList{"Office"});
+
+    QVERIFY(!search.dueAt());
+    fake->now = 3 * PrinterSearch::kIntervalMs;
+    search.checkDue();
+    search.setShown(false);
+    search.setShown(true);
+    QVERIFY(!search.searching());
+    QCOMPARE(fake->started(), 2);
+
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->found = printerList({"Office", "Home"}, "Home");
+    }
+    const auto ready = search.forDialog();
+    QCOMPARE(fake->guiSearches, 1);
+    QCOMPARE(names(ready.list), (QStringList{"Office", "Home"}));
+    QCOMPARE(ready.printer->docName(), QStringLiteral("gui:Home"));
+    QVERIFY(!search.searching());
+    QCOMPARE(found.size(), 2);
+}
+
+void TstPrinterSearch::printWithoutAListSearchesHereAfterAPasswordRequest()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    fake->found = printerList({"Office"}, "Office");
+    fake->askPassword = true;
+    fake->hold = true;
+    PrinterSearch search(FakeSystem::backend(fake));
+    search.setShown(true);
+    QVERIFY(fake->waitForSearches(1));
+
+    // The search ends asking for a password while the QPrinter is built here.
+    fake->onGuiPrinter = [&fake] { fake->release(); };
+    const auto ready = search.forDialog();
+    fake->onGuiPrinter = nullptr;
+    QCOMPARE(fake->guiSearches, 1);
+    QCOMPARE(names(ready.list), QStringList{"Office"});
+    QCOMPARE(ready.printer->docName(), QStringLiteral("gui:"));
+    QVERIFY(!search.searching());
+    QVERIFY(!search.dueAt());
 }
 
 void TstPrinterSearch::unnamedPrintersAreLeftOut()

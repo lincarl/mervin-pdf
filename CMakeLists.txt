@@ -419,6 +419,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
                             "Install them, for example with qt6-base-private-dev on Ubuntu.")
     endif()
     target_include_directories(mervin_app PRIVATE "${_mervin_print_qpa}")
+    # Printer searches find CUPS's password callback in the libcups that Qt's print
+    # support loads, so they need no CUPS development package either.
+    target_link_libraries(mervin_app PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
 # The Linux package this build is for, which is how the in-app updater knows to
