@@ -5,6 +5,7 @@
 #include "render/ComfortTransform.h"
 #include "render/Document.h"
 #include "render/MuPdfLocks.h"
+#include "render/OpenPrefetch.h"
 
 #include <mupdf/fitz.h>
 
@@ -603,6 +604,10 @@ std::unique_ptr<Document> RenderEngine::open(fz_context *ctx, std::shared_ptr<fz
             *error = job::notRunError();
         fz_drop_context(ctx);
         return nullptr;
+    }
+    if (auto prefetched = openprefetch::take(base.get(), path, password)) {
+        fz_drop_context(ctx);
+        return prefetched;
     }
     const QByteArray utf8 = path.toUtf8();
     //: Shown when the complete source file cannot be read. A partially read file

@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QDir>
 #include <QFileInfo>
 #include <QPointer>
 #include <QLocale>
@@ -25,6 +26,8 @@
 #include "ui/MainWindow.h"
 #include "mervin_version.h"
 #include "recent/PathKey.h"
+#include "render/OpenPrefetch.h"
+#include "render/RenderEngine.h"
 #include "session/StartupPlan.h"
 #include "session/SessionEnd.h"
 #include "ui/TabPage.h"
@@ -117,6 +120,9 @@ QStringList toAbsolute(const QStringList &paths)
         out.append(QFileInfo(p).absoluteFilePath());
     return out;
 }
+
+// How long the document read for the first window waits for its tab.
+constexpr int kPrefetchKeepMs = 10000;
 
 struct FirstRunChoices
 {
@@ -241,6 +247,14 @@ int runUi(QApplication &app, const CliOptions &cli, const QStringList &cliPaths,
     mervin::WindowManager wm(ownsState);
     if (server)
         wm.adoptInstanceServer(std::move(server));
+    // The last command-line file takes the view. Read it on a background thread while
+    // the window is built.
+    if (!paths.isEmpty()) {
+        const QString shown = QDir::cleanPath(QFileInfo(paths.last()).absoluteFilePath());
+        mervin::openprefetch::start(wm.engine()->opener(), wm.engine()->baseContext().get(),
+                                    QFileInfo(shown).absoluteFilePath());
+        QTimer::singleShot(kPrefetchKeepMs, &wm, &mervin::openprefetch::discard);
+    }
 
     // Create the window BEFORE reading any document, so the event loop's first
     // turn paints it. Every open below is then staged onto later turns (see
@@ -380,6 +394,7 @@ int runUi(QApplication &app, const CliOptions &cli, const QStringList &cliPaths,
     }
 
     const int code = app.exec();
+    mervin::openprefetch::discard();
     // Nothing that is torn down from here on hears from background work again.
     mervin::background::shutDown();
     return code;
