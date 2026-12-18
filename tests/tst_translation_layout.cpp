@@ -1813,7 +1813,11 @@ void TstTranslationLayout::print()
     goneToFile->setChecked(false);
     QTRY_VERIFY(goneConfirm->isEnabled());
     goneConfirm->click();
-    QVERIFY(!gonePreview->message().isEmpty());
+    const QStringList noticeParts =
+        PrintDialog::tr("The printer %1 is no longer available.").split(QStringLiteral("%1"));
+    QCOMPARE(noticeParts.size(), 2);
+    QVERIFY(gonePreview->message().startsWith(noticeParts.first() + QChar(0x2068)));
+    QVERIFY(gonePreview->message().endsWith(QChar(0x2069) + noticeParts.last()));
     inspect(goneDialog, QStringLiteral("Print selected printer no longer available"));
     // The preview paints its message centred and wrapped inside a 20-pixel margin.
     const QRect messageArea = gonePreview->rect().adjusted(20, 20, -20, -20);

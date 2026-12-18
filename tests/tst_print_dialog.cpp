@@ -1825,6 +1825,12 @@ void TstPrintDialog::foundPrintersKeepTheDialogSize()
     // Repeat page widens the settings column for its own controls only.
     layout->setCurrentIndex(layout->findData(static_cast<int>(printing::PageLayoutMode::Repeat)));
     layout->setCurrentIndex(layout->findData(static_cast<int>(printing::PageLayoutMode::Single)));
+    // Repeat page asks for the dialog to grow on a zero-delay timer, which runs before
+    // this later one, and the resize then lays the dialog out again.
+    QEventLoop delayed;
+    QTimer::singleShot(0, &delayed, &QEventLoop::quit);
+    delayed.exec();
+    QCoreApplication::sendPostedEvents();
     QTRY_COMPARE(dialog.size(), size);
     QTRY_COMPARE(settings->width(), column);
     QTRY_COMPARE(settings->widget()->width(), content);
