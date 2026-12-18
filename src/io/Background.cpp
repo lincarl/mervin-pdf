@@ -16,6 +16,7 @@ namespace mervin::background {
 namespace {
 
 std::atomic<int> active{0};
+std::atomic<int> unawaited{0};
 std::mutex activeMutex;
 std::condition_variable idle; // notified when `active` reaches zero
 std::mutex postMutex;
@@ -44,6 +45,16 @@ void start(std::function<void()> work)
         std::lock_guard<std::mutex> lock(activeMutex);
         if (--active == 0)
             idle.notify_all();
+    });
+}
+
+void startUnawaited(std::function<void()> work)
+{
+    ++unawaited;
+    pool()->start([work = std::move(work)]() mutable {
+        work();
+        work = nullptr;
+        --unawaited;
     });
 }
 
@@ -140,13 +151,15 @@ void SerialQueue::clear()
 
 int running()
 {
-    return active.load();
+    return active.load() + unawaited.load();
 }
 
 bool settle(int ms)
 {
     std::unique_lock<std::mutex> lock(activeMutex);
-    return idle.wait_for(lock, std::chrono::milliseconds(ms), [] { return active.load() == 0; });
+    const bool awaited = idle.wait_for(lock, std::chrono::milliseconds(ms),
+                                       [] { return active.load() == 0; });
+    return awaited && unawaited.load() == 0;
 }
 
 void shutDown()

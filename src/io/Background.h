@@ -20,6 +20,11 @@ namespace mervin::background {
 // one task per file.
 void start(std::function<void()> work);
 
+// Like start(), for work that nothing can tell to stop, such as a printer search
+// waiting for the network. settle() does not wait for it and fails while it runs,
+// so the end of the process leaves it behind at once.
+void startUnawaited(std::function<void()> work);
+
 // Runs `fn` on the UI thread, from any thread, unless `context` has been
 // destroyed by then. `context` must live on the UI thread. Dropped once
 // shutDown() has run.
@@ -73,9 +78,10 @@ private:
 // Background tasks started and not yet finished.
 int running();
 
-// Waits up to `ms` milliseconds for every background task to finish, for the end of
-// the process, when tasks told to stop are about to. True when none is left; a task
-// still running then is stuck, and the caller leaves it behind.
+// Waits up to `ms` milliseconds for every background task but the unawaited ones to
+// finish, for the end of the process, when tasks told to stop are about to. True when
+// none is left, unawaited ones included; a task still running then is stuck, and the
+// caller leaves it behind.
 bool settle(int ms);
 
 // Called once the event loop has ended. Later posts are dropped, so no task

@@ -489,8 +489,9 @@ int main(int argc, char *argv[])
             std::fprintf(stderr, "MervinPDF: could not start the next copy\n");
         app.reset();
         // Background work told to stop gets a moment. Work still running then is
-        // stuck on a drive that stopped answering and holds its threads, and static
-        // destructors could free what they use. Leave without running them, as
+        // stuck on a drive that stopped answering, or is a printer search that
+        // nothing can stop, and holds its threads, and static destructors could
+        // free what they use. Leave without running them, as
         // nothing is left to save. Only our own output is flushed: flushing every
         // stream would wait for one that a stuck read of a document holds.
         if (!mervin::background::settle(200)) {

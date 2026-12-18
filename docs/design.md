@@ -161,7 +161,10 @@ application can leave stuck work behind, and the process ends without running
 static destructors while any is left (`main.cpp`). A stuck call keeps its thread, so
 work is bounded by its caller, one task per drive or per user action, never one per
 file. `background::SerialQueue` runs a caller's jobs one at a time on such a task,
-so one that is stuck holds up only the jobs behind it, on one thread.
+so one that is stuck holds up only the jobs behind it, on one thread. Work that
+nothing can tell to stop, such as a printer search, uses `background::startUnawaited`:
+the 200 ms that exit gives background work does not wait for it, and the process
+ends at once without static destructors while it runs.
 
 Work that reads a document follows the same rule. The render workers, the find
 search, OCR recognition and a tab's asynchronous load all run on background tasks,
