@@ -66,14 +66,32 @@ public:
     Q_ENUM(ZoomMode)
     enum class ToolMode { None, Ocr, Measure, Calibrate, FillForms, Highlight, Comment };
 
-    // Small per-tab state retained while PDF contents and caches are unloaded.
-    struct ResumeState {
-        ViewState view;
-        ViewLayout::Mode layout;
+    // Which match a search makes current once its matches arrive.
+    struct FindTarget {
+        enum class Kind {
+            Nearest, // the first match from the current page on, scrolled to
+            Index,   // match `index`, clamped to the matches found
+            Place,   // the match at `place` when `current`, else none, with Next going on from there
+        };
+        Kind kind = Kind::Nearest;
+        int index = -1;
+        TextMatch place{-1, 0, 0};
+        bool current = false;
+        bool scroll = false; // Place: a scroll to the match still waits for its page's text
+    };
+    struct FindResume {
         QString query;
         bool caseSensitive = false;
         bool wholeWord = false;
         int currentMatch = -1;
+        // Not written to recovery files, which keep only currentMatch.
+        std::optional<FindTarget> target;
+    };
+    // Small per-tab state retained while PDF contents and caches are unloaded.
+    struct ResumeState {
+        ViewState view;
+        ViewLayout::Mode layout;
+        FindResume find;
         ToolMode tool = ToolMode::None;
         bool measureEnabled = false;
         bool commentEnabled = false;
@@ -100,9 +118,9 @@ public:
     // document afterwards. The tab hides the viewer until resumeAfterOperation(), so it
     // gets no paint or input meanwhile. Commit the editors first.
     void pauseForOperation();
-    // Searches again if the find card is open and the pause stopped its search or an
-    // edit ended during it. Shown again, the viewer renders what is visible and builds
-    // its form editors.
+    // Runs the one search that the pause stopped or that requests made meanwhile asked
+    // for, with the newest query. Shown again, the viewer renders what is visible and
+    // builds its form editors.
     void resumeAfterOperation();
 
     int pageCount() const;
@@ -175,11 +193,15 @@ public:
     // navigation (goToPage) or a user scroll abandons it.
     void restorePageScrollFraction(int page, double fracX, double fracY);
 
-    // Find-in-page.
+    // Find-in-page. While the tab runs an operation (pauseForOperation), these only
+    // record the query and target; resumeAfterOperation() searches.
     void startFind(const QString &query, bool caseSensitive, bool wholeWord);
-    // Search again for a query this view already had, keeping match `currentMatch`
-    // (0-based) current without moving the view. For reopened or resumed documents.
-    void restoreFind(const QString &query, bool caseSensitive, bool wholeWord, int currentMatch);
+    // Search again for a query this view already had, choosing the current match by
+    // `target`, without moving the view. For reopened or resumed documents.
+    void restoreFind(const FindResume &find);
+    // The search to run again for the same document: the target still waiting for
+    // matches, else the place of the current match or of the one an edit removed.
+    FindResume captureFind() const;
     void clearFind();
     int matchCount() const { return static_cast<int>(matches_.size()); }
     // This tab's search state (search is individual to each document tab).
@@ -699,12 +721,18 @@ private:
     void idleAnnotGesture();
 
     // Find helpers.
-    // Searches the edited text again. The current match stays current where the new
-    // text still has a match at its page and offset; otherwise none is current and the
-    // next step goes on from that place. The view does not move. A startFind() still
-    // waiting for its matches starts again instead. While paused, nothing starts until
-    // resumeAfterOperation().
+    // Searches the edited text again. Without a target still waiting, the current match
+    // stays current where the new text still has a match at its page and offset;
+    // otherwise none is current and the next step goes on from that place. The view
+    // does not move.
     void refreshFind();
+    // Starts the search for findTarget_, replacing one on its way. Does nothing while
+    // paused.
+    void runFind();
+    void applyFindResults(std::vector<TextMatch> matches);
+    // Makes match `index` current after Next or Previous. A target still waiting for
+    // matches becomes this match, so the step outlasts the search.
+    void stepToMatch(int index);
     // The first match at or after `place`, or matchCount() when none is.
     int firstMatchFrom(const TextMatch &place) const;
     void scrollToMatch(int matchIndex);
@@ -786,11 +814,10 @@ private:
     // Where Next and Previous go on from while no match is current (page -1: before
     // the first match).
     TextMatch findPlace_{-1, 0, 0};
-    // Whether startFind() waits for its matches, to go to the one nearest the view.
-    bool findPending_ = false;
-    // Whether matches_ may miss an edit or a query: a search is on its way, or the
-    // pause stopped it or kept it from starting.
-    bool findStale_ = false;
+    // Set from a request until a search delivers matches for it; matches_ may miss an
+    // edit or the query meanwhile.
+    std::optional<FindTarget> findTarget_;
+    bool findSearching_ = false; // the search for findTarget_ is on its way
     QString findQuery_;
     bool findCaseSensitive_ = false;
     bool findWholeWord_ = false;

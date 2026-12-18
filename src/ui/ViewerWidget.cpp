@@ -331,10 +331,7 @@ ViewerWidget::ResumeState ViewerWidget::captureResumeState() const
                          : zoomMode_ == ZoomMode::Custom ? QStringLiteral("custom")
                                                        : QStringLiteral("fit-width");
     state.layout = layoutMode_;
-    state.query = findQuery_;
-    state.caseSensitive = findCaseSensitive_;
-    state.wholeWord = findWholeWord_;
-    state.currentMatch = currentMatch_;
+    state.find = captureFind();
     state.tool = toolMode_;
     state.measureEnabled = measureToolEnabled_;
     state.commentEnabled = commentToolEnabled_;
@@ -404,59 +401,97 @@ void ViewerWidget::restoreResumeState(const ResumeState &state)
     }
     emitMeasurementsChanged();
 
-    restoreFind(state.query, state.caseSensitive, state.wholeWord, state.currentMatch);
+    restoreFind(state.find);
 }
 
-void ViewerWidget::restoreFind(const QString &query, bool caseSensitive, bool wholeWord,
-                               int currentMatch)
+void ViewerWidget::restoreFind(const FindResume &find)
 {
-    findQuery_ = query;
-    findCaseSensitive_ = caseSensitive;
-    findWholeWord_ = wholeWord;
+    findQuery_ = find.query;
+    findCaseSensitive_ = find.caseSensitive;
+    findWholeWord_ = find.wholeWord;
     findPlace_ = {-1, 0, 0};
-    findPending_ = false;
-    findStale_ = true;
-    // Rebuild search results without moving the restored reading position.
-    documentSearch_->start(doc_, query, caseSensitive, wholeWord,
-                           [this, match = currentMatch](std::vector<TextMatch> matches) {
-        matches_ = std::move(matches);
-        findStale_ = false;
-        currentMatch_ = matches_.empty() ? -1
-            : std::clamp(match, 0, static_cast<int>(matches_.size()) - 1);
-        emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
-        viewport()->update();
-    });
+    findTarget_ = find.target.value_or(FindTarget{FindTarget::Kind::Index, find.currentMatch});
+    findTarget_->scroll = false;
+    runFind();
     viewport()->update();
+}
+
+ViewerWidget::FindResume ViewerWidget::captureFind() const
+{
+    FindResume find{findQuery_, findCaseSensitive_, findWholeWord_, currentMatch_, findTarget_};
+    if (find.target || findQuery_.isEmpty())
+        return find;
+    if (currentMatch_ >= 0 && currentMatch_ < static_cast<int>(matches_.size()))
+        find.target = FindTarget{FindTarget::Kind::Place, -1, matches_[currentMatch_], true};
+    else if (findPlace_.page >= 0)
+        find.target = FindTarget{FindTarget::Kind::Place, -1, findPlace_, false};
+    return find;
 }
 
 void ViewerWidget::refreshFind()
 {
     if (findQuery_.isEmpty())
         return;
-    findStale_ = true;
-    if (queryPaused_)
+    if (!findTarget_) {
+        FindTarget target{FindTarget::Kind::Place};
+        if (currentMatch_ >= 0 && currentMatch_ < static_cast<int>(matches_.size())) {
+            target.place = matches_[currentMatch_];
+            target.current = true;
+            target.scroll = pendingMatchScroll_ == currentMatch_;
+        } else {
+            target.place = findPlace_.page >= 0 ? findPlace_ : TextMatch{currentPage_, 0, 0};
+        }
+        findTarget_ = target;
+    }
+    runFind();
+}
+
+void ViewerWidget::runFind()
+{
+    if (!findTarget_ || queryPaused_)
         return;
-    if (findPending_) {
-        startFind(findQuery_, findCaseSensitive_, findWholeWord_);
+    if (findQuery_.isEmpty()) {
+        findTarget_.reset();
         return;
     }
-    if (currentMatch_ >= 0 && currentMatch_ < static_cast<int>(matches_.size()))
-        findPlace_ = matches_[currentMatch_];
-    else if (findPlace_.page < 0)
-        findPlace_ = {currentPage_, 0, 0};
-    const bool scrollPending = pendingMatchScroll_ >= 0 && pendingMatchScroll_ == currentMatch_;
     documentSearch_->start(doc_, findQuery_, findCaseSensitive_, findWholeWord_,
-                           [this, scrollPending](std::vector<TextMatch> matches) {
-        matches_ = std::move(matches);
-        findStale_ = false;
-        const int at = firstMatchFrom(findPlace_);
-        const bool kept = at < static_cast<int>(matches_.size()) && matches_[at].page == findPlace_.page
-            && matches_[at].start == findPlace_.start;
+                           [this](std::vector<TextMatch> matches) { applyFindResults(std::move(matches)); });
+    findSearching_ = doc_ != nullptr;
+}
+
+void ViewerWidget::applyFindResults(std::vector<TextMatch> matches)
+{
+    matches_ = std::move(matches);
+    findSearching_ = false;
+    const FindTarget target = findTarget_.value_or(FindTarget{FindTarget::Kind::Index});
+    findTarget_.reset();
+    const int n = static_cast<int>(matches_.size());
+    pendingMatchScroll_ = -1;
+    findPlace_ = {-1, 0, 0};
+    switch (target.kind) {
+    case FindTarget::Kind::Nearest: {
+        const auto after = std::partition_point(matches_.begin(), matches_.end(),
+            [page = currentPage_](const TextMatch &m) { return m.page < page; });
+        currentMatch_ = n == 0 ? -1 : after == matches_.end() ? 0 : static_cast<int>(after - matches_.begin());
+        scrollToMatch(currentMatch_);
+        break;
+    }
+    case FindTarget::Kind::Index:
+        currentMatch_ = n == 0 ? -1 : std::clamp(target.index, 0, n - 1);
+        break;
+    case FindTarget::Kind::Place: {
+        const int at = firstMatchFrom(target.place);
+        const bool kept = target.current && at < n && matches_[at].page == target.place.page
+            && matches_[at].start == target.place.start;
         currentMatch_ = kept ? at : -1;
-        pendingMatchScroll_ = scrollPending && kept ? at : -1;
-        emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
-        viewport()->update();
-    });
+        findPlace_ = target.place;
+        if (kept && target.scroll)
+            pendingMatchScroll_ = at;
+        break;
+    }
+    }
+    emit findStatusChanged(currentMatch_ + 1, n);
+    viewport()->update();
 }
 
 int ViewerWidget::firstMatchFrom(const TextMatch &place) const
@@ -573,8 +608,8 @@ void ViewerWidget::setDocument(Document *doc)
     matches_.shrink_to_fit();
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
-    findPending_ = false;
-    findStale_ = false;
+    findTarget_.reset();
+    findSearching_ = false;
     findQuery_.clear();
     emit findStatusChanged(0, 0);
 
@@ -701,6 +736,7 @@ void ViewerWidget::pauseForOperation()
     renderFailures_.clear();
     renderFailureNotice_->hide();
     documentSearch_->cancel();
+    findSearching_ = false;
     stopAutoScroll();
     selecting_ = false;
     clearLinkToolTip();
@@ -713,8 +749,8 @@ void ViewerWidget::resumeAfterOperation()
 {
     queryPaused_ = false;
     emit queryDataChanged();
-    if (findCard_ && !findCard_->isHidden() && findStale_)
-        refreshFind();
+    if (!findSearching_)
+        runFind();
     viewport()->update();
 }
 
@@ -2243,32 +2279,13 @@ void ViewerWidget::startFind(const QString &query, bool caseSensitive, bool whol
     matches_.clear();
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
-    findPending_ = true;
-    findStale_ = true;
+    findTarget_ = FindTarget{FindTarget::Kind::Nearest};
 
     documentSearch_->cancel();
     emit findStatusChanged(0, 0);
     if (highlighted)
         viewport()->update();
-    documentSearch_->start(doc_, query, caseSensitive, wholeWord,
-                           [this](std::vector<TextMatch> matches) {
-        matches_ = std::move(matches);
-        findPending_ = false;
-        findStale_ = false;
-
-    if (!matches_.empty()) {
-        // Prefer the first match at or after the current page.
-        const auto after = std::partition_point(matches_.begin(), matches_.end(),
-            [page = currentPage_](const TextMatch &m) { return m.page < page; });
-        currentMatch_ = after == matches_.end() ? 0 : static_cast<int>(after - matches_.begin());
-        scrollToMatch(currentMatch_);
-    }
-
-    emit findStatusChanged(currentMatch_ >= 0 ? currentMatch_ + 1 : 0,
-                           static_cast<int>(matches_.size()));
-    if (!matches_.empty())
-        viewport()->update();
-    });
+    runFind();
 }
 
 void ViewerWidget::findNext()
@@ -2276,10 +2293,7 @@ void ViewerWidget::findNext()
     if (matches_.empty())
         return;
     const int n = static_cast<int>(matches_.size());
-    currentMatch_ = currentMatch_ >= 0 ? (currentMatch_ + 1) % n : firstMatchFrom(findPlace_) % n;
-    scrollToMatch(currentMatch_);
-    emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
-    viewport()->update();
+    stepToMatch(currentMatch_ >= 0 ? (currentMatch_ + 1) % n : firstMatchFrom(findPlace_) % n);
 }
 
 void ViewerWidget::findPrev()
@@ -2287,9 +2301,17 @@ void ViewerWidget::findPrev()
     if (matches_.empty())
         return;
     const int n = static_cast<int>(matches_.size());
-    currentMatch_ = ((currentMatch_ >= 0 ? currentMatch_ : firstMatchFrom(findPlace_)) - 1 + n) % n;
+    stepToMatch(((currentMatch_ >= 0 ? currentMatch_ : firstMatchFrom(findPlace_)) - 1 + n) % n);
+}
+
+void ViewerWidget::stepToMatch(int index)
+{
+    currentMatch_ = index;
     scrollToMatch(currentMatch_);
-    emit findStatusChanged(currentMatch_ + 1, n);
+    if (findTarget_)
+        findTarget_ = FindTarget{FindTarget::Kind::Place, -1, matches_[currentMatch_], true,
+                                 pendingMatchScroll_ == currentMatch_};
+    emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
     viewport()->update();
 }
 
@@ -2301,8 +2323,8 @@ void ViewerWidget::clearFind()
     matches_.clear();
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
-    findPending_ = false;
-    findStale_ = false;
+    findTarget_.reset();
+    findSearching_ = false;
     emit findStatusChanged(0, 0);
     viewport()->update();
 }

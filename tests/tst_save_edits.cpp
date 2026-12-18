@@ -7,11 +7,13 @@
 #include "io/JobContext.h"
 #include "render/AnnotModel.h"
 #include "render/Document.h"
+#include "render/DocumentSearch.h"
 #include "render/FormModel.h"
 #include "render/MeasureContent.h"
 #include "render/RenderEngine.h"
 #include "recent/PathKey.h"
 #include "security/MeasureExport.h"
+#include "ui/FindCard.h"
 #include "ui/TabPage.h"
 #include "ui/MainWindow.h"
 #include "ui/ViewerWidget.h"
@@ -594,6 +596,117 @@ private slots:
         QVERIFY(appfiles::flush(10000));
         QVERIFY(recoveryEntries().isEmpty());
         QCOMPARE(QDir(files.path()).entryList({QStringLiteral(".mervin-save-*")}, QDir::Files | QDir::Hidden).size(), 0);
+    }
+
+    void saveKeepsTheCurrentFindMatch_data()
+    {
+        QTest::addColumn<bool>("editField");
+        QTest::addColumn<int>("number");
+        QTest::addColumn<int>("total");
+        QTest::newRow("note added") << false << 3 << 4;
+        QTest::newRow("field edited") << true << 2 << 3;
+    }
+
+    // Save reopens the document. The match current before it, which is not the first,
+    // stays current, the counter agrees and the view stays where it was.
+    void saveKeepsTheCurrentFindMatch()
+    {
+        QFETCH(bool, editField);
+        QFETCH(int, number);
+        QFETCH(int, total);
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("form.pdf"));
+        QVERIFY(QFile::copy(QStringLiteral(MERVIN_FORM_PDF), path));
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 900);
+        tab.show();
+        QVERIFY(tab.open(path));
+        auto *viewer = tab.viewer();
+        viewer->setZoomEaseMs(0);
+        viewer->setScale(0.5);
+        viewer->setFormMode(true);
+        tab.findCard()->open(QStringLiteral("value"));
+        QTRY_COMPARE(viewer->matchCount(), 4);
+        if (editField) {
+            QLineEdit *field = nullptr;
+            QTRY_VERIFY([&] {
+                for (auto *line : viewer->viewport()->findChildren<QLineEdit *>(Qt::FindDirectChildrenOnly))
+                    if (line->text() == QStringLiteral("value-0"))
+                        field = line;
+                return field != nullptr;
+            }());
+            field->setText(QStringLiteral("Done"));
+            viewer->commitActiveFormEditor();
+            QTRY_COMPARE(viewer->matchCount(), 3);
+        } else {
+            QVERIFY(edit(tab));
+        }
+        for (int step = 0; step < 4 && viewer->currentMatchNumber() != number; ++step)
+            viewer->findNext();
+        QCOMPARE(viewer->currentMatchNumber(), number); // value-2
+        QCoreApplication::processEvents();
+        const auto view = viewer->captureResumeState().view;
+
+        Outcome outcome;
+        tab.startSave(outcome.callbacks());
+        QTRY_VERIFY_WITH_TIMEOUT(outcome.completion.has_value(), 10000);
+        QCOMPARE(outcome.completion->result, TabPage::SaveResult::Saved);
+        QTRY_COMPARE(viewer->matchCount(), total);
+        QCOMPARE(viewer->currentMatchNumber(), number);
+        QCOMPARE(tab.findCard()->findChild<QLabel *>(QStringLiteral("findCount"))->text(),
+                 QStringLiteral("%1 of %2").arg(number).arg(total));
+        QCoreApplication::processEvents();
+        const auto after = viewer->captureResumeState().view;
+        QCOMPARE(after.page, view.page);
+        QVERIFY(std::abs(after.offsetY - view.offsetY) < 0.01);
+    }
+
+    // A query typed while Save runs starts no search then. Afterwards the viewer searches
+    // once, for that query, so the card's text and the results agree.
+    void saveSearchesTheQueryTypedWhileItRan()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("form.pdf"));
+        QVERIFY(QFile::copy(QStringLiteral(MERVIN_FORM_PDF), path));
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 900);
+        tab.show();
+        QVERIFY(tab.open(path));
+        auto *viewer = tab.viewer();
+        tab.findCard()->open(QStringLiteral("value"));
+        QTRY_COMPARE(viewer->matchCount(), 4);
+        QVERIFY(edit(tab));
+        job::testing::holdWhen([](job::Step step, const QString &folder) {
+            return step == job::Step::Writing && folder.contains(QStringLiteral("/.save-"));
+        });
+        Outcome outcome;
+        tab.startSave(outcome.callbacks());
+        QTRY_COMPARE_WITH_TIMEOUT(job::testing::held(), 1, 10000);
+
+        auto started = std::make_shared<std::atomic<int>>(0);
+        DocumentSearch::testing::observe([started](auto phase, const QString &) {
+            if (phase == DocumentSearch::testing::Phase::Started)
+                ++*started;
+        });
+        const auto reset = qScopeGuard([] { DocumentSearch::testing::observe({}); });
+        tab.findCard()->findChild<QLineEdit *>()->setText(QStringLiteral("value-2"));
+        tab.findCard()->next(); // as Enter does
+        // A search started by it would report within this time.
+        QVERIFY(!QTest::qWaitFor([&] { return started->load() > 0; }, 500));
+
+        job::testing::release();
+        QTRY_VERIFY_WITH_TIMEOUT(outcome.completion.has_value(), 10000);
+        QCOMPARE(outcome.completion->result, TabPage::SaveResult::Saved);
+        QTRY_COMPARE(viewer->matchCount(), 1);
+        QCOMPARE(viewer->findQuery(), QStringLiteral("value-2"));
+        QCOMPARE(tab.findCard()->query(), QStringLiteral("value-2"));
+        QCOMPARE(tab.findCard()->findChild<QLabel *>(QStringLiteral("findCount"))->text(),
+                 QStringLiteral("1 of 1"));
+        QCOMPARE(started->load(), 1);
     }
 
     // Keeps one captured recovery folder when the profile changes during a held Save.

@@ -908,6 +908,46 @@ private slots:
                  QStringLiteral("Text still being typed"));
     }
 
+    // Unloading a tab whose current match an edit removed keeps that place: reloaded,
+    // no match is current and Next goes on from where the removed one was.
+    void findKeepsARemovedMatchsPlaceAcrossUnloading()
+    {
+        const QString path = profile_->filePath(QStringLiteral("form.pdf"));
+        QVERIFY(QFile::copy(QStringLiteral(MERVIN_FORM_PDF), path));
+        RenderEngine engine;
+        TabPage tab(&engine);
+        showForLayout(tab);
+        QVERIFY(tab.open(path));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setZoomEaseMs(0);
+        viewer->setScale(0.25);
+        viewer->setFormMode(true);
+        tab.findCard()->open(QStringLiteral("value"));
+        QTRY_COMPARE(viewer->matchCount(), 4);
+        for (int step = 0; step < 4 && viewer->currentMatchNumber() != 2; ++step)
+            viewer->findNext();
+        QCOMPARE(viewer->currentMatchNumber(), 2); // value-1
+        QLineEdit *field = nullptr;
+        QTRY_VERIFY([&] {
+            for (auto *line : viewer->viewport()->findChildren<QLineEdit *>(Qt::FindDirectChildrenOnly))
+                if (line->text() == QStringLiteral("value-1"))
+                    field = line;
+            return field != nullptr;
+        }());
+        field->setText(QStringLiteral("Done"));
+        viewer->commitActiveFormEditor();
+        QTRY_COMPARE(viewer->matchCount(), 3);
+        QCOMPARE(viewer->currentMatchNumber(), 0);
+
+        QVERIFY(mervin::testing::suspendAndWait(tab));
+        QVERIFY(!tab.isLoaded());
+        QVERIFY(tab.resume());
+        QTRY_COMPARE(viewer->matchCount(), 3);
+        QCOMPARE(viewer->currentMatchNumber(), 0);
+        viewer->findNext();
+        QCOMPARE(viewer->currentMatchNumber(), 2); // value-2
+    }
+
     /// Keeps in-progress measurement points editable across recovery resume.
     void unfinishedMeasurementRemainsEditableAfterReload()
     {
