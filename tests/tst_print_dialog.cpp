@@ -20,6 +20,7 @@
 #include <QPrinter>
 #include <QPrintDialog>
 #include <QPrintEngine>
+#include <QPrinterInfo>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
@@ -2405,17 +2406,22 @@ void TstPrintDialog::firstSearchAppliesPrinterDefaultsAtOnce()
     RenderEngine engine;
     auto document = engine.openDocument(sourcePath_);
     QVERIFY(document);
-    // Lab has no A3, the paper the dialog opened with.
+    // Lab has no details, so the dialog's new QPrinter for it takes the paper of the
+    // host's default printer, or of PDF output without one. Lab offers that paper and
+    // lacks the paper the dialog opened with.
+    const QPageSize hostPaper = QPrinter(QPrinterInfo(), QPrinter::HighResolution)
+                                    .pageLayout().pageSize();
+    const QPageSize opened(hostPaper.isEquivalentTo(QPageSize(QPageSize::A3)) ? QPageSize::A5
+                                                                              : QPageSize::A3);
     int queries = 0;
-    const auto paper = [&queries](const QString &) {
+    const auto paper = [&queries, hostPaper](const QString &) {
         ++queries;
-        return PrintDialog::PaperCapabilities{
-            {QPageSize(QPageSize::A4), QPageSize(QPageSize::Letter)}, false, {}, {}};
+        return PrintDialog::PaperCapabilities{{hostPaper}, false, {}, {}};
     };
     for (const bool savedToFile : {false, true}) {
         QPrinter printer;
         configurePrinter(printer);
-        printer.setPageSize(QPageSize(QPageSize::A3));
+        printer.setPageSize(opened);
         PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                            "coloured", nullptr, paper, listOf({}));
         auto *printers = dialog.findChild<QComboBox *>("printPrinter");
