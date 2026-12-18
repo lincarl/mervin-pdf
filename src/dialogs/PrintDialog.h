@@ -91,6 +91,7 @@ private:
     void selectPaperSize(const QPageSize &size);
     void updatePageLayoutControls();
     void schedulePreview();
+    void queuePreview(bool leading);
     bool refreshPreview();
     bool applyPrinterSettings(QString *error);
     void updateNavigation();
@@ -105,6 +106,7 @@ private:
     QList<int> pages_;
     bool useSystemDialog_ = false;
     bool printerSelectionChanged_ = false;
+    bool previewPending_ = false;
     // Saved choices replace constructor defaults for native handoff. Live custom
     // edits leave this baseline intact, as they did before preference persistence.
     struct NativeSettings

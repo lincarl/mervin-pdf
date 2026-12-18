@@ -1632,6 +1632,11 @@ is, so it predicts the pages that printing refuses. It keeps the colour conversi
 its reduction to the device size between paints, and redoes them only for a new
 render, colour mode or device size.
 
+The first settings change after a 100 ms pause updates the preview at once. Changes
+within 100 ms of each other wait for a 100 ms pause and render only the final state,
+so a burst renders at most twice. Resizes and typed page selections always wait for
+that pause. The preview renders once the dialog has sized itself to its settings.
+
 Printer discovery can wait for network browsing, about 250 ms with CUPS and Avahi.
 Before the dialog, Print searches for printers on a worker thread while the GUI thread
 constructs its QPrinter, which searches again when there is no default printer. The

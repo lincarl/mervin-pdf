@@ -34,7 +34,12 @@ PrintPreviewWidget::PrintPreviewWidget(RenderEngine *engine, Document *document,
     setAccessibleName(tr("Print preview"));
     renderTimer_.setSingleShot(true);
     renderTimer_.setInterval(100);
-    connect(&renderTimer_, &QTimer::timeout, this, &PrintPreviewWidget::requestImage);
+    connect(&renderTimer_, &QTimer::timeout, this, [this] {
+        if (renderPending_) {
+            renderPending_ = false;
+            requestImage();
+        }
+    });
     connect(engine_, &RenderEngine::resultReady, this, [this](const RenderResult &result) {
         if (result.requester != requester_ || result.epoch != generation_ || result.pageNo != page_)
             return;
@@ -80,13 +85,25 @@ void PrintPreviewWidget::setPage(int zeroBasedPage, const QPageLayout &layout,
     settings_ = settings;
     if (!image_.isNull())
         message_.clear();
-    renderTimer_.start();
     update();
+    // Render the first change after a pause at once. Later changes in a burst wait
+    // for the next pause. A hidden widget waits, since its size can still change.
+    const bool burst = lastChange_.isValid() && lastChange_.elapsed() < renderTimer_.interval();
+    if (isVisible() && !burst) {
+        renderPending_ = false;
+        requestImage();
+    } else {
+        renderPending_ = true;
+        renderTimer_.start();
+    }
+    if (isVisible())
+        lastChange_.start();
 }
 
 void PrintPreviewWidget::clear(const QString &message)
 {
     renderTimer_.stop();
+    renderPending_ = false;
     engine_->cancelRequests(requester_);
     ++generation_;
     page_ = -1;
@@ -114,6 +131,14 @@ QRectF PrintPreviewWidget::sheetRect() const
         return {};
     const QSizeF fitted = paper.scaled(available.size(), Qt::KeepAspectRatio);
     return {available.center() - QPointF(fitted.width() / 2, fitted.height() / 2), fitted};
+}
+
+void PrintPreviewWidget::renderNow()
+{
+    if (!renderPending_)
+        return;
+    renderPending_ = false;
+    requestImage();
 }
 
 void PrintPreviewWidget::requestImage()
@@ -255,8 +280,10 @@ void PrintPreviewWidget::paintEvent(QPaintEvent *)
 void PrintPreviewWidget::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    if (page_ >= 0)
+    if (page_ >= 0) {
+        renderPending_ = true;
         renderTimer_.start();
+    }
 }
 
 } // namespace mervin

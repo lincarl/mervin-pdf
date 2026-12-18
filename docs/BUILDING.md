@@ -609,9 +609,11 @@ displays them.
   default printer it runs alongside Qt's own search.
 - `print_redraw_ms` measures changing Colour to Black and white until the new
   preview finishes painting. This mode requires a fresh render without edge
-  smoothing to preserve thin lines. The time includes the intentional 100 ms
-  wait for settings changes and the 100 ms render timer. The benchmark cancels
-  the dialog without sending a print job.
+  smoothing to preserve thin lines. The first settings change after a 100 ms
+  pause renders at once. Further changes within 100 ms of each other wait for
+  a 100 ms pause and render only the final state, and typed page selections
+  always wait for that pause. The benchmark cancels the dialog without sending
+  a print job.
 - `find_ms` and `find_repeat_ms` measure opening Find with the query already
   supplied until the match count arrives, first and again in the same tab.
   They exclude typing and waiting for the results to repaint.

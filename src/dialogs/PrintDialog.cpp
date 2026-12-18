@@ -515,7 +515,10 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     previewTimer_ = new QTimer(this);
     previewTimer_->setSingleShot(true);
     previewTimer_->setInterval(100);
-    connect(previewTimer_, &QTimer::timeout, this, [this] { refreshPreview(); });
+    connect(previewTimer_, &QTimer::timeout, this, [this] {
+        if (previewPending_)
+            refreshPreview();
+    });
     connect(this, &QDialog::finished, previewTimer_, &QTimer::stop);
     connect(printerCombo_, &QComboBox::currentIndexChanged, this, [this] {
         // QPrinter can carry the previous device's paper size across setPrinterName().
@@ -548,7 +551,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                 schedulePreview();
         });
     }
-    connect(customEdit_, &QLineEdit::textChanged, this, &PrintDialog::schedulePreview);
+    connect(customEdit_, &QLineEdit::textChanged, this, [this] { queuePreview(false); });
     connect(printToFile_, &QCheckBox::toggled, this, [this] {
         refreshPaperSizes(paperSizeCombo_->currentData().value<QPageSize>());
         schedulePreview();
@@ -581,8 +584,12 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
 void PrintDialog::showEvent(QShowEvent *event)
 {
     QDialog::showEvent(event);
-    if (!event->spontaneous())
-        QTimer::singleShot(0, this, &PrintDialog::growToFitSettings);
+    if (!event->spontaneous()) {
+        QTimer::singleShot(0, this, [this] {
+            growToFitSettings();
+            preview_->renderNow();
+        });
+    }
 }
 
 // Use available desktop height before scrolling without raising the scrollable
@@ -798,6 +805,13 @@ QList<int> PrintDialog::resolvePages(QString *error) const
 
 void PrintDialog::schedulePreview()
 {
+    queuePreview(true);
+}
+
+// Refreshes at once when no change arrived during the last interval, then waits for a
+// pause and refreshes once more if further changes arrived meanwhile.
+void PrintDialog::queuePreview(bool leading)
+{
     // Validate page edits immediately so the previous selection cannot stay printable.
     QString error;
     const QList<int> pages = resolvePages(&error);
@@ -809,11 +823,16 @@ void PrintDialog::schedulePreview()
     printButton_->setEnabled(false);
     if (pages_.isEmpty()) {
         previewTimer_->stop();
+        previewPending_ = false;
         preview_->clear(error);
         if (printSettings().scaleMode == ScaleMode::FitToPage)
             scalePercentSpin_->clear();
         return;
     }
+    if (leading && isVisible() && !previewTimer_->isActive())
+        refreshPreview();
+    else
+        previewPending_ = true;
     previewTimer_->start();
 }
 
@@ -967,6 +986,7 @@ bool PrintDialog::applyPrinterSettings(QString *error)
 bool PrintDialog::refreshPreview()
 {
     previewTimer_->stop();
+    previewPending_ = false;
     QString error;
     const QList<int> pages = resolvePages(&error);
     if (pages != pages_) {

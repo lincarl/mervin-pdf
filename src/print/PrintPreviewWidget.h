@@ -2,6 +2,7 @@
 
 #include "print/PrintLayout.h"
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QPageLayout>
 #include <QTimer>
@@ -27,6 +28,8 @@ public:
     void setPage(int zeroBasedPage, const QPageLayout &layout,
                  const printing::Settings &settings);
     void clear(const QString &message);
+    // Requests a render that is waiting for the widget to settle without further delay.
+    void renderNow();
     // The selected page's scale on paper, or zero when there is no valid placement.
     double scale() const;
     bool isReady() const { return !image_.isNull() && message_.isEmpty(); }
@@ -65,6 +68,8 @@ private:
     QRect requestedSource_;
     bool requestedMonochrome_ = false;
     QTimer renderTimer_;
+    bool renderPending_ = false;
+    QElapsedTimer lastChange_;
     // The prepare step's results for image_, kept between paints: the colour
     // conversion, then its reduction to the device size.
     QImage converted_;
