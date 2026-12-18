@@ -53,8 +53,13 @@ struct FakeSystem
     int searches = 0;        // searches started
     int finished = 0;        // searches that returned their list
     std::atomic<int> workerPrinters{0}; // QPrinters built on a search's thread
-    QString guiDefault;      // the default printer Ctrl+P sees
+    int guiSearches = 0;     // searches that ran on the GUI thread
+    bool supportLoaded = false; // loadSupport() ran on the GUI thread
+    bool searchedFirst = false; // a search ran before loadSupport()
     qint64 now = 0;
+    // Starts work as the system does, or keeps it from ever starting when null.
+    std::function<void(std::function<void()>)> run = background::startUnawaited;
+    std::function<void()> parked; // work that run did not start
     std::function<void()> onGuiPrinter; // runs when the GUI thread builds a QPrinter
 
     void release()
@@ -69,16 +74,23 @@ struct FakeSystem
     static PrinterSearch::Backend backend(const std::shared_ptr<FakeSystem> &fake)
     {
         PrinterSearch::Backend backend;
-        backend.defaultName = [fake] { return fake->guiDefault; };
-        backend.search = [fake] {
+        const QThread *gui = QThread::currentThread();
+        backend.loadSupport = [fake, gui] {
+            const std::lock_guard<std::mutex> lock(fake->mutex);
+            fake->supportLoaded = QThread::currentThread() == gui;
+        };
+        backend.search = [fake, gui] {
             std::unique_lock<std::mutex> lock(fake->mutex);
+            if (!fake->supportLoaded)
+                fake->searchedFirst = true;
+            if (QThread::currentThread() == gui)
+                ++fake->guiSearches;
             ++fake->searches;
             fake->changed.notify_all();
             fake->changed.wait(lock, [&fake] { return !fake->hold; });
             ++fake->finished;
             return fake->found;
         };
-        const QThread *gui = QThread::currentThread();
         backend.printer = [fake, gui](const printing::Printer *use) {
             const bool onGui = QThread::currentThread() == gui;
             auto printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
@@ -91,6 +103,12 @@ struct FakeSystem
             return printer;
         };
         backend.now = [fake] { return fake->now; };
+        backend.run = [fake](std::function<void()> work) {
+            if (fake->run)
+                fake->run(std::move(work));
+            else
+                fake->parked = std::move(work);
+        };
         return backend;
     }
 
@@ -129,7 +147,10 @@ private slots:
     void printWithAListDoesNotWait();
     void printWithoutAListWaitsForTheRunningSearch();
     void printWithoutAListOrSearchSearchesAtOnce();
-    void preparedPrinterFollowsTheCurrentDefault();
+    void preparedPrinterFollowsTheListDefault();
+    void firstSearchWaitsForItsDelay();
+    void printSearchesHereWhenTheSearchNeverBegins();
+    void unnamedPrintersAreLeftOut();
     void exitLeavesARunningSearchBehind();
     void windowStatesPauseAndResumeSearches();
 };
@@ -245,7 +266,6 @@ void TstPrinterSearch::printWithAListDoesNotWait()
 {
     auto fake = std::make_shared<FakeSystem>();
     fake->found = printerList({"Office", "Home"}, "Office");
-    fake->guiDefault = "Office";
     PrinterSearch search(FakeSystem::backend(fake));
     search.setShown(true);
     QTRY_VERIFY(!search.searching());
@@ -299,9 +319,13 @@ void TstPrinterSearch::printWithoutAListOrSearchSearchesAtOnce()
     fake->found = printerList({}, QString());
     PrinterSearch search(FakeSystem::backend(fake));
     QVERIFY(!search.list());
+    // Its thread begins while the QPrinter is built here.
+    fake->onGuiPrinter = [&fake] { fake->waitForSearches(1); };
 
     auto ready = search.forDialog();
+    fake->onGuiPrinter = nullptr;
     QCOMPARE(fake->started(), 1);
+    QCOMPARE(fake->guiSearches, 0);
     QVERIFY(search.list());
     QVERIFY(ready.list.printers.isEmpty());
     QCOMPARE(ready.printer->docName(), QStringLiteral("gui:"));
@@ -313,29 +337,29 @@ void TstPrinterSearch::printWithoutAListOrSearchSearchesAtOnce()
     QTRY_VERIFY(!search.searching());
 }
 
-void TstPrinterSearch::preparedPrinterFollowsTheCurrentDefault()
+void TstPrinterSearch::preparedPrinterFollowsTheListDefault()
 {
     auto fake = std::make_shared<FakeSystem>();
-    fake->found = printerList({"Office", "Home"}, "Office");
-    fake->guiDefault = "Office";
+    fake->found = printerList({"Office", "Home"}, "Home");
     PrinterSearch search(FakeSystem::backend(fake));
     search.setShown(true);
     QTRY_VERIFY(!search.searching());
-
-    // The default changed after the search: build for the new one, from the list.
-    fake->guiDefault = "Home";
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->hold = true;
+    }
     auto ready = search.forDialog();
-    QCOMPARE(ready.printer->docName(), QStringLiteral("gui:Home"));
-    QTRY_VERIFY(!search.searching());
-
-    // A default missing from the list is left to QPrinter, which finds it itself.
-    fake->guiDefault = "Lab";
+    QCOMPARE(ready.printer->docName(), QStringLiteral("worker:Home"));
+    // A prepared printer serves one dialog only. The next is built here, from the list.
     ready = search.forDialog();
-    QCOMPARE(ready.printer->docName(), QStringLiteral("gui:"));
-    QTRY_VERIFY(!search.searching());
+    QCOMPARE(ready.printer->docName(), QStringLiteral("gui:Home"));
 
-    // Without a default, QPrinter takes the first printer, as the search prepared it.
-    fake->guiDefault.clear();
+    // Without a default, QPrinter takes the first printer.
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->found = printerList({"Office", "Home"}, QString());
+    }
+    QVERIFY(finishSearch(*fake, search));
     {
         const std::lock_guard<std::mutex> lock(fake->mutex);
         fake->hold = true;
@@ -343,10 +367,71 @@ void TstPrinterSearch::preparedPrinterFollowsTheCurrentDefault()
     ready = search.forDialog();
     QCOMPARE(ready.printer->docName(), QStringLiteral("worker:Office"));
 
-    // A prepared printer serves one dialog only.
-    ready = search.forDialog();
-    QCOMPARE(ready.printer->docName(), QStringLiteral("gui:Office"));
+    // A default printer the list lacks is left to QPrinter, which finds it itself.
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->found = printerList({"Office"}, QStringLiteral("Lab"));
+    }
     QVERIFY(finishSearch(*fake, search));
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->hold = true;
+    }
+    search.forDialog();
+    ready = search.forDialog();
+    QCOMPARE(ready.printer->docName(), QStringLiteral("gui:"));
+    QVERIFY(finishSearch(*fake, search));
+}
+
+void TstPrinterSearch::firstSearchWaitsForItsDelay()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    fake->found = printerList({"Office"}, "Office");
+    PrinterSearch search(FakeSystem::backend(fake));
+    search.delayFirstSearch(2500);
+    search.setShown(true);
+    QVERIFY(!search.searching());
+    QCOMPARE(search.dueAt(), 2500);
+    fake->now = 2499;
+    search.checkDue();
+    QVERIFY(!search.searching());
+    fake->now = 2500;
+    search.checkDue();
+    QVERIFY(search.searching());
+    QTRY_VERIFY(!search.searching());
+    QVERIFY(fake->supportLoaded);
+    QVERIFY(!fake->searchedFirst);
+
+    // Print before the delay searches at once.
+    PrinterSearch early(FakeSystem::backend(fake));
+    early.delayFirstSearch(2500);
+    early.setShown(true);
+    QVERIFY(!early.searching());
+    const auto ready = early.forDialog();
+    QCOMPARE(names(ready.list), QStringList{"Office"});
+    QTRY_VERIFY(!early.searching());
+}
+
+void TstPrinterSearch::printSearchesHereWhenTheSearchNeverBegins()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    fake->found = printerList({"Office"}, "Office");
+    fake->run = nullptr;
+    PrinterSearch search(FakeSystem::backend(fake));
+    const auto ready = search.forDialog();
+    QCOMPARE(names(ready.list), QStringList{"Office"});
+    QCOMPARE(fake->guiSearches, 1);
+    QVERIFY(!search.searching());
+
+    // The search that never began does nothing if it ever does.
+    QVERIFY(fake->parked);
+    fake->parked();
+    QCOMPARE(fake->started(), 1);
+}
+
+void TstPrinterSearch::unnamedPrintersAreLeftOut()
+{
+    QVERIFY(printing::printersFrom({QPrinterInfo()}).isEmpty());
 }
 
 void TstPrinterSearch::exitLeavesARunningSearchBehind()

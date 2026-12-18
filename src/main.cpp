@@ -388,14 +388,15 @@ int runUi(QApplication &app, const CliOptions &cli, const QStringList &cliPaths,
 #ifdef Q_OS_LINUX
     // Print then opens with the printers found ahead of it. Only CUPS lets a search
     // run on another thread while the GUI thread uses its own printers: Qt's Windows
-    // printers share a list without a lock. The first search loads Qt's print plugin
-    // on this thread, which takes a few milliseconds, so like the update check it
-    // waits until the first document has normally been shown. Print searches as before
-    // until then.
-    QTimer::singleShot(2500, &wm, [&wm] {
-        wm.searchPrinters(std::make_unique<mervin::printing::PrinterSearch>(
-            mervin::printing::PrinterSearch::system()));
-    });
+    // printers share a list without a lock. The first search loads Qt's print support
+    // on this thread, which takes a few milliseconds, so like the update check it waits
+    // until the first document has normally been shown, unless Print needs it sooner.
+    {
+        auto printerSearch = std::make_unique<mervin::printing::PrinterSearch>(
+            mervin::printing::PrinterSearch::system());
+        printerSearch->delayFirstSearch(2500);
+        wm.searchPrinters(std::move(printerSearch));
+    }
 #endif
 
     // The first-run picker applies its language live, so no restart is needed.

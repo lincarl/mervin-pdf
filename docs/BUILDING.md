@@ -375,7 +375,10 @@ manifest's vcpkg libraries. Install a C++20 compiler, git, curl, tar, zip, unzip
 pkg-config, NASM and patchelf. Qt Gui configuration also needs OpenGL development
 headers and linker files, provided by `libgl1-mesa-dev` on Ubuntu or
 `mesa-libGL-devel` on Fedora. Install the distribution's X11/XCB, xkbcommon,
-font, GTK 3, CUPS and Wayland runtime packages. Keep Ubuntu 26.04 as the minimum
+font, GTK 3, CUPS and Wayland runtime packages. Linux builds also use one of Qt's private
+print support headers, `qpa/qplatformprintplugin.h`, which the official and patched
+Qt SDKs include. A distribution Qt needs its private development package, such as
+`qt6-base-private-dev` on Ubuntu. Configuration stops when the header is missing. Keep Ubuntu 26.04 as the minimum
 package baseline. Fedora packages build on Fedora 44. The compiler and
 operating-system libraries remain managed by those supported distributions.
 
@@ -607,8 +610,10 @@ displays them.
   until the first preview image finishes painting. `print_total_ms` covers both
   steps from Ctrl+P. The dialog's printer search is included, and on Linux
   with no default printer it runs alongside Qt's own search. Linux searches for
-  printers ahead of Print only from 2.5 s after startup, after this measurement,
-  so the benchmark does not show how quickly a later Print opens.
+  printers ahead of Print on its own only from 2.5 s after the application
+  starts, which is normally after this measurement, so the benchmark does not
+  show how quickly a later Print opens. On a slow machine or with a slow
+  document, Ctrl+P can come after that search and measure the faster path.
 - `print_redraw_ms` measures changing Colour to Black and white until the new
   preview finishes painting. This mode requires a fresh render without edge
   smoothing to preserve thin lines. The first settings change after a 100 ms

@@ -783,12 +783,11 @@ void TstPrintOutput::printerSwitchSavesOnlyWithPrint()
         QStringList names;
         qint64 now = 0;
     };
-    // The QPrinters below are real. Qt loads its print plugin without a lock, so here.
-    QPrinterInfo::defaultPrinterName();
     auto found = std::make_shared<Found>();
     found->names = {"Office", "Home"};
     printing::PrinterSearch::Backend backend;
-    backend.defaultName = [] { return QString(); };
+    // The QPrinters below are real, so Qt's print support is too.
+    backend.loadSupport = printing::loadPrintSupport;
     backend.search = [found] {
         printing::PrinterList list;
         const std::lock_guard<std::mutex> lock(found->mutex);
@@ -800,6 +799,7 @@ void TstPrintOutput::printerSwitchSavesOnlyWithPrint()
         return std::make_unique<QPrinter>(QPrinter::HighResolution);
     };
     backend.now = [found] { return found->now; };
+    backend.run = background::startUnawaited;
     // Runs a search as the interval would, with the given printers.
     const auto searchNow = [found](printing::PrinterSearch &search, const QStringList &names) {
         {

@@ -6,10 +6,16 @@
 #include <QPrinter>
 #include <QTimer>
 
+#ifdef Q_OS_LINUX
+#include <qpa/qplatformprintplugin.h>
+#include <time.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <limits>
 #include <mutex>
 
 namespace mervin::printing {
@@ -36,9 +42,21 @@ Printers printersFrom(const QList<QPrinterInfo> &infos)
 {
     Printers printers;
     printers.reserve(infos.size());
-    for (const QPrinterInfo &info : infos)
-        printers.append({info.printerName(), info.description(), info});
+    for (const QPrinterInfo &info : infos) {
+        if (!info.isNull() && !info.printerName().isEmpty())
+            printers.append({info.printerName(), info.description(), info});
+    }
     return printers;
+}
+
+void loadPrintSupport()
+{
+#ifdef Q_OS_LINUX
+    QPlatformPrinterSupportPlugin::get();
+#else
+    // No public call creates it without asking the print server.
+    QPrinterInfo::defaultPrinterName();
+#endif
 }
 
 // Shared with the search's thread, which fills it in two steps: the list, then the
@@ -47,6 +65,8 @@ struct PrinterSearch::Job
 {
     std::mutex mutex;
     std::condition_variable changed;
+    bool begun = false;              // guarded by mutex
+    bool takenOver = false;          // guarded by mutex: the GUI thread searched instead
     std::optional<PrinterList> list; // guarded by mutex
     bool listTaken = false;          // guarded by mutex
     std::unique_ptr<QPrinter> printer; // guarded by mutex
@@ -58,7 +78,7 @@ struct PrinterSearch::Job
 PrinterSearch::Backend PrinterSearch::system()
 {
     Backend backend;
-    backend.defaultName = [] { return QPrinterInfo::defaultPrinterName(); };
+    backend.loadSupport = loadPrintSupport;
     backend.search = [] {
         PrinterList list;
         list.defaultName = QPrinterInfo::defaultPrinterName();
@@ -69,10 +89,17 @@ PrinterSearch::Backend PrinterSearch::system()
         return std::make_unique<QPrinter>(use ? use->info : QPrinterInfo(), QPrinter::HighResolution);
     };
     backend.now = [] {
+#ifdef Q_OS_LINUX
+        // The steady clock stops while the computer is suspended.
+        timespec now;
+        if (clock_gettime(CLOCK_BOOTTIME, &now) == 0)
+            return qint64(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
+#endif
         return qint64(std::chrono::duration_cast<std::chrono::milliseconds>(
                           std::chrono::steady_clock::now().time_since_epoch())
                           .count());
     };
+    backend.run = background::startUnawaited;
     return backend;
 }
 
@@ -97,29 +124,40 @@ void PrinterSearch::setShown(bool shown)
     checkDue();
 }
 
+void PrinterSearch::delayFirstSearch(qint64 ms)
+{
+    firstSearchAt_ = backend_.now() + ms;
+    checkDue();
+}
+
 void PrinterSearch::checkDue()
 {
-    if (shown_ && !job_ && (!lastStart_ || backend_.now() - *lastStart_ >= kIntervalMs))
+    const qint64 now = backend_.now();
+    const bool due = lastStart_ ? now - *lastStart_ >= kIntervalMs
+                                : !firstSearchAt_ || now >= *firstSearchAt_;
+    if (shown_ && !job_ && due)
         start();
     schedule();
 }
 
 std::optional<qint64> PrinterSearch::dueAt() const
 {
-    if (!timer_->isActive() || !lastStart_)
+    if (!timer_->isActive())
         return std::nullopt;
-    return *lastStart_ + kIntervalMs;
+    return lastStart_ ? *lastStart_ + kIntervalMs : firstSearchAt_;
 }
 
 void PrinterSearch::schedule()
 {
     // A running search schedules the next one when it ends, so a search that never
     // returns starts no other.
-    if (!shown_ || job_ || !lastStart_) {
+    const std::optional<qint64> at = lastStart_ ? *lastStart_ + kIntervalMs : firstSearchAt_;
+    if (!shown_ || job_ || !at) {
         timer_->stop();
         return;
     }
-    const qint64 wait = std::clamp<qint64>(*lastStart_ + kIntervalMs - backend_.now(), 0, kIntervalMs);
+    const qint64 wait = std::clamp<qint64>(*at - backend_.now(), 0,
+                                           std::numeric_limits<int>::max());
     timer_->start(int(wait));
 }
 
@@ -128,14 +166,20 @@ void PrinterSearch::start()
     if (job_)
         return;
     if (!pluginLoaded_) {
-        backend_.defaultName();
+        backend_.loadSupport();
         pluginLoaded_ = true;
     }
     lastStart_ = backend_.now();
     auto job = std::make_shared<Job>();
     job_ = job;
     const QPointer<QObject> self(this);
-    background::startUnawaited([job, self, search = backend_.search, printer = backend_.printer] {
+    backend_.run([job, self, search = backend_.search, printer = backend_.printer] {
+        {
+            const std::lock_guard<std::mutex> lock(job->mutex);
+            if (job->takenOver || job->abandoned)
+                return;
+            job->begun = true;
+        }
         const PrinterList list = search();
         const QString wanted = wantedPrinter(list.defaultName, list.printers);
         // Its own copy, as the GUI thread takes the list before this thread is done.
@@ -165,6 +209,12 @@ void PrinterSearch::start()
     });
 }
 
+void PrinterSearch::setList(PrinterList list)
+{
+    list_ = std::move(list);
+    emit found(*list_);
+}
+
 void PrinterSearch::take()
 {
     if (!job_)
@@ -189,13 +239,10 @@ void PrinterSearch::take()
         ready_ = std::move(printer);
         readyFor_ = printerFor;
         job_.reset();
+        schedule();
     }
     if (list)
-        list_ = std::move(*list);
-    if (done)
-        schedule();
-    if (list)
-        emit found(*list_);
+        setList(std::move(*list));
 }
 
 PrinterSearch::Ready PrinterSearch::forDialog()
@@ -208,20 +255,31 @@ PrinterSearch::Ready PrinterSearch::forDialog()
     schedule();
     if (!list_) {
         auto printer = backend_.printer(nullptr);
-        if (job_) {
-            const std::shared_ptr<Job> job = job_;
+        const std::shared_ptr<Job> job = job_;
+        bool takeOver = false;
+        {
+            const std::lock_guard<std::mutex> lock(job->mutex);
+            takeOver = !job->begun;
+            job->takenOver = takeOver;
+        }
+        if (takeOver) {
+            // Its thread has not begun even after the QPrinter was built, so it may
+            // never begin.
+            job_.reset();
+            schedule();
+            setList(backend_.search());
+        } else {
             std::unique_lock<std::mutex> lock(job->mutex);
             job->changed.wait(lock, [&job] { return job->list.has_value(); });
+            lock.unlock();
+            take();
         }
-        take();
         return {*list_, std::move(printer)};
     }
-    const QString wanted = wantedPrinter(backend_.defaultName(), list_->printers);
+    const QString wanted = wantedPrinter(list_->defaultName, list_->printers);
     if (ready_ && readyFor_ == wanted)
         return {*list_, std::move(ready_)};
     ready_.reset();
-    // Outside the list, QPrinter chooses. It finds a default printer added since the
-    // last search without a search, and searches only when there is no default.
     return {*list_, backend_.printer(findPrinter(list_->printers, wanted))};
 }
 

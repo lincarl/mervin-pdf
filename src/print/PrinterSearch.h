@@ -22,7 +22,13 @@ struct Printer
 };
 using Printers = QList<Printer>;
 
+// Leaves out records Qt could not resolve, which have no name.
 Printers printersFrom(const QList<QPrinterInfo> &infos);
+
+// Creates Qt's print support on the calling thread without asking the print server
+// anything. Qt creates it lazily without a lock, and CUPS keeps the password prompt it
+// registers per thread, so the GUI thread calls this before any other thread prints.
+void loadPrintSupport();
 
 // What one search found. An empty defaultName means no default printer.
 struct PrinterList
@@ -33,8 +39,10 @@ struct PrinterList
 
 // Keeps a recent printer list, and a QPrinter for the next Print dialog, ready on the
 // GUI thread. Searches run one at a time on a background thread: at the first
-// setShown(true), every kIntervalMs while a window is shown, and at each forDialog().
-// A search that never returns holds its thread and stops further searches.
+// setShown(true) after delayFirstSearch(), every kIntervalMs while a window is shown,
+// and at each forDialog(). A search that never returns holds its thread and stops
+// further searches. The GUI thread never asks the print server anything, except when
+// forDialog() has no list or no prepared QPrinter to give.
 //
 // Use it only where Qt's print devices may be searched for on another thread while
 // the GUI thread uses its own, as with CUPS on Linux.
@@ -47,16 +55,17 @@ public:
 
     struct Backend
     {
-        // GUI thread. The first call also loads Qt's print plugin, which Qt does
-        // without a lock, so it runs before any search starts.
-        std::function<QString()> defaultName;
-        // Background thread.
+        // GUI thread, once, before the first search.
+        std::function<void()> loadSupport;
+        // A background thread, or the GUI thread when none can start (see run).
         std::function<PrinterList()> search;
         // Any thread. Without a printer to use, QPrinter chooses one itself, which
         // searches when there is no default printer.
         std::function<std::unique_ptr<QPrinter>(const Printer *use)> printer;
-        // Milliseconds on a monotonic clock.
+        // Milliseconds on a clock that keeps counting while the computer is suspended.
         std::function<qint64()> now;
+        // Starts work on a background thread, which may never start it.
+        std::function<void(std::function<void()>)> run;
     };
     static Backend system();
 
@@ -66,15 +75,19 @@ public:
 
     // Whether any window is open and not minimized. Searches pause while none is.
     void setShown(bool shown);
+    // No search starts on its own until `ms` from now. forDialog() still starts one.
+    void delayFirstSearch(qint64 ms);
 
     struct Ready
     {
         PrinterList list;
         std::unique_ptr<QPrinter> printer; // configured as QPrinter(HighResolution) would be
     };
-    // What a Print dialog opens with. Starts a search unless one is running, and the
-    // interval starts again. Waits only while there is no list yet, then also builds
-    // the QPrinter here as the search runs, as Print did before searches ran ahead.
+    // What a Print dialog opens with, for the default printer the last search found.
+    // Starts a search unless one is running, and the interval starts again. Waits only
+    // while there is no list yet: builds the QPrinter here meanwhile, as Print did
+    // before searches ran ahead, then waits for the search if it has begun, or else
+    // searches here itself.
     Ready forDialog();
 
     // Starts the periodic search if it is due. The interval timer calls this.
@@ -82,7 +95,7 @@ public:
 
     bool searching() const { return job_ != nullptr; }
     const std::optional<PrinterList> &list() const { return list_; }
-    // When the next periodic search is due, while one is scheduled.
+    // When the next search on its own is due, while one is scheduled.
     std::optional<qint64> dueAt() const;
 
 signals:
@@ -94,12 +107,14 @@ private:
     void start();
     void take(); // takes what the running search has finished so far
     void schedule();
+    void setList(PrinterList list);
 
     Backend backend_;
     QTimer *timer_ = nullptr;
     bool shown_ = false;
     bool pluginLoaded_ = false;
     std::optional<qint64> lastStart_;
+    std::optional<qint64> firstSearchAt_;
     std::optional<PrinterList> list_;
     std::unique_ptr<QPrinter> ready_;
     QString readyFor_; // the printer name ready_ was built for, "" for Print to file

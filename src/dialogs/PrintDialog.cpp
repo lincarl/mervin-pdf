@@ -1013,8 +1013,8 @@ std::future<QList<QPrinterInfo>> PrintDialog::findPrinters()
 {
     const auto search = [] { return QPrinterInfo::availablePrinters(); };
 #ifdef Q_OS_LINUX
-    // Qt loads its print plugin on first use without locking, so load it on this thread.
-    QPrinterInfo::defaultPrinterName();
+    // Qt creates its print support on first use without locking, so create it here.
+    mervin::printing::loadPrintSupport();
     try {
         return std::async(std::launch::async, search);
     } catch (const std::system_error &) {
