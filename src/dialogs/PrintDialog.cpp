@@ -95,7 +95,8 @@ QPageSize PrintDialog::PaperCapabilities::acceptedPaper(const QPageSize &paper) 
 PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                          mervin::Document *document, int rotation,
                          QPageLayout::Orientation initialOrientation, int currentPage,
-                         const QString &suggestedFileName, QWidget *parent, PaperQuery paperQuery)
+                         const QString &suggestedFileName, QWidget *parent, PaperQuery paperQuery,
+                         std::optional<QList<QPrinterInfo>> available)
     : QDialog(parent)
     , printer_(printer)
     , pageCount_(document ? document->pageCount() : 0)
@@ -138,7 +139,10 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     printerCombo_->setObjectName(QStringLiteral("printPrinter"));
     // Include full printer names when calculating the settings column's width.
     printerCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    const QList<QPrinterInfo> printers = QPrinterInfo::availablePrinters();
+    const QList<QPrinterInfo> printers = available ? *std::move(available)
+                                                   : QPrinterInfo::availablePrinters();
+    for (const QPrinterInfo &info : printers)
+        printers_.insert(info.printerName(), info);
     const QString currentName = printer_->printerName().isEmpty()
                                     ? QPrinterInfo::defaultPrinterName()
                                     : printer_->printerName();
@@ -813,6 +817,19 @@ void PrintDialog::schedulePreview()
     previewTimer_->start();
 }
 
+std::future<QList<QPrinterInfo>> PrintDialog::findPrinters()
+{
+    // Qt loads its print plugin on first use without locking, so load it on this thread.
+    QPrinterInfo::defaultPrinterName();
+    return std::async(std::launch::async, [] { return QPrinterInfo::availablePrinters(); });
+}
+
+QPrinterInfo PrintDialog::printerInfo(const QString &name) const
+{
+    const auto found = printers_.constFind(name);
+    return found != printers_.cend() ? found.value() : QPrinterInfo::printerInfo(name);
+}
+
 // Query only the selected device and cache even an unavailable default for this dialog.
 QPageSize PrintDialog::selectedPrinterDefaultPageSize()
 {
@@ -820,7 +837,7 @@ QPageSize PrintDialog::selectedPrinterDefaultPageSize()
     if (!cached.isValid()) {
         const QString name = printerCombo_->currentData().toString();
         const QPageSize size = name.isEmpty() ? QPageSize()
-            : QPrinterInfo::printerInfo(name).defaultPageSize();
+            : printerInfo(name).defaultPageSize();
         cached = QVariant::fromValue(size);
         printerCombo_->setItemData(printerCombo_->currentIndex(), cached, kDefaultPaperSizeRole);
     }
@@ -855,7 +872,7 @@ const PrintDialog::PaperCapabilities &PrintDialog::selectedPaperCapabilities()
         if (paperQuery_) {
             capabilities = paperQuery_(name);
         } else if (!name.isEmpty()) {
-            const QPrinterInfo info = QPrinterInfo::printerInfo(name);
+            const QPrinterInfo info = printerInfo(name);
             capabilities = {info.supportedPageSizes(), info.supportsCustomPageSizes(),
                             info.minimumPhysicalPageSize(), info.maximumPhysicalPageSize()};
         }

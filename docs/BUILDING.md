@@ -605,7 +605,8 @@ displays them.
 - With the PDF already visible, `print_dialog_ms` measures Ctrl+P to the first
   paint of the Print dialog. `print_preview_ms` measures the additional time
   until the first preview image finishes painting. `print_total_ms` covers both
-  steps from Ctrl+P. The preview uses a 100 ms timer to group render requests.
+  steps from Ctrl+P. The dialog's printer search is included, and with no
+  default printer it runs alongside Qt's own search.
 - `print_redraw_ms` measures changing Colour to Black and white until the new
   preview finishes painting. This mode requires a fresh render without edge
   smoothing to preserve thin lines. The time includes the intentional 100 ms

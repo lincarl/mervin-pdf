@@ -1632,6 +1632,12 @@ is, so it predicts the pages that printing refuses. It keeps the colour conversi
 its reduction to the device size between paints, and redoes them only for a new
 render, colour mode or device size.
 
+Printer discovery can wait for network browsing, about 250 ms with CUPS and Avahi.
+Before the dialog, Print searches for printers on a worker thread while the GUI thread
+constructs its QPrinter, which searches again when there is no default printer. The
+dialog reuses the found printers' details for paper sizes instead of querying each
+selected printer again.
+
 Print to file reserves and checks the destination against source and open tabs before
 output begins. QPrinter writes a private local PDF, then closes before the worker
 replaces the destination through DocumentOutput. Stop before that guarded replacement

@@ -2401,16 +2401,21 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         return;
     Document *document = request->prepared ? request->prepared->document.get()
                                            : tab->viewer()->document();
+    auto search = PrintDialog::findPrinters();
     auto printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
+    QList<QPrinterInfo> printers = search.get();
     if (printer->outputFormat() == QPrinter::NativeFormat) {
-        const QPageSize defaultSize = QPrinterInfo(*printer).defaultPageSize();
+        const auto info = std::ranges::find(printers, printer->printerName(),
+                                            &QPrinterInfo::printerName);
+        const QPageSize defaultSize =
+            (info != printers.cend() ? *info : QPrinterInfo(*printer)).defaultPageSize();
         if (defaultSize.isValid())
             printer->setPageSize(defaultSize);
     }
     printer->setPageOrientation(request->orientation);
     const QPointer<PrintDialog> dialog(new PrintDialog(
         printer.get(), engine_, document, request->rotation, request->orientation,
-        request->currentPage + 1, request->baseName, this));
+        request->currentPage + 1, request->baseName, this, {}, std::move(printers)));
     if (wm_) {
         if (const auto saved = wm_->printPreferences(request->sourceKey))
             dialog->restorePreferences(*saved);
