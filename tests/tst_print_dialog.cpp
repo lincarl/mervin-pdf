@@ -20,6 +20,7 @@
 #include <QPrintEngine>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSignalSpy>
 #include <QSpinBox>
@@ -161,6 +162,61 @@ bool previewRenderRetired(const RenderEngine &engine, const QSignalSpy &results)
     return RenderEngine::testing::pendingRequests(engine, result.requester) == 0;
 }
 
+printing::Printers namedPrinters(const QStringList &names)
+{
+    printing::Printers printers;
+    for (const QString &name : names)
+        printers.append({name, QString(), QPrinterInfo()});
+    return printers;
+}
+
+QStringList listedPrinters(const QComboBox &combo)
+{
+    QStringList names;
+    for (int i = 0; i < combo.count(); ++i)
+        names.append(combo.itemData(i).toString());
+    return names;
+}
+
+QList<QPageSize::PageSizeId> paperIds(const QComboBox &combo)
+{
+    QList<QPageSize::PageSizeId> ids;
+    for (int i = 0; i < combo.count(); ++i)
+        ids.append(combo.itemData(i).value<QPageSize>().id());
+    std::ranges::sort(ids);
+    return ids;
+}
+
+// Counts the paints a widget receives.
+class PaintCounter : public QObject
+{
+public:
+    explicit PaintCounter(QWidget *widget) { widget->installEventFilter(this); }
+    int paints = 0;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::Paint)
+            ++paints;
+        return QObject::eventFilter(watched, event);
+    }
+};
+
+// Each printer offers A4 and its own second paper size, so the paper list shows which
+// printer is selected.
+PrintDialog::PaperQuery onePaperEach()
+{
+    return [](const QString &name) {
+        if (name == QStringLiteral("Office"))
+            return PrintDialog::PaperCapabilities{{QPageSize(QPageSize::A4)}, false, {}, {}};
+        const QPageSize::PageSizeId id = name == QStringLiteral("Home") ? QPageSize::Letter
+            : name == QStringLiteral("Lab") ? QPageSize::Legal : QPageSize::A5;
+        return PrintDialog::PaperCapabilities{{QPageSize(QPageSize::A4), QPageSize(id)}, false,
+                                              {}, {}};
+    };
+}
+
 } // namespace
 
 class TstPrintDialog : public QObject
@@ -195,6 +251,9 @@ private slots:
     void previewShowsTheVisiblePartOfALargePage();
     void cancellingSaveKeepsDialogOpen();
     void staleSamePagePreviewCannotReplaceNewGeneration();
+    void foundPrintersJoinAndLeaveWithoutChangingTheSelection();
+    void removedSelectedPrinterSwitchesLikeAManualChoice();
+    void foundPrintersKeepTheDialogSize();
 
 private:
     QTemporaryDir files_;
@@ -1571,6 +1630,158 @@ void TstPrintDialog::cancellingSaveKeepsDialogOpen()
     QVERIFY(dialog.isVisible());
     QCOMPARE(dialog.result(), int(QDialog::Rejected));
     QVERIFY(printer.outputFileName().isEmpty());
+}
+
+void TstPrintDialog::foundPrintersJoinAndLeaveWithoutChangingTheSelection()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(),
+                       namedPrinters({"Office", "Home", "Lab"}));
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    auto *preview = dialog.findChild<PrintPreviewWidget *>();
+    QVERIFY(printers && paper && toFile && preview);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    toFile->setChecked(false);
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    QTRY_VERIFY(preview->isReady());
+    dialog.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&dialog));
+    printers->setFocus();
+    QCOMPARE(QApplication::focusWidget(), printers);
+    QCoreApplication::processEvents();
+    PaintCounter previewPaints(preview);
+
+    // The same printers again change nothing at all.
+    dialog.updatePrinters({namedPrinters({"Office", "Home", "Lab"}), "Office"});
+    QCoreApplication::processEvents();
+    QCOMPARE(previewPaints.paints, 0);
+    QCOMPARE(listedPrinters(*printers), (QStringList{"Office", "Home", "Lab"}));
+
+    // A new printer joins and a new default printer does not take the selection.
+    dialog.updatePrinters({namedPrinters({"Office", "Home", "Lab", "Annex"}), "Annex"});
+    QCOMPARE(listedPrinters(*printers), (QStringList{"Office", "Home", "Lab", "Annex"}));
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
+    // Printers that are not selected leave.
+    dialog.updatePrinters({namedPrinters({"Home", "Annex"}), "Annex"});
+    QCOMPARE(listedPrinters(*printers), (QStringList{"Home", "Annex"}));
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
+    QCOMPARE(paperIds(*paper), (QList<QPageSize::PageSizeId>{QPageSize::Letter, QPageSize::A4}));
+    QCOMPARE(QApplication::focusWidget(), printers);
+    QCoreApplication::processEvents();
+    QCOMPARE(previewPaints.paints, 0);
+
+    // Losing the selected printer is a change the preview shows.
+    dialog.updatePrinters({namedPrinters({"Annex"}), "Annex"});
+    QTRY_VERIFY(previewPaints.paints > 0);
+}
+
+void TstPrintDialog::removedSelectedPrinterSwitchesLikeAManualChoice()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(),
+                       namedPrinters({"Office", "Home", "Lab"}));
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    QVERIFY(printers && paper && toFile && system && print);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    toFile->setChecked(false);
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Office")));
+    QCOMPARE(paperIds(*paper), QList<QPageSize::PageSizeId>{QPageSize::A4});
+    QTRY_VERIFY(print->isEnabled());
+
+    // To the default printer, with its paper sizes.
+    dialog.updatePrinters({namedPrinters({"Lab", "Home"}), "Home"});
+    QCOMPARE(listedPrinters(*printers), (QStringList{"Home", "Lab"}));
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
+    QCOMPARE(paperIds(*paper), (QList<QPageSize::PageSizeId>{QPageSize::Letter, QPageSize::A4}));
+    QTRY_VERIFY(print->isEnabled());
+
+    // To the first printer left when the default printer is not among them.
+    dialog.updatePrinters({namedPrinters({"Lab", "Annex"}), "Home"});
+    QCOMPARE(listedPrinters(*printers), (QStringList{"Lab", "Annex"}));
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Lab"));
+    QCOMPARE(paperIds(*paper), (QList<QPageSize::PageSizeId>{QPageSize::Legal, QPageSize::A4}));
+    QTRY_VERIFY(print->isEnabled());
+    QVERIFY(!toFile->isChecked());
+
+    // To Print to file when none is left, with the paper kept.
+    dialog.updatePrinters({});
+    QCOMPARE(printers->count(), 1);
+    QCOMPARE(printers->itemText(0), QStringLiteral("No printers available"));
+    QVERIFY(toFile->isChecked());
+    QVERIFY(!toFile->isEnabled());
+    QVERIFY(!printers->isEnabled());
+    QVERIFY(!system->isEnabled());
+    QVERIFY(paper->count() >= 9);
+    QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::A4);
+    QTRY_VERIFY(print->isEnabled());
+    QCOMPARE(printer.outputFormat(), QPrinter::PdfFormat);
+
+    // A printer found later becomes available while Print to file stays selected.
+    dialog.updatePrinters({namedPrinters({"Office"}), QString()});
+    QCOMPARE(listedPrinters(*printers), QStringList{"Office"});
+    QVERIFY(toFile->isChecked());
+    QVERIFY(toFile->isEnabled());
+    QVERIFY(!printers->isEnabled());
+    QVERIFY(system->isEnabled());
+    QVERIFY(paper->count() >= 9);
+    toFile->setChecked(false);
+    QCOMPARE(paperIds(*paper), QList<QPageSize::PageSizeId>{QPageSize::A4});
+}
+
+void TstPrintDialog::foundPrintersKeepTheDialogSize()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(), namedPrinters({"Office"}));
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *settings = dialog.findChild<QScrollArea *>("printSettingsScroll");
+    auto *layout = dialog.findChild<QComboBox *>("printPageLayout");
+    QVERIFY(printers && settings && layout);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QCoreApplication::processEvents();
+    const QSize size = dialog.size();
+    const int column = settings->width();
+    const int content = settings->widget()->width();
+    const int combo = printers->width();
+
+    const QString wide = QStringLiteral("Second floor colour laser printer beside the stairs");
+    QVERIFY(printers->fontMetrics().horizontalAdvance(wide) > combo);
+    dialog.updatePrinters({namedPrinters({wide}), wide});
+    QCOMPARE(printers->currentData().toString(), wide);
+    // A theme change measures every control again.
+    dialog.setStyleSheet(QStringLiteral("QComboBox {}"));
+    QCoreApplication::processEvents();
+    // Repeat page widens the settings column for its own controls only.
+    layout->setCurrentIndex(layout->findData(static_cast<int>(printing::PageLayoutMode::Repeat)));
+    layout->setCurrentIndex(layout->findData(static_cast<int>(printing::PageLayoutMode::Single)));
+    QCoreApplication::processEvents();
+    QCOMPARE(dialog.size(), size);
+    QCOMPARE(settings->width(), column);
+    QCOMPARE(settings->widget()->width(), content);
+    QCOMPARE(printers->width(), combo);
 }
 
 QTEST_MAIN(TstPrintDialog)

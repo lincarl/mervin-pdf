@@ -2,6 +2,7 @@
 
 #include "print/PrintLayout.h"
 #include "print/PrintPreferences.h"
+#include "print/PrinterSearch.h"
 
 #include <QDialog>
 #include <QHash>
@@ -61,7 +62,14 @@ public:
                 int rotation, QPageLayout::Orientation initialOrientation, int currentPage,
                 const QString &suggestedFileName, QWidget *parent = nullptr,
                 PaperQuery paperQuery = {},
-                std::optional<QList<QPrinterInfo>> printers = std::nullopt);
+                std::optional<mervin::printing::Printers> printers = std::nullopt);
+
+    // Applies a newer search to the open dialog. Added printers join the list and
+    // removed ones leave it, without changing the selection or the dialog's size.
+    // When the selected printer is gone, it switches to the default printer, the
+    // first one left, or Print to file, as choosing it by hand would. A list with no
+    // changes changes nothing.
+    void updatePrinters(const mervin::printing::PrinterList &list);
 
     // Each search can wait for network discovery. On Linux it runs on another thread,
     // so a caller can construct its QPrinter in the meantime. Elsewhere, and when no
@@ -86,6 +94,8 @@ private:
     void accept() override;
     QList<int> resolvePages(QString *error) const;
     QPrinterInfo printerInfo(const QString &name) const;
+    static QString printerLabel(const mervin::printing::Printer &printer);
+    void showNoPrinters();
     QPageSize selectedPrinterDefaultPageSize();
     const PaperCapabilities &selectedPaperCapabilities();
     void refreshPaperSizes(const QPageSize &preferred);
@@ -161,4 +171,5 @@ private:
     QPushButton *previousButton_ = nullptr;
     QPushButton *nextButton_ = nullptr;
     QPushButton *printButton_ = nullptr;
+    QPushButton *systemButton_ = nullptr;
 };

@@ -483,8 +483,13 @@ set_tests_properties(tst_document_workflow PROPERTIES
     ENVIRONMENT_MODIFICATION "${_mervin_test_env}"
     SKIP_REGULAR_EXPRESSION "${_mervin_skip_regex}")
 
-# Print dialog checks exercise worker-rendered previews and the actual PDF output path.
-foreach(_t tst_print_dialog tst_print_output tst_window_placement)
+# Print checks exercise worker-rendered previews and the actual PDF output path. Only
+# Linux searches for printers on another thread, so only Linux tests that search.
+set(_mervin_print_tests tst_print_dialog tst_print_output tst_window_placement)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND _mervin_print_tests tst_printer_search)
+endif()
+foreach(_t IN LISTS _mervin_print_tests)
     qt_add_executable(${_t} ${_t}.cpp)
     target_link_libraries(${_t} PRIVATE mervin_app Qt6::Test)
     set_target_properties(${_t} PROPERTIES WIN32_EXECUTABLE OFF)

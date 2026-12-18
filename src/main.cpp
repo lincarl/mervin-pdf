@@ -23,6 +23,7 @@
 #include "ocr/OcrLanguageMapping.h"
 #include "ocr/OcrProvisioner.h"
 #include "ocr/TessdataManager.h"
+#include "print/PrinterSearch.h"
 #include "ui/Icons.h"
 #include "ui/MainWindow.h"
 #include "mervin_version.h"
@@ -383,6 +384,19 @@ int runUi(QApplication &app, const CliOptions &cli, const QStringList &cliPaths,
         wm.restoreSession(restored);
     else
         restored({});
+
+#ifdef Q_OS_LINUX
+    // Print then opens with the printers found ahead of it. Only CUPS lets a search
+    // run on another thread while the GUI thread uses its own printers: Qt's Windows
+    // printers share a list without a lock. The first search loads Qt's print plugin
+    // on this thread, which takes a few milliseconds, so like the update check it
+    // waits until the first document has normally been shown. Print searches as before
+    // until then.
+    QTimer::singleShot(2500, &wm, [&wm] {
+        wm.searchPrinters(std::make_unique<mervin::printing::PrinterSearch>(
+            mervin::printing::PrinterSearch::system()));
+    });
+#endif
 
     // The first-run picker applies its language live, so no restart is needed.
     // Start once the main window can paint and stop with this process.

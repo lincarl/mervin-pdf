@@ -9,6 +9,7 @@
 #include "io/JobContext.h"
 #include "print/PageRange.h"
 #include "print/PrintLayout.h"
+#include "print/PrinterSearch.h"
 #include "render/Document.h"
 #include "render/MeasureContent.h"
 #include "render/MeasureMath.h"
@@ -2401,14 +2402,26 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         return;
     Document *document = request->prepared ? request->prepared->document.get()
                                            : tab->viewer()->document();
-    auto search = PrintDialog::findPrinters();
-    auto printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
-    QList<QPrinterInfo> printers = search.get();
+    mervin::printing::PrinterSearch *search = wm_ ? wm_->printerSearch() : nullptr;
+    std::unique_ptr<QPrinter> printer;
+    mervin::printing::Printers printers;
+    if (search) {
+        auto ready = search->forDialog();
+        printer = std::move(ready.printer);
+        printers = std::move(ready.list.printers);
+    } else {
+        auto found = PrintDialog::findPrinters();
+        printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
+        printers = mervin::printing::printersFrom(found.get());
+    }
     if (printer->outputFormat() == QPrinter::NativeFormat) {
         const auto info = std::ranges::find(printers, printer->printerName(),
-                                            &QPrinterInfo::printerName);
-        const QPageSize defaultSize =
-            (info != printers.cend() ? *info : QPrinterInfo(*printer)).defaultPageSize();
+                                            &mervin::printing::Printer::name);
+        QPrinterInfo selected = info != printers.cend() ? info->info : QPrinterInfo(*printer);
+        // A default printer added since the last search joins the list it opens with.
+        if (search && info == printers.cend() && !selected.isNull())
+            printers.append({selected.printerName(), selected.description(), selected});
+        const QPageSize defaultSize = selected.defaultPageSize();
         if (defaultSize.isValid())
             printer->setPageSize(defaultSize);
     }
@@ -2416,6 +2429,10 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     const QPointer<PrintDialog> dialog(new PrintDialog(
         printer.get(), engine_, document, request->rotation, request->orientation,
         request->currentPage + 1, request->baseName, this, {}, std::move(printers)));
+    if (search) {
+        connect(search, &mervin::printing::PrinterSearch::found, dialog.data(),
+                &PrintDialog::updatePrinters);
+    }
     if (wm_) {
         if (const auto saved = wm_->printPreferences(request->sourceKey))
             dialog->restorePreferences(*saved);

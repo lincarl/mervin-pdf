@@ -356,6 +356,8 @@ add_library(mervin_app STATIC
     src/dialogs/PrintDialog.h
     src/print/PrintPreviewWidget.cpp
     src/print/PrintPreviewWidget.h
+    src/print/PrinterSearch.cpp
+    src/print/PrinterSearch.h
     src/dialogs/SettingsDialog.cpp
     src/dialogs/SettingsDialog.h
     src/dialogs/SecurityDialog.cpp

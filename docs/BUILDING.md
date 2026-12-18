@@ -606,7 +606,9 @@ displays them.
   paint of the Print dialog. `print_preview_ms` measures the additional time
   until the first preview image finishes painting. `print_total_ms` covers both
   steps from Ctrl+P. The dialog's printer search is included, and on Linux
-  with no default printer it runs alongside Qt's own search.
+  with no default printer it runs alongside Qt's own search. Linux searches for
+  printers ahead of Print only from 2.5 s after startup, after this measurement,
+  so the benchmark does not show how quickly a later Print opens.
 - `print_redraw_ms` measures changing Colour to Black and white until the new
   preview finishes painting. This mode requires a fresh render without edge
   smoothing to preserve thin lines. The first settings change after a 100 ms

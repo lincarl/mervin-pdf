@@ -32,9 +32,12 @@
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QStyleOptionComboBox>
+#include <QStylePainter>
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <limits>
 #include <system_error>
 #include <vector>
@@ -66,6 +69,57 @@ QPrinter::DuplexMode nativeDuplex(mervin::printing::DuplexMode mode)
     }
     return QPrinter::DuplexNone;
 }
+
+// Once keepWidth() has run, asks for no more width than it did then, so a longer name
+// found later is shortened here and shown in full in the open list.
+class PrinterCombo : public QComboBox
+{
+public:
+    using QComboBox::QComboBox;
+
+    void keepWidth()
+    {
+        width_ = sizeHint().width();
+        minimumWidth_ = minimumSizeHint().width();
+    }
+
+    QSize sizeHint() const override
+    {
+        QSize size = QComboBox::sizeHint();
+        if (width_ > 0)
+            size.setWidth(qMin(size.width(), width_));
+        return size;
+    }
+
+    QSize minimumSizeHint() const override
+    {
+        QSize size = QComboBox::minimumSizeHint();
+        if (minimumWidth_ > 0)
+            size.setWidth(qMin(size.width(), minimumWidth_));
+        return size;
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QStylePainter painter(this);
+        painter.setPen(palette().color(QPalette::Text));
+        QStyleOptionComboBox option;
+        initStyleOption(&option);
+        painter.drawComplexControl(QStyle::CC_ComboBox, option);
+        const int available = style()->subControlRect(QStyle::CC_ComboBox, &option,
+                                                      QStyle::SC_ComboBoxEditField, this).width();
+        // Styles may inset the text by up to 2 pixels on each side.
+        if (fontMetrics().horizontalAdvance(option.currentText) > available)
+            option.currentText = fontMetrics().elidedText(option.currentText, Qt::ElideRight,
+                                                          available - 4);
+        painter.drawControl(QStyle::CE_ComboBoxLabel, option);
+    }
+
+private:
+    int width_ = 0;
+    int minimumWidth_ = 0;
+};
 } // namespace
 
 QPageSize PrintDialog::PaperCapabilities::acceptedPaper(const QPageSize &paper) const
@@ -97,7 +151,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                          mervin::Document *document, int rotation,
                          QPageLayout::Orientation initialOrientation, int currentPage,
                          const QString &suggestedFileName, QWidget *parent, PaperQuery paperQuery,
-                         std::optional<QList<QPrinterInfo>> available)
+                         std::optional<mervin::printing::Printers> available)
     : QDialog(parent)
     , printer_(printer)
     , pageCount_(document ? document->pageCount() : 0)
@@ -136,29 +190,25 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
 
     auto *printerBox = new QGroupBox(tr("Printer"), settings);
     auto *printerForm = new QFormLayout(printerBox);
-    printerCombo_ = new QComboBox(printerBox);
+    auto *printerCombo = new PrinterCombo(printerBox);
+    printerCombo_ = printerCombo;
     printerCombo_->setObjectName(QStringLiteral("printPrinter"));
     // Include full printer names when calculating the settings column's width.
     printerCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    const QList<QPrinterInfo> printers = available ? *std::move(available)
-                                                   : QPrinterInfo::availablePrinters();
-    for (const QPrinterInfo &info : printers)
-        printers_.insert(info.printerName(), info);
+    const mervin::printing::Printers printers = available
+        ? *std::move(available) : mervin::printing::printersFrom(QPrinterInfo::availablePrinters());
+    for (const mervin::printing::Printer &found : printers)
+        printers_.insert(found.name, found.info);
     const QString currentName = printer_->printerName().isEmpty()
                                     ? QPrinterInfo::defaultPrinterName()
                                     : printer_->printerName();
-    for (const QPrinterInfo &info : printers) {
-        QString label = info.printerName();
-        if (!info.description().isEmpty() && info.description() != info.printerName()) {
-            //: A printer in the list: %1 is its name, %2 its description.
-            label = tr("%1 (%2)").arg(info.printerName(), info.description());
-        }
-        printerCombo_->addItem(label, info.printerName());
-        if (info.printerName() == currentName)
+    for (const mervin::printing::Printer &found : printers) {
+        printerCombo_->addItem(printerLabel(found), found.name);
+        if (found.name == currentName)
             printerCombo_->setCurrentIndex(printerCombo_->count() - 1);
     }
     if (printers.isEmpty())
-        printerCombo_->addItem(tr("No printers available"));
+        showNoPrinters();
     //: Label of the printer list.
     printerForm->addRow(tr("Name:"), printerCombo_);
 
@@ -472,7 +522,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     previewColumn->addLayout(previewFooter);
 
     auto *buttons = new QHBoxLayout;
-    auto *systemButton = new QPushButton(tr("Print using system dialogue…"), this);
+    auto *systemButton = systemButton_ = new QPushButton(tr("Print using system dialogue…"), this);
     buttons->addWidget(systemButton);
     buttons->addStretch();
     auto *cancelButton = new QPushButton(tr("Cancel"), this);
@@ -587,10 +637,103 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     const QRect screenArea = screen() ? screen()->availableGeometry() : QRect(0, 0, 1280, 900);
     resize(qMin(1180, screenArea.width() - 60), qMin(800, screenArea.height() - 80));
     updatePageLayoutControls();
+    // The settings column has its width now. Printers found later must not widen it.
+    printerCombo->keepWidth();
     refreshPaperSizes(currentSize);
     refreshPreview();
     // Wrapped selection captions must not push navigation over the preview.
     mervin::followLayoutMinimum(*this, QSize(800, 480));
+}
+
+QString PrintDialog::printerLabel(const mervin::printing::Printer &printer)
+{
+    if (printer.description.isEmpty() || printer.description == printer.name)
+        return printer.name;
+    //: A printer in the list: %1 is its name, %2 its description.
+    return tr("%1 (%2)").arg(printer.name, printer.description);
+}
+
+void PrintDialog::showNoPrinters()
+{
+    printerCombo_->addItem(tr("No printers available"));
+}
+
+void PrintDialog::updatePrinters(const mervin::printing::PrinterList &list)
+{
+    const mervin::printing::Printers &printers = list.printers;
+    const auto listed = [&printers](const QString &name) {
+        return std::ranges::any_of(printers, [&name](const auto &found) { return found.name == name; });
+    };
+    // The placeholder for no printers is the only item without a printer name.
+    const bool hadPrinters = !printerCombo_->itemData(0).toString().isEmpty();
+    bool same = hadPrinters ? printerCombo_->count() == printers.size() : printers.isEmpty();
+    for (qsizetype i = 0; same && hadPrinters && i < printers.size(); ++i) {
+        same = printerCombo_->itemData(int(i)).toString() == printers.at(i).name
+               && printerCombo_->itemText(int(i)) == printerLabel(printers.at(i));
+    }
+    if (same)
+        return;
+
+    const QString selected = hadPrinters ? printerCombo_->currentData().toString() : QString();
+    {
+        // Removing an item before the selected one moves the selection's index.
+        const QSignalBlocker blocker(printerCombo_);
+        for (int i = printerCombo_->count() - 1; i >= 0; --i) {
+            const QString name = printerCombo_->itemData(i).toString();
+            if (name.isEmpty() ? !printers.isEmpty() : !listed(name) && name != selected) {
+                printerCombo_->removeItem(i);
+                printers_.remove(name);
+                paperCapabilities_.remove(name);
+            }
+        }
+        int previous = -1;
+        for (const mervin::printing::Printer &found : printers) {
+            int index = printerCombo_->findData(found.name);
+            if (index < 0) {
+                index = previous + 1;
+                printerCombo_->insertItem(index, printerLabel(found), found.name);
+            } else if (printerCombo_->itemText(index) != printerLabel(found)) {
+                printerCombo_->setItemText(index, printerLabel(found));
+            }
+            printers_.insert(found.name, found.info);
+            previous = index;
+        }
+    }
+
+    if (printers.isEmpty()) {
+        {
+            const QSignalBlocker blocker(printerCombo_);
+            printerCombo_->clear();
+            printers_.clear();
+            showNoPrinters();
+        }
+        printToFile_->setChecked(true);
+        printToFile_->setEnabled(false);
+        systemButton_->setEnabled(false);
+        return;
+    }
+    printToFile_->setEnabled(true);
+    systemButton_->setEnabled(true);
+    if (hadPrinters && listed(selected))
+        return;
+
+    const QString replacement = listed(list.defaultName) ? list.defaultName : printers.first().name;
+    const int index = printerCombo_->findData(replacement);
+    if (printToFile_->isChecked()) {
+        // Print to file stays selected. Only a later native handoff uses the printer.
+        const QSignalBlocker blocker(printerCombo_);
+        printerCombo_->setCurrentIndex(index);
+        printerSelectionChanged_ = true;
+    } else {
+        printerCombo_->setCurrentIndex(index);
+    }
+    if (hadPrinters) {
+        const QSignalBlocker blocker(printerCombo_);
+        const int gone = printerCombo_->findData(selected);
+        printerCombo_->removeItem(gone);
+        printers_.remove(selected);
+        paperCapabilities_.remove(selected);
+    }
 }
 
 // Wait for the native frame and settings viewport before measuring their height.
