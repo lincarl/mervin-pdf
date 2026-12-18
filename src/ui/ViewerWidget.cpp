@@ -39,6 +39,7 @@
 #include <QPolygonF>
 #include <QResizeEvent>
 #include <QRubberBand>
+#include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QSet>
@@ -614,6 +615,7 @@ void ViewerWidget::relayout()
     if (toolMode_ == ToolMode::FillForms)
         syncFormEditors(); // re-anchor editors after a zoom / rotation / page-mode change
     viewport()->update();
+    scheduleVisibleRenders();
 }
 
 void ViewerWidget::updateScrollBars()
@@ -874,7 +876,8 @@ void ViewerWidget::setZoomEaseProgressForTest(double t)
 
 void ViewerWidget::ensureRendered(int pageNo, const QRect &neededCanvas)
 {
-    requestPageData(pageNo);
+    // After the submit, so the render usually reaches the document lock first.
+    const auto pageData = qScopeGuard([this, pageNo] { requestPageData(pageNo); });
     const QRect pr = layout_.pageRect(pageNo);
     if (!pr.isValid() || renderFailures_.contains(pageNo))
         return;
@@ -920,6 +923,29 @@ void ViewerWidget::ensureRendered(int pageNo, const QRect &neededCanvas)
     }
     pending_[pageNo] = PendingRender{req.token, region};
     engine_->submit(req);
+}
+
+void ViewerWidget::scheduleVisibleRenders()
+{
+    if (visibleRendersQueued_)
+        return;
+    visibleRendersQueued_ = true;
+    QMetaObject::invokeMethod(this, [this] {
+        visibleRendersQueued_ = false;
+        if (!doc_ || !isVisible() || viewport()->size().isEmpty())
+            return;
+        const QRect vpCanvas(contentOffset(), viewport()->size());
+        for (int pageNo : layout_.pagesInViewport(vpCanvas)) {
+            const QRect pageCanvas = layout_.pageRect(pageNo);
+            if (!pageCanvas.isValid())
+                continue;
+            // As paintEvent: a page it would draw sharp requests nothing, not even page data.
+            const QRect needed = pageCanvas.intersected(vpCanvas);
+            const PageCache::Entry *e = cache_.get(pageNo);
+            if (zoomEase_.active() || !e || !e->covered.contains(needed))
+                ensureRendered(pageNo, needed);
+        }
+    }, Qt::QueuedConnection);
 }
 
 void ViewerWidget::onResultReady(const mervin::RenderResult &result)
@@ -1210,6 +1236,7 @@ void ViewerWidget::resizeEvent(QResizeEvent *event)
         syncAnnotPopup();
     if (propertiesPopup_ && propertiesPopup_->isVisible())
         syncPropertiesPopup();
+    scheduleVisibleRenders();
 }
 
 void ViewerWidget::showEvent(QShowEvent *event)
@@ -1244,6 +1271,7 @@ void ViewerWidget::showEvent(QShowEvent *event)
     if (toolMode_ == ToolMode::FillForms)
         syncFormEditors(); // build editors now the viewport finally has a real size
     viewport()->update();
+    scheduleVisibleRenders();
     restoring_ = wasRestoring;
 }
 
@@ -1337,6 +1365,7 @@ void ViewerWidget::scrollContentsBy(int, int)
         syncPropertiesPopup(); // keep the open properties popup anchored
     clearLinkToolTip();
     viewport()->update();
+    scheduleVisibleRenders();
 }
 
 void ViewerWidget::keyPressEvent(QKeyEvent *event)
@@ -1752,6 +1781,7 @@ void ViewerWidget::goToPage(int pageNo)
     if (propertiesPopup_ && propertiesPopup_->isVisible())
         syncPropertiesPopup();
     viewport()->update();
+    scheduleVisibleRenders();
 }
 
 // Next / Previous move by whatever unit is on screen. In Scroll::Single that is a
@@ -1837,6 +1867,7 @@ void ViewerWidget::applyPendingRestore()
     }
     emit pageChanged(currentPage_ + 1, pageCount());
     viewport()->update();
+    scheduleVisibleRenders();
 
     restoring_ = wasRestoring;
 }

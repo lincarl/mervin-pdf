@@ -514,6 +514,9 @@ private:
     // visible region). Small pages render whole; pages whose full bitmap exceeds
     // the tiling budget render only the visible band (deep-zoom clipping).
     void ensureRendered(int pageNo, const QRect &neededCanvas);
+    // Requests the visible pages' renders from a queued call, which runs before the
+    // low-priority update request, so rendering starts without waiting for the paint.
+    void scheduleVisibleRenders();
     // Shows a completed failure for a visible page, never a pending render.
     void updateRenderFailureNotice();
     // Lowers the document zoom enough to retry the rejected raster safely.
@@ -750,6 +753,7 @@ private:
     // decide the current page from the scroll position and emit its own
     // pageChanged before goToPage emits the page actually asked for.
     bool navigating_ = false;
+    bool visibleRendersQueued_ = false;
     int pendingPage_ = 0;
     double pendingFracX_ = 0.0;
     double pendingFracY_ = 0.0;
