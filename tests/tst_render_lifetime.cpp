@@ -558,9 +558,11 @@ private slots:
         job::State tab;
         QString error = QStringLiteral("unset");
         std::unique_ptr<Document> doc;
-        std::thread worker([&tab, &error, &doc, opener = engine->opener(), path] {
+        std::atomic<bool> finished{false};
+        std::thread worker([&tab, &error, &doc, &finished, opener = engine->opener(), path] {
             const job::Scope scope(tab);
             doc = opener->open(path, QString(), &error);
+            finished.store(true);
         });
         const auto finishWorker = qScopeGuard([&worker] {
             job::testing::release();
@@ -569,6 +571,7 @@ private slots:
         });
         QTRY_VERIFY_WITH_TIMEOUT(tab.snapshot().ticks > 0, 10000);
         tab.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.load(), 10000);
         worker.join();
         QVERIFY(!doc);
         QCOMPARE(error, job::notRunError());
