@@ -995,9 +995,9 @@ QString PrintDialog::printerGoneNotice(const QString &name) const
         name, Qt::ElideMiddle, preview_->minimumWidth() - 40);
     //: Says that a printer no longer exists, for example because it was removed or
     //: left the network. %1 is the printer's name. Shown in the print preview area
-    //: after Print found it gone, when the dialog has already selected another printer,
-    //: or Print to file when none is left. Also shown in a message after a print job
-    //: found it gone, when nothing was printed.
+    //: after Print or the system dialogue button found it gone, when the dialog has
+    //: already selected another printer, or Print to file when none is left. Also
+    //: shown in a message after a print job found it gone, when nothing was printed.
     return tr("The printer %1 is no longer available.")
         .arg(QChar(0x2068) + shown + QChar(0x2069));
 }
