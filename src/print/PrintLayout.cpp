@@ -211,16 +211,20 @@ QImage convertColour(const QImage &source, ColourMode mode)
         const int value = qGray(red, green, blue);
         return uchar(mode == ColourMode::BlackAndWhite ? (value < 128 ? 0 : 255) : value);
     };
+    uchar *const outputBits = result.bits();
+    const qsizetype outputStride = result.bytesPerLine();
+    const uchar *const inputBits = pixels.constBits();
+    const qsizetype inputStride = pixels.bytesPerLine();
     const auto convertRows = [&](int first, int last) {
         for (int y = first; y < last; ++y) {
-            auto *output = result.scanLine(y);
+            uchar *output = outputBits + y * outputStride;
             if (rgb) {
-                const uchar *input = pixels.constScanLine(y);
+                const uchar *input = inputBits + y * inputStride;
                 for (int x = 0; x < pixels.width(); ++x, input += 3)
                     output[x] = gray(input[0], input[1], input[2]);
                 continue;
             }
-            const auto *input = reinterpret_cast<const QRgb *>(pixels.constScanLine(y));
+            const auto *input = reinterpret_cast<const QRgb *>(inputBits + y * inputStride);
             for (int x = 0; x < pixels.width(); ++x) {
                 const QRgb pixel = input[x];
                 const int alpha = qAlpha(pixel);
