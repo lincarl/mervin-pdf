@@ -1845,9 +1845,16 @@ one, or, when none is left, names the gone printer in the same way. While either
 is handled, including the file picker and Qt's password dialog for the print server,
 which choosing a printer can open, a search that finishes waits and applies only if the
 dialog stays open. The native print dialog opens after the dialog has closed, so no
-search reaches it. Leaving Print to file switches the QPrinter to the selected printer
-directly, as Qt would otherwise look for a printer itself, which without a default
-printer is a full search.
+search reaches it.
+
+The QPrinter changes printer only by name. Leaving PDF output in any other way makes Qt
+look for a printer itself, which without a default printer is a full search, so the
+dialog never does that. Qt asks the print server each time it is asked for a printer it
+cannot switch to, which for a queue that is gone takes about 220 ms and longer when the
+server does not answer. The dialog therefore asks Qt about such a printer once, and not
+again until the selection changes, saved choices are restored or a search delivers a
+list. Meanwhile the preview stays on the QPrinter's previous printer or on PDF output,
+and Print treats the printer as gone without asking again.
 
 A queue removed after the dialog switched to it is found by the print job. On Linux the
 job asks the print server about the queue before it submits anything, on its worker

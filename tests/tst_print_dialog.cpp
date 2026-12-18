@@ -288,6 +288,7 @@ private slots:
     void dialogOpensOnTheListDefault();
     void printRefusesAPrinterTheQPrinterIsNotOn();
     void printSkipsEveryGonePrinter();
+    void printerQtCannotSwitchToIsAskedAboutOnce();
     void secondPrintRightAfterASwitchIsIgnored();
     void searchesWaitWhilePrintersAreChosen();
     void systemDialogueOpensOnTheReplacementPrinter();
@@ -2133,6 +2134,61 @@ void TstPrintDialog::printSkipsEveryGonePrinter()
     QVERIFY(preview->message().contains(QStringLiteral("Home")));
 }
 
+// Qt asks the print server each time the QPrinter is to go to a printer it cannot
+// switch to, which for a queue that is gone takes a fifth of a second or more. Once is
+// enough until the selection changes or a search delivers a list, and Print then treats
+// the printer as gone without asking again.
+void TstPrintDialog::printerQtCannotSwitchToIsAskedAboutOnce()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    QHash<QString, int> switches;
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"),
+                       [](const QPrinter &, const QString &name) { return name == "Office"; },
+                       [&switches](QPrinter &, const QString &name) { ++switches[name]; });
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    auto *copies = dialog.findChild<QSpinBox *>("printCopies");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    auto *preview = dialog.findChild<PrintPreviewWidget *>();
+    QVERIFY(printers && toFile && copies && print && preview);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    toFile->setChecked(false);
+    // Changes within the preview's 100 ms pause refresh once it ends.
+    const auto settle = [&] {
+        QTest::qWait(200);
+        QTRY_VERIFY(preview->isReady() && print->isEnabled());
+    };
+    const auto changeCopies = [&] {
+        copies->setValue(copies->value() + 1);
+        settle();
+    };
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    settle();
+    QCOMPARE(switches.value(QStringLiteral("Home")), 1);
+    changeCopies();
+    QCOMPARE(switches.value(QStringLiteral("Home")), 1);
+
+    // Choosing it again asks once more, as does a search's list.
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Office")));
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    settle();
+    QCOMPARE(switches.value(QStringLiteral("Home")), 2);
+    dialog.updatePrinters(listOf({"Office", "Home"}, "Office"));
+    changeCopies();
+    QCOMPARE(switches.value(QStringLiteral("Home")), 3);
+
+    print->click();
+    QCOMPARE(switches.value(QStringLiteral("Home")), 3);
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+    QVERIFY(preview->message().contains(QStringLiteral("Home")));
+}
+
 // A double-click on Print, or Enter twice, must not print on the replacement before
 // the notice about the gone printer can be read.
 void TstPrintDialog::secondPrintRightAfterASwitchIsIgnored()
@@ -2178,11 +2234,12 @@ void TstPrintDialog::searchesWaitWhilePrintersAreChosen()
         QPrinter printer;
         configurePrinter(printer);
         PrintDialog *self = nullptr;
+        bool pressed = false;
         bool delivered = false;
         PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
             "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"),
-            [&self, &delivered](const QPrinter &, const QString &name) {
-                if (self && !std::exchange(delivered, true))
+            [&self, &pressed, &delivered](const QPrinter &, const QString &name) {
+                if (self && pressed && !std::exchange(delivered, true))
                     self->updatePrinters({namedPrinters({"Home"}), "Home"});
                 return name == "Office";
             });
@@ -2196,6 +2253,7 @@ void TstPrintDialog::searchesWaitWhilePrintersAreChosen()
         QVERIFY(QTest::qWaitForWindowExposed(&dialog));
         toFile->setChecked(false);
         QTRY_VERIFY(print->isEnabled());
+        pressed = true;
         (systemDialogue ? system : print)->click();
         QVERIFY(delivered);
         QCOMPARE(dialog.result(), int(QDialog::Accepted));

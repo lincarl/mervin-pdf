@@ -155,7 +155,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                          QPageLayout::Orientation initialOrientation, int currentPage,
                          const QString &suggestedFileName, QWidget *parent, PaperQuery paperQuery,
                          std::optional<mervin::printing::PrinterList> available,
-                         PrinterCheck printerCheck)
+                         PrinterCheck printerCheck, PrinterSwitch printerSwitch)
     : QDialog(parent)
     , printer_(printer)
     , pageCount_(document ? document->pageCount() : 0)
@@ -164,6 +164,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     , initialOrientation_(initialOrientation)
     , paperQuery_(std::move(paperQuery))
     , printerCheck_(std::move(printerCheck))
+    , printerSwitch_(std::move(printerSwitch))
 {
     //: Dialog title.
     setWindowTitle(tr("Print"));
@@ -550,8 +551,11 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
             return;
         }
         // Live preview changes the supplied printer. Restore the saved baseline
-        // before native handoff, or the constructor defaults for an unsaved file.
-        printer_->setOutputFileName(QString());
+        // before native handoff, or the constructor defaults for an unsaved file. On a
+        // PDF QPrinter, which only tests let through, clearing the file name would make
+        // Qt look for a printer itself.
+        if (printer_->outputFormat() == QPrinter::NativeFormat)
+            printer_->setOutputFileName(QString());
         printer_->setPageLayout(nativeSettings_.layout);
         if (printerSelectionChanged_) {
             const QPageSize defaultSize = selectedPrinterDefaultPageSize();
@@ -584,6 +588,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
         // QPrinter can carry the previous device's paper size across setPrinterName().
         // Select the driver's default before any refresh applies the dialog's options.
         printerSelectionChanged_ = true;
+        unswitchable_.clear();
         const QPageSize defaultSize = selectedPrinterDefaultPageSize();
         refreshPaperSizes(defaultSize.isValid() ? defaultSize
             : paperSizeCombo_->currentData().value<QPageSize>());
@@ -673,6 +678,7 @@ void PrintDialog::updatePrinters(const mervin::printing::PrinterList &list)
         deferred_ = list;
         return;
     }
+    unswitchable_.clear();
     const std::optional<Opening> opening = std::exchange(opening_, std::nullopt);
     const bool untouched = opening && preferences() == opening->shown;
     const bool hadPrinters = !printerCombo_->itemData(0).toString().isEmpty();
@@ -878,8 +884,7 @@ bool PrintDialog::useSelectedPrinter(QString *gone)
 {
     for (;;) {
         const QString name = printerCombo_->currentData().toString();
-        printer_->setPrinterName(name);
-        if (onPrinter(name))
+        if (switchPrinter(name))
             return true;
         if (name.isEmpty())
             return false;
@@ -887,6 +892,24 @@ bool PrintDialog::useSelectedPrinter(QString *gone)
             *gone = name;
         replaceSelectedPrinter(name);
     }
+}
+
+// Asks Qt to put the QPrinter on `name`, unless it already could not since the selection
+// last changed or a search last delivered a list. Qt looks up a printer it cannot
+// switch to with the print server each time, which for a queue that is gone can take
+// a fifth of a second and longer when the server does not answer.
+bool PrintDialog::switchPrinter(const QString &name)
+{
+    if (name.isEmpty() || name != unswitchable_) {
+        if (printerSwitch_)
+            printerSwitch_(*printer_, name);
+        else
+            printer_->setPrinterName(name);
+    }
+    if (onPrinter(name))
+        return true;
+    unswitchable_ = name;
+    return false;
 }
 
 // Shows the notice for `name` in place of the preview until the next change or Print.
@@ -1008,6 +1031,7 @@ void PrintDialog::restorePreferences(const mervin::printing::Preferences &saved)
     for (QObject *control : controls)
         blockers.emplace_back(control);
 
+    unswitchable_.clear();
     const int printerIndex = printerCombo_->findData(saved.printerName);
     const bool printerMissing = printerIndex < 0 && !saved.printerName.isEmpty();
     if (printerIndex >= 0 && printerIndex != printerCombo_->currentIndex()) {
@@ -1291,23 +1315,21 @@ bool PrintDialog::applyPrinterSettings(QString *error)
 {
     // Device changes reset driver properties, so apply every explicit option afterwards.
     const bool toFile = printToFile_->isChecked();
-    const QPrinter::OutputFormat format = toFile ? QPrinter::PdfFormat : QPrinter::NativeFormat;
     const QString name = printerCombo_->currentData().toString();
-    if (printer_->outputFormat() != format) {
-        // Leaving PDF output without a printer makes Qt find one itself, which without a
-        // default printer is a full search, so switch to the selected printer first.
-        if (!toFile && !name.isEmpty())
-            printer_->setPrinterName(name);
-        printer_->setOutputFileName(QString());
-        printer_->setOutputFormat(format);
-    }
-    if (!toFile) {
+    if (toFile) {
+        if (printer_->outputFormat() != QPrinter::PdfFormat) {
+            printer_->setOutputFileName(QString());
+            printer_->setOutputFormat(QPrinter::PdfFormat);
+        }
+    } else {
         if (name.isEmpty()) {
             *error = tr("Choose a printer or print to a PDF file.");
             return false;
         }
-        if (printer_->printerName() != name)
-            printer_->setPrinterName(name);
+        // Only a printer name switches the QPrinter. Leaving PDF output any other way
+        // makes Qt look for a printer itself, which without a default printer is a full
+        // search. A printer Qt cannot switch to leaves it on PDF output until Print.
+        switchPrinter(name);
     }
     printer_->setFullPage(false);
     QPageSize paper = paperSizeCombo_->currentData().value<QPageSize>();
