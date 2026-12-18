@@ -553,7 +553,8 @@ set_tests_properties(tst_main_menu PROPERTIES
 qt_add_executable(tst_document_suspension tst_document_suspension.cpp Stalls.h)
 target_link_libraries(tst_document_suspension PRIVATE mervin_app Qt6::Test)
 set_target_properties(tst_document_suspension PROPERTIES WIN32_EXECUTABLE OFF)
-target_compile_definitions(tst_document_suspension PRIVATE MERVIN_FIXTURE_PDF="${MERVIN_FIXTURES_DIR}/properties.pdf")
+target_compile_definitions(tst_document_suspension PRIVATE MERVIN_FIXTURE_PDF="${MERVIN_FIXTURES_DIR}/properties.pdf"
+    MERVIN_IMAGES_PDF="${MERVIN_FIXTURES_DIR}/images.pdf")
 add_test(NAME tst_document_suspension COMMAND tst_document_suspension)
 set_tests_properties(tst_document_suspension PROPERTIES
     ENVIRONMENT_MODIFICATION "${_mervin_test_env}"

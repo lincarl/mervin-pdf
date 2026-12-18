@@ -2,21 +2,28 @@
 
 #include "io/Background.h"
 #include "io/JobContext.h"
+#include "io/SourceStamp.h"
 #include "recent/PathKey.h"
 #include "render/MuPdfLocks.h"
 
 #include <mupdf/fitz.h>
+#include <mupdf/pdf.h>
 
 #include <QByteArray>
 #include <QFileInfo>
 #include <QPointer>
+#include <QThread>
 
+#include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace mervin {
 
@@ -43,9 +50,9 @@ struct ContentSearch::Shared
 namespace {
 
 // Extract a page's plain text (lines separated by '\n'). Returns true on
-// success; on a per-page MuPDF error returns false and leaves `out` as-is so
-// the caller can keep scanning the rest of the file.
-bool extractPageText(fz_context *ctx, fz_document *doc, int pageNo, QString &out)
+// success; on a per-page MuPDF error or when `cookie` aborts the page, returns
+// false so the caller can keep scanning the rest of the file.
+bool extractPageText(fz_context *ctx, fz_document *doc, int pageNo, QString &out, fz_cookie *cookie)
 {
     fz_page *page = nullptr;
     fz_stext_page *stext = nullptr;
@@ -56,7 +63,9 @@ bool extractPageText(fz_context *ctx, fz_document *doc, int pageNo, QString &out
         page = fz_load_page(ctx, doc, pageNo);
         fz_stext_options opts;
         std::memset(&opts, 0, sizeof(opts));
-        stext = fz_new_stext_page_from_page(ctx, page, &opts);
+        stext = fz_new_stext_page_from_page_with_cookie(ctx, page, &opts, cookie);
+        if (cookie->abort)
+            fz_throw(ctx, FZ_ERROR_ABORT, "aborted");
         for (fz_stext_block *block = stext->first_block; block; block = block->next) {
             if (block->type != FZ_STEXT_BLOCK_TEXT)
                 continue;
@@ -112,7 +121,329 @@ QString makeSnippet(const QString &text, const QString &query)
     return snippet;
 }
 
+// Opens `utf8` on `ctx`, or returns null when MuPDF cannot read it.
+fz_document *openDocument(fz_context *ctx, const QByteArray &utf8)
+{
+    fz_document *doc = nullptr;
+    fz_var(doc);
+    fz_try(ctx) {
+        doc = fz_open_document(ctx, utf8.constData());
+    }
+    fz_catch(ctx) {
+        doc = nullptr;
+    }
+    return doc;
+}
+
+// The page that the page tree cache numbers first, when it is the leaf reached through
+// the first kid of each /Pages node, as the cache classifies them. Null otherwise.
+pdf_obj *firstKidLeaf(fz_context *ctx, pdf_document *pdf)
+{
+    pdf_obj *node = nullptr;
+    pdf_obj *leaf = nullptr;
+    pdf_mark_list visited;
+    pdf_mark_list_init(ctx, &visited);
+    fz_var(node);
+    fz_var(leaf);
+    fz_try(ctx) {
+        node = pdf_dict_getp(ctx, pdf_trailer(ctx, pdf), "Root/Pages");
+        while (pdf_name_eq(ctx, pdf_dict_get(ctx, node, PDF_NAME(Type)), PDF_NAME(Pages))
+               && !pdf_mark_list_push(ctx, &visited, node))
+            node = pdf_array_get(ctx, pdf_dict_get(ctx, node, PDF_NAME(Kids)), 0);
+        if (pdf_name_eq(ctx, pdf_dict_get(ctx, node, PDF_NAME(Type)), PDF_NAME(Page)))
+            leaf = node;
+    }
+    fz_always(ctx) {
+        pdf_mark_list_free(ctx, &visited);
+    }
+    fz_catch(ctx) {
+        leaf = nullptr;
+    }
+    return leaf;
+}
+
+// Looks up the first page without loading the whole page tree, which takes long in
+// large files and is wasted when that page has the hit. Scan::readPages turns the tree
+// back on after that page. The lookup without the tree trusts each /Pages node's
+// /Count, so the tree stays on unless that lookup finds the page the tree would.
+void skipPageTreeForFirstPage(fz_context *ctx, fz_document *doc)
+{
+    pdf_document *pdf = pdf_specifics(ctx, doc);
+    if (!pdf)
+        return;
+    pdf_set_page_tree_cache(ctx, pdf, 0);
+    bool same = false;
+    fz_var(same);
+    fz_try(ctx) {
+        pdf_obj *found = pdf_lookup_page_obj(ctx, pdf, 0);
+        pdf_obj *first = firstKidLeaf(ctx, pdf);
+        same = found && first
+            && (found == first
+                || (pdf_is_indirect(ctx, found) && pdf_is_indirect(ctx, first)
+                    && pdf_to_num(ctx, found) == pdf_to_num(ctx, first)));
+    }
+    fz_catch(ctx) {
+        same = false;
+    }
+    if (!same)
+        pdf_set_page_tree_cache(ctx, pdf, 1);
+}
+
+int workerCount()
+{
+    return std::clamp(QThread::idealThreadCount(), 1, 4);
+}
+
 } // namespace
+
+// Reads files in order on several threads. A thread that finds no unopened file helps
+// read the pages of one already open, on a document of its own, since a MuPDF document
+// serves one thread at a time. Hits and progress go out in path order, each file once
+// it is complete, so the results match a scan of one file after another.
+struct ContentSearch::Scan
+{
+    using Deliver = std::function<void(std::function<void(ContentSearch *)>)>;
+
+    struct File
+    {
+        QString path;
+        int pages = -1; // until opened; 0 when skipped or unreadable
+        int next = 0;   // the first page nobody has claimed
+        int busy = 0;   // claimed pages still being read, and the opening
+        bool started = false;
+        // Helpers join after the first page missed: reading more pages beside it slows
+        // the first page, which often has the hit.
+        bool firstMissed = false;
+        // The opening thread's key and its stamp from just before the open. A helper
+        // reads pages only when the file still has that stamp after its own open.
+        // Unset when helpers cannot join.
+        QString key;
+        std::optional<SourceStamp> version;
+        int match = std::numeric_limits<int>::max();
+        QString snippet;
+        std::vector<std::pair<int, fz_cookie *>> reading; // pages being read and their cookies
+
+        int end() const { return std::min(pages, match); }
+        bool complete() const { return started && pages >= 0 && busy == 0 && next >= end(); }
+    };
+
+    Scan(std::shared_ptr<Shared> shared, const QStringList &paths, QString query,
+         quint64 generation, Deliver deliver)
+        : shared(std::move(shared)), query(std::move(query)), generation(generation),
+          deliver(std::move(deliver))
+    {
+        files.reserve(paths.size());
+        for (const QString &path : paths)
+            files.push_back(File{path});
+    }
+
+    bool current() const { return shared->generation.load() == generation; }
+
+    // Sends every file that is complete and has no incomplete file before it.
+    void deliverReady()
+    {
+        while (delivered < files.size() && files[delivered].complete()) {
+            const File &file = files[delivered++];
+            if (file.match != std::numeric_limits<int>::max()) {
+                ++matched;
+                deliver([path = file.path, page = file.match + 1, snippet = file.snippet](ContentSearch *search) {
+                    emit search->hit(path, page, snippet);
+                });
+            }
+            deliver([scanned = int(delivered), total = int(files.size())](ContentSearch *search) {
+                emit search->progress(scanned, total);
+            });
+        }
+        if (delivered == files.size())
+            finish(false);
+        changed.notify_all();
+    }
+
+    void finish(bool canceled)
+    {
+        if (std::exchange(finished, true))
+            return;
+        deliver([canceled, matched = matched](ContentSearch *search) {
+            search->running_ = false;
+            emit search->finished(canceled, matched);
+        });
+    }
+
+    // Whether file `index` may still get pages this thread could help with.
+    bool mayNeedHelp(std::size_t index, const std::vector<bool> &visited) const
+    {
+        const File &file = files[index];
+        if (visited[index] || file.complete())
+            return false;
+        if (file.pages < 0)
+            return true;
+        if (!file.version)
+            return false;
+        return file.firstMissed ? file.next < file.end() : file.match != 0 && file.pages > 1;
+    }
+
+    // Claims the next page of `index` worth reading, or returns -1.
+    int claim(std::size_t index, fz_cookie *cookie)
+    {
+        File &file = files[index];
+        if (!current() || file.next >= file.end())
+            return -1;
+        ++file.busy;
+        *cookie = {};
+        file.reading.emplace_back(file.next, cookie);
+        return file.next++;
+    }
+
+    void finishPage(std::size_t index, int page, bool hit, QString snippet)
+    {
+        File &file = files[index];
+        std::erase_if(file.reading, [page](const auto &entry) { return entry.first == page; });
+        if (page == 0 && !hit)
+            file.firstMissed = true;
+        if (hit && page < file.match) {
+            file.match = page;
+            file.snippet = std::move(snippet);
+            // A hit on an earlier page makes the later ones irrelevant.
+            for (const auto &[later, cookie] : file.reading) {
+                if (later > page)
+                    cookie->abort = 1;
+            }
+        }
+        --file.busy;
+        deliverReady();
+    }
+
+    // Reads pages of `index` on `doc` until none is left.
+    void readPages(std::unique_lock<std::mutex> &lock, fz_context *ctx, fz_document *doc,
+                   std::size_t index)
+    {
+        pdf_document *pdf = pdf_specifics(ctx, doc);
+        bool first = true;
+        fz_cookie cookie;
+        for (int page = claim(index, &cookie); page >= 0; page = claim(index, &cookie)) {
+            lock.unlock();
+            QString text;
+            bool hit = false;
+            QString snippet;
+            if (extractPageText(ctx, doc, page, text, &cookie) && text.contains(query, Qt::CaseInsensitive)) {
+                hit = true;
+                snippet = makeSnippet(text, query);
+            }
+            if (std::exchange(first, false) && pdf)
+                pdf_set_page_tree_cache(ctx, pdf, 1);
+            lock.lock();
+            finishPage(index, page, hit, std::move(snippet));
+        }
+    }
+
+    // Opens the next file, or helps with an open one, until no work is left.
+    void work(fz_context *ctx, const std::function<void(testing::Phase, const QString &)> &observer)
+    {
+        std::vector<bool> visited(files.size());
+        std::unique_lock lock(mutex);
+        while (current()) {
+            if (nextFile < files.size()) {
+                const std::size_t index = nextFile++;
+                files[index].started = true;
+                files[index].busy = 1;
+                const QString path = files[index].path;
+                lock.unlock();
+                open(lock, ctx, index, path, observer);
+                continue;
+            }
+            std::size_t index = delivered;
+            for (; index < files.size(); ++index) {
+                const File &file = files[index];
+                if (!visited[index] && file.version && file.firstMissed && file.next < file.end())
+                    break;
+            }
+            if (index == files.size()) {
+                bool wait = false;
+                for (std::size_t i = delivered; i < files.size() && !wait; ++i)
+                    wait = mayNeedHelp(i, visited);
+                if (!wait)
+                    break;
+                changed.wait(lock);
+                continue;
+            }
+            visited[index] = true; // one visit per file: it reads until no page is left
+            const QString path = files[index].path;
+            const QString key = files[index].key;
+            const SourceStamp version = *files[index].version;
+            lock.unlock();
+            // Like the opening thread, skip a file a writer has started on since.
+            fz_document *doc = job::destinationInUse(key) ? nullptr : openDocument(ctx, path.toUtf8());
+            // A file replaced or changed since the opening thread read it could give
+            // different pages. Checked after the open, which fixes the version read.
+            const bool same = doc && sourceStamp(path) == version;
+            lock.lock();
+            if (!doc)
+                continue;
+            if (same)
+                readPages(lock, ctx, doc, index);
+            lock.unlock();
+            fz_drop_document(ctx, doc);
+            lock.lock();
+        }
+    }
+
+    // Opens a file this thread started and reads its pages. Returns with `lock` held.
+    void open(std::unique_lock<std::mutex> &lock, fz_context *ctx, std::size_t index,
+              const QString &path, const std::function<void(testing::Phase, const QString &)> &observer)
+    {
+        // Resolve links on this worker. The query skips known writers without
+        // reserving reads against a writer that starts afterward.
+        const QString key = fileKey(QFileInfo(path));
+        fz_document *doc = nullptr;
+        int pages = 0;
+        std::optional<SourceStamp> version;
+        if (current() && !job::destinationInUse(key)) {
+            if (observer)
+                observer(testing::Phase::Opening, path);
+            // Before the open, so a version written meanwhile differs from it.
+            const SourceStamp before = sourceStamp(path);
+            doc = openDocument(ctx, path.toUtf8());
+            if (doc && before.exists)
+                version = before;
+            if (doc) {
+                fz_try(ctx) {
+                    pages = fz_count_pages(ctx, doc);
+                }
+                fz_catch(ctx) {
+                    pages = 0;
+                }
+                skipPageTreeForFirstPage(ctx, doc);
+            }
+        }
+        lock.lock();
+        File &file = files[index];
+        file.pages = std::max(pages, 0);
+        file.key = key;
+        file.version = version;
+        --file.busy;
+        deliverReady(); // a skipped writer still counts as a checked input
+        if (doc) {
+            readPages(lock, ctx, doc, index);
+            lock.unlock();
+            fz_drop_document(ctx, doc);
+            lock.lock();
+        }
+    }
+
+    const std::shared_ptr<Shared> shared;
+    const QString query;
+    const quint64 generation;
+    const Deliver deliver;
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::vector<File> files;        // guarded by mutex
+    std::size_t nextFile = 0;       // guarded by mutex
+    std::size_t delivered = 0;      // guarded by mutex
+    int matched = 0;                // guarded by mutex
+    bool finished = false;          // guarded by mutex
+    int workers = 0;                // guarded by mutex: helper threads still running
+};
 
 ContentSearch::ContentSearch(QObject *parent)
     : QObject(parent)
@@ -178,6 +509,8 @@ void ContentSearch::drain(const std::shared_ptr<Shared> &shared)
     if (ctx) {
         fz_set_warning_callback(ctx, [](void *, const char *) {}, nullptr);
         fz_register_document_handlers(ctx);
+        // Only text is kept, and text colours need no colour management.
+        fz_disable_icc(ctx);
     }
     for (;;) {
         Shared::Request request;
@@ -207,11 +540,7 @@ void ContentSearch::run(const std::shared_ptr<Shared> &shared, const QStringList
     }
     if (observer)
         observer(testing::Phase::Started, query);
-    int matched = 0;
-    int scanned = 0;
-    bool canceled = false;
 
-    auto current = [&] { return shared->generation.load() == generation; };
     const QPointer<QObject> owner = shared->owner; // set before any search starts
     // Runs `fn` on the owner's thread if the owner is still there and this run is
     // still the current one.
@@ -222,74 +551,36 @@ void ContentSearch::run(const std::shared_ptr<Shared> &shared, const QStringList
         });
     };
 
+    auto scan = std::make_shared<Scan>(shared, paths, query, generation, deliver);
     if (ctx) {
-        for (const QString &path : paths) {
-            if (!current()) {
-                canceled = true;
-                break;
-            }
-
-            // Resolve links on this worker. The query skips known writers without
-            // reserving reads against a writer that starts afterward.
-            const QString key = fileKey(QFileInfo(path));
-            if (!current()) {
-                canceled = true;
-                break;
-            }
-            int matchPage = 0; // 1-based; 0 == no match
-            QString snippet;
-            if (!job::destinationInUse(key)) {
-                const QByteArray utf8 = path.toUtf8();
-                fz_document *doc = nullptr;
-                fz_var(doc);
-                fz_try(ctx) {
-                    if (observer)
-                        observer(testing::Phase::Opening, path);
-                    doc = fz_open_document(ctx, utf8.constData());
-                    const int n = doc ? fz_count_pages(ctx, doc) : 0;
-                    for (int p = 0; p < n; ++p) {
-                        if (!current())
-                            break;
-                        QString text;
-                        if (extractPageText(ctx, doc, p, text)
-                            && text.contains(query, Qt::CaseInsensitive)) {
-                            matchPage = p + 1;
-                            snippet = makeSnippet(text, query);
-                            break; // first matching page is enough
-                        }
-                    }
-                }
-                fz_always(ctx) {
-                    if (doc)
-                        fz_drop_document(ctx, doc);
-                }
-                fz_catch(ctx) {
-                    matchPage = 0; // unreadable file -> simply no hit
-                }
-            }
-
-            // A skipped writer still counts as a checked input, like an unreadable file.
-            ++scanned;
-            if (!current()) {
-                canceled = true;
-                break;
-            }
-            if (matchPage > 0) {
-                ++matched;
-                deliver([path, matchPage, snippet](ContentSearch *search) {
-                    emit search->hit(path, matchPage, snippet);
-                });
-            }
-            deliver([scanned, total = int(paths.size())](ContentSearch *search) {
-                emit search->progress(scanned, total);
+        // Clone here, not on the helpers: cloning reads `ctx`, which this thread uses.
+        std::vector<fz_context *> helpers;
+        for (int i = 1; i < workerCount(); ++i) {
+            if (fz_context *clone = fz_clone_context(ctx))
+                helpers.push_back(clone);
+        }
+        {
+            std::lock_guard lock(scan->mutex);
+            scan->workers = int(helpers.size());
+        }
+        for (fz_context *clone : helpers) {
+            background::start([scan, clone, observer] {
+                scan->work(clone, observer);
+                fz_drop_context(clone);
+                std::lock_guard lock(scan->mutex);
+                --scan->workers;
+                scan->changed.notify_all();
             });
         }
+        scan->work(ctx, observer);
     }
 
-    deliver([canceled, matched](ContentSearch *search) {
-        search->running_ = false;
-        emit search->finished(canceled, matched);
-    });
+    std::unique_lock lock(scan->mutex);
+    scan->changed.wait(lock, [&] { return scan->workers == 0 || scan->finished; });
+    scan->finish(ctx != nullptr);
+    // Helpers still opening a file whose pages were all taken finish before the next
+    // query starts, so stuck searches keep holding only this query's threads.
+    scan->changed.wait(lock, [&] { return scan->workers == 0; });
 }
 
 } // namespace mervin

@@ -1,5 +1,7 @@
 #include <QApplication>
+#include <QDir>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QPointer>
 #include <QLocale>
 #include <QSettings>
@@ -25,6 +27,8 @@
 #include "ui/MainWindow.h"
 #include "mervin_version.h"
 #include "recent/PathKey.h"
+#include "render/OpenPrefetch.h"
+#include "render/RenderEngine.h"
 #include "session/StartupPlan.h"
 #include "session/SessionEnd.h"
 #include "ui/TabPage.h"
@@ -117,6 +121,9 @@ QStringList toAbsolute(const QStringList &paths)
         out.append(QFileInfo(p).absoluteFilePath());
     return out;
 }
+
+// How long the document read for the first window waits for its tab.
+constexpr int kPrefetchKeepMs = 10000;
 
 struct FirstRunChoices
 {
@@ -233,7 +240,15 @@ void attachParentConsole()
 int runUi(QApplication &app, const CliOptions &cli, const QStringList &cliPaths,
           std::unique_ptr<SingleInstanceServer> server, bool ownsState)
 {
+    // Here rather than in main, so a launch that only hands its files to the running
+    // copy does not decode the icon's frames.
+    QApplication::setWindowIcon(mervin::icons::applicationIcon());
     app.setQuitOnLastWindowClosed(false); // WindowManager drives process exit
+#ifdef Q_OS_LINUX
+    // Qt reads the font configuration on the first text layout, which the first
+    // window would otherwise wait for.
+    mervin::background::start([] { QFontDatabase::families(); });
+#endif
     mervin::externalopen::install(&app);
     mervin::Settings::setPersistenceEnabled(ownsState);
     QStringList paths = cliPaths;
@@ -241,20 +256,8 @@ int runUi(QApplication &app, const CliOptions &cli, const QStringList &cliPaths,
     mervin::WindowManager wm(ownsState);
     if (server)
         wm.adoptInstanceServer(std::move(server));
-
-    // Create the window BEFORE reading any document, so the event loop's first
-    // turn paints it. Every open below is then staged onto later turns (see
-    // WindowManager::openStaged): a cold-cache open is mostly disk reads and the
-    // virus scanner's first pass on the file, and doing a whole session inline
-    // used to freeze the process with nothing on screen at all.
-    MainWindow *firstWindow = wm.createWindow();
-    // Windows' Default Apps page opens over the first window.
-    if (firstRun.makeDefaultApp)
-        mervin::FirstRunDialog::setAsDefaultPdfApp(firstWindow);
-
     // Recover unsaved work even if the original moved or ordinary session restore is off.
     // Passwords are deliberately absent from these manifests and are requested on selection.
-    const QStringList recovery = ownsState ? mervin::TabPage::recoverablePaths() : QStringList();
     const QList<mervin::TabPage::RecoverableDocument> recoverable =
         ownsState ? mervin::TabPage::recoverableDocuments()
                   : QList<mervin::TabPage::RecoverableDocument>();
@@ -268,6 +271,30 @@ int runUi(QApplication &app, const CliOptions &cli, const QStringList &cliPaths,
                 return document.canonical.isEmpty() ? document.original : document.canonical;
         return QString();
     };
+    QStringList recovery;
+    for (const auto &document : recoverable)
+        recovery.append(document.canonical.isEmpty() ? document.original : document.canonical);
+
+    // The last command-line file takes the view. Read it on a background thread while
+    // the window is built, unless it opens from its recovery copy.
+    if (!paths.isEmpty()) {
+        const QString shown = QDir::cleanPath(QFileInfo(paths.last()).absoluteFilePath());
+        if (recoveredPath(shown).isEmpty()) {
+            mervin::openprefetch::start(wm.engine()->opener(), wm.engine()->baseContext().get(),
+                                        QFileInfo(shown).absoluteFilePath());
+            QTimer::singleShot(kPrefetchKeepMs, &wm, &mervin::openprefetch::discard);
+        }
+    }
+
+    // Create the window BEFORE this thread reads any document, so the event loop's first
+    // turn paints it. Every open below is then staged onto later turns (see
+    // WindowManager::openStaged): a cold-cache open is mostly disk reads and the
+    // virus scanner's first pass on the file, and doing a whole session inline
+    // used to freeze the process with nothing on screen at all.
+    MainWindow *firstWindow = wm.createWindow();
+    // Windows' Default Apps page opens over the first window.
+    if (firstRun.makeDefaultApp)
+        mervin::FirstRunDialog::setAsDefaultPdfApp(firstWindow);
 
     // --quit-after-startup waits for queued tab shells and their requested loads.
     // tst_perf_startup times this process as plain runtime, and
@@ -380,6 +407,7 @@ int runUi(QApplication &app, const CliOptions &cli, const QStringList &cliPaths,
     }
 
     const int code = app.exec();
+    mervin::openprefetch::discard();
     // Nothing that is torn down from here on hears from background work again.
     mervin::background::shutDown();
     return code;
@@ -405,7 +433,6 @@ int main(int argc, char *argv[])
     QApplication::setApplicationName(QStringLiteral(MERVIN_APP_NAME));
     QApplication::setOrganizationName(QStringLiteral(MERVIN_ORG_NAME));
     QApplication::setApplicationVersion(QStringLiteral(MERVIN_VERSION_STRING));
-    QApplication::setWindowIcon(mervin::icons::applicationIcon());
 #ifdef Q_OS_LINUX
     // Wayland shells find the installed launcher icon through this desktop ID.
     QApplication::setDesktopFileName(QStringLiteral("mervin-pdf"));

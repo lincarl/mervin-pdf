@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <system_error>
+#include <thread>
+#include <vector>
 
 namespace mervin::printing {
 
@@ -208,24 +211,47 @@ QImage convertColour(const QImage &source, ColourMode mode)
         const int value = qGray(red, green, blue);
         return uchar(mode == ColourMode::BlackAndWhite ? (value < 128 ? 0 : 255) : value);
     };
-    for (int y = 0; y < pixels.height(); ++y) {
-        auto *output = result.scanLine(y);
-        if (rgb) {
-            const uchar *input = pixels.constScanLine(y);
-            for (int x = 0; x < pixels.width(); ++x, input += 3)
-                output[x] = gray(input[0], input[1], input[2]);
-            continue;
+    uchar *const outputBits = result.bits();
+    const qsizetype outputStride = result.bytesPerLine();
+    const uchar *const inputBits = pixels.constBits();
+    const qsizetype inputStride = pixels.bytesPerLine();
+    const auto convertRows = [&](int first, int last) {
+        for (int y = first; y < last; ++y) {
+            uchar *output = outputBits + y * outputStride;
+            if (rgb) {
+                const uchar *input = inputBits + y * inputStride;
+                for (int x = 0; x < pixels.width(); ++x, input += 3)
+                    output[x] = gray(input[0], input[1], input[2]);
+                continue;
+            }
+            const auto *input = reinterpret_cast<const QRgb *>(inputBits + y * inputStride);
+            for (int x = 0; x < pixels.width(); ++x) {
+                const QRgb pixel = input[x];
+                const int alpha = qAlpha(pixel);
+                const int white = 255 * (255 - alpha);
+                output[x] = gray((qRed(pixel) * alpha + white + 127) / 255,
+                                 (qGreen(pixel) * alpha + white + 127) / 255,
+                                 (qBlue(pixel) * alpha + white + 127) / 255);
+            }
         }
-        const auto *input = reinterpret_cast<const QRgb *>(pixels.constScanLine(y));
-        for (int x = 0; x < pixels.width(); ++x) {
-            const QRgb pixel = input[x];
-            const int alpha = qAlpha(pixel);
-            const int white = 255 * (255 - alpha);
-            output[x] = gray((qRed(pixel) * alpha + white + 127) / 255,
-                             (qGreen(pixel) * alpha + white + 127) / 255,
-                             (qBlue(pixel) * alpha + white + 127) / 255);
+    };
+    // A black-and-white preview raster has millions of pixels and is converted on the
+    // GUI thread, so large images convert in row strips on up to four threads.
+    const qint64 area = qint64(pixels.width()) * pixels.height();
+    const int strips = area < (qint64(1) << 20) ? 1
+        : std::clamp(int(std::thread::hardware_concurrency()), 1, std::min(4, pixels.height()));
+    std::vector<std::thread> helpers;
+    const auto boundary = [&](int strip) { return int(qint64(pixels.height()) * strip / strips); };
+    for (int strip = 1; strip < strips; ++strip) {
+        try {
+            helpers.emplace_back(convertRows, boundary(strip), boundary(strip + 1));
+        } catch (const std::system_error &) {
+            convertRows(boundary(strip), boundary(strip + 1));
         }
     }
+    convertRows(0, boundary(1));
+    for (std::thread &helper : helpers)
+        helper.join();
     return result;
 }
 

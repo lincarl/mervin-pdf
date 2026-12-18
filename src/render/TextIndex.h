@@ -47,7 +47,9 @@ struct TextLink
 class TextIndex
 {
 public:
-    TextIndex(std::shared_ptr<fz_context> baseCtx, Document *doc);
+    // Without `geometry`, only the page text is kept, for an index that only searches.
+    // Positions, rectangles and links then read as empty.
+    TextIndex(std::shared_ptr<fz_context> baseCtx, Document *doc, bool geometry = true);
     ~TextIndex();
 
     TextIndex(const TextIndex &) = delete;
@@ -80,6 +82,16 @@ public:
     std::vector<TextMatch> search(const QString &query, bool caseSensitive, bool wholeWord,
                                   const std::function<bool()> &canceled = {});
 
+    // search() over page texts that are already extracted, indexed by page.
+    static std::vector<TextMatch> searchTexts(const std::vector<QString> &pages, const QString &query,
+                                              bool caseSensitive, bool wholeWord,
+                                              const std::function<bool()> &canceled = {});
+
+    // The text of every page, or nothing while a page is not extracted yet.
+    std::optional<std::vector<QString>> pageTexts() const;
+    // The length of all pages' text together, or nothing while a page is not extracted yet.
+    std::optional<qsizetype> textLength() const;
+
     struct LineSpan
     {
         int start = 0; // [start, end) into PageText::text, excludes the '\n'
@@ -107,15 +119,15 @@ public:
 private:
     const PageText &ensure(int pageNo);
     static std::vector<TextLink> detectLinksInText(const QString &text, int page);
-    static std::vector<TextMatch> matchInText(const QString &text, int page,
-                                              const QString &query,
-                                              bool caseSensitive, bool wholeWord);
+    static void matchInText(const QString &text, int page, const QString &query,
+                            bool caseSensitive, bool wholeWord, std::vector<TextMatch> &out);
 
     std::shared_ptr<fz_context> base_; // see RenderEngine::baseContext()
     fz_context *ctx_ = nullptr; // cloned from the base context; owned
     std::shared_ptr<DocumentLifetime> lifetime_;
     Document *doc_ = nullptr;   // not owned
     int pageCount_ = 0;
+    bool geometry_ = true;
     std::unordered_map<int, PageText> pages_;
     std::function<void(int)> loader_;
 };

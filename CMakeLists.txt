@@ -98,6 +98,8 @@ add_library(mervin_core STATIC
     src/render/Document.h
     src/render/RenderEngine.cpp
     src/render/RenderEngine.h
+    src/render/OpenPrefetch.cpp
+    src/render/OpenPrefetch.h
     src/render/MuPdfLocks.h
     src/render/PageCache.cpp
     src/render/PageCache.h

@@ -368,21 +368,32 @@ QPixmap glyphPixmap(Glyph id, const QColor &color, int sizePx, double strokeWidt
                     const QColor &fill, qreal devicePixelRatio)
 {
     const int sz = qMax(1, sizePx);
-    if (strokeWidth <= 0 && !fill.isValid()) {
-        // Drawn natively at the device size with the line glyph() gives a sizePx
-        // icon, the same pixels glyph() draws. Shrinking a larger render thinned a
-        // 12 px chevron's line below a pixel. Without a ratio this uses the
-        // application's, the highest of all screens, as QIcon::pixmap(size) does.
-        const qreal dpr = devicePixelRatio > 0 ? devicePixelRatio
-                          : qGuiApp       ? qGuiApp->devicePixelRatio()
+    const bool native = strokeWidth <= 0 && !fill.isValid();
+    // Drawn natively at the device size with the line glyph() gives a sizePx
+    // icon, the same pixels glyph() draws. Shrinking a larger render thinned a
+    // 12 px chevron's line below a pixel. Without a ratio this uses the
+    // application's, the highest of all screens, as QIcon::pixmap(size) does.
+    const qreal dpr = !native            ? 1.0
+                      : devicePixelRatio > 0 ? devicePixelRatio
+                      : qGuiApp           ? qGuiApp->devicePixelRatio()
                                           : 1.0;
-        const int device = qMax(1, qRound(sz * dpr));
-        QPixmap pm = rasterize(id, color, device, strokeAt(sz, device));
-        pm.setDevicePixelRatio(dpr);
+    // Buttons paint their glyphs on every repaint, and parsing the SVG costs far more
+    // than drawing the cached pixmap.
+    const QString key = QString::asprintf("mervin-glyph-pixmap:%d:%08x:%d:%g:%08x:%d:%g", int(id),
+                                          color.rgba(), sz, strokeWidth, fill.rgba(),
+                                          int(fill.isValid()), dpr);
+    QPixmap pm;
+    if (QPixmapCache::find(key, &pm))
         return pm;
+    if (native) {
+        const int device = qMax(1, qRound(sz * dpr));
+        pm = rasterize(id, color, device, strokeAt(sz, device));
+        pm.setDevicePixelRatio(dpr);
+    } else {
+        pm = rasterize(id, color, sz, strokeWidth > 0 ? strokeWidth : strokeFor(kStroke, sz), fill);
     }
-    return rasterize(id, color, sz,
-                     strokeWidth > 0 ? strokeWidth : strokeFor(kStroke, sz), fill);
+    QPixmapCache::insert(key, pm);
+    return pm;
 }
 
 namespace {

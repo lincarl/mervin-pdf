@@ -514,6 +514,9 @@ private:
     // visible region). Small pages render whole; pages whose full bitmap exceeds
     // the tiling budget render only the visible band (deep-zoom clipping).
     void ensureRendered(int pageNo, const QRect &neededCanvas);
+    // Requests the visible pages' renders from a queued call, which runs before the
+    // low-priority update request, so rendering starts without waiting for the paint.
+    void scheduleVisibleRenders();
     // Shows a completed failure for a visible page, never a pending render.
     void updateRenderFailureNotice();
     // Lowers the document zoom enough to retry the rejected raster safely.
@@ -524,8 +527,13 @@ private:
     void invalidateRenders(PreviewPolicy preview);
     // Freeze what we have for the pages at/near the viewport into preview_.
     // Must run BEFORE cache_.clear() and before relayout(), while layout_ still
-    // holds the rects those images were rendered for.
+    // holds the rects those images were rendered for. It only records the images;
+    // buildPreview() converts them, after the new renders have been requested.
     void seedPreview();
+    // Installs the preview that seedPreview() recorded. Everything that reads or
+    // changes preview_ calls this first, except endZoomEase(): until it is built no
+    // render has arrived, so the ease has no tile to retire.
+    void buildPreview();
     // Draw the frozen preview in easedCanvas; return whether drawn. Judge stretch against the
     // final pageCanvas so the quality cutoff remains stable throughout easing.
     bool drawPreview(QPainter &p, int pageNo, const QRect &pageCanvas, const QPoint &off,
@@ -689,7 +697,6 @@ private:
     void idleAnnotGesture();
 
     // Find helpers.
-    void rebuildMatchIndex();
     void scrollToMatch(int matchIndex);
     void ensureCanvasRectVisible(const QRectF &canvasRect);
     void keepClearOfFindCard(const QRectF &canvasRect); // after scrolling to a match
@@ -705,6 +712,14 @@ private:
     // Last-good page images kept across a zoom so the viewer stretches them
     // instead of flashing blank paper while the new renders arrive.
     PreviewLayer preview_;
+    struct PreviewSeed
+    {
+        int page;
+        QImage image;
+        QRect covered;
+        QRect pageRect;
+    };
+    std::optional<std::pair<PreviewLayer, std::vector<PreviewSeed>>> previewSeed_;
     std::unique_ptr<DocumentSearch> documentSearch_;
     std::unique_ptr<TextIndex> textIndex_;
 
@@ -750,13 +765,13 @@ private:
     // decide the current page from the scroll position and emit its own
     // pageChanged before goToPage emits the page actually asked for.
     bool navigating_ = false;
+    bool visibleRendersQueued_ = false;
     int pendingPage_ = 0;
     double pendingFracX_ = 0.0;
     double pendingFracY_ = 0.0;
 
     // Find state.
-    std::vector<TextMatch> matches_;
-    QHash<int, QList<int>> matchesByPage_; // page -> indices into matches_
+    std::vector<TextMatch> matches_; // ordered by page, then start
     int currentMatch_ = -1;
     QString findQuery_;
     bool findCaseSensitive_ = false;

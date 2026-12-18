@@ -36,6 +36,7 @@
 #include <QVBoxLayout>
 
 #include <limits>
+#include <system_error>
 #include <vector>
 
 using mervin::printing::Alignment;
@@ -95,7 +96,8 @@ QPageSize PrintDialog::PaperCapabilities::acceptedPaper(const QPageSize &paper) 
 PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                          mervin::Document *document, int rotation,
                          QPageLayout::Orientation initialOrientation, int currentPage,
-                         const QString &suggestedFileName, QWidget *parent, PaperQuery paperQuery)
+                         const QString &suggestedFileName, QWidget *parent, PaperQuery paperQuery,
+                         std::optional<QList<QPrinterInfo>> available)
     : QDialog(parent)
     , printer_(printer)
     , pageCount_(document ? document->pageCount() : 0)
@@ -138,7 +140,10 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     printerCombo_->setObjectName(QStringLiteral("printPrinter"));
     // Include full printer names when calculating the settings column's width.
     printerCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    const QList<QPrinterInfo> printers = QPrinterInfo::availablePrinters();
+    const QList<QPrinterInfo> printers = available ? *std::move(available)
+                                                   : QPrinterInfo::availablePrinters();
+    for (const QPrinterInfo &info : printers)
+        printers_.insert(info.printerName(), info);
     const QString currentName = printer_->printerName().isEmpty()
                                     ? QPrinterInfo::defaultPrinterName()
                                     : printer_->printerName();
@@ -258,6 +263,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     customRow->addWidget(customEdit_, 1);
     pagesLayout->addLayout(customRow);
     connect(customEdit_, &QLineEdit::textEdited, this, [this] {
+        typingPages_ = true;
         customRadio_->setChecked(true);
     });
     settingsLayout->addWidget(pagesBox);
@@ -511,7 +517,10 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     previewTimer_ = new QTimer(this);
     previewTimer_->setSingleShot(true);
     previewTimer_->setInterval(100);
-    connect(previewTimer_, &QTimer::timeout, this, [this] { refreshPreview(); });
+    connect(previewTimer_, &QTimer::timeout, this, [this] {
+        if (previewPending_)
+            refreshPreview();
+    });
     connect(this, &QDialog::finished, previewTimer_, &QTimer::stop);
     connect(printerCombo_, &QComboBox::currentIndexChanged, this, [this] {
         // QPrinter can carry the previous device's paper size across setPrinterName().
@@ -544,7 +553,19 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                 schedulePreview();
         });
     }
-    connect(customEdit_, &QLineEdit::textChanged, this, &PrintDialog::schedulePreview);
+    connect(customEdit_, &QLineEdit::textChanged, this, [this] {
+        queuePreview(false);
+        typingPages_ = false;
+    });
+    // QLineEdit emits textEdited just before textChanged, and QSpinBox applies typed
+    // text from its own earlier textChanged connection. Changes made in between come
+    // from typing, while arrow steps and wheel turns emit neither signal.
+    for (QSpinBox *spin : {fromSpin_, toSpin_}) {
+        if (auto *edit = spin->findChild<QLineEdit *>(QString(), Qt::FindDirectChildrenOnly)) {
+            connect(edit, &QLineEdit::textEdited, this, [this] { typingPages_ = true; });
+            connect(edit, &QLineEdit::textChanged, this, [this] { typingPages_ = false; });
+        }
+    }
     connect(printToFile_, &QCheckBox::toggled, this, [this] {
         refreshPaperSizes(paperSizeCombo_->currentData().value<QPageSize>());
         schedulePreview();
@@ -577,8 +598,12 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
 void PrintDialog::showEvent(QShowEvent *event)
 {
     QDialog::showEvent(event);
-    if (!event->spontaneous())
-        QTimer::singleShot(0, this, &PrintDialog::growToFitSettings);
+    if (!event->spontaneous()) {
+        QTimer::singleShot(0, this, [this] {
+            growToFitSettings();
+            preview_->renderNow();
+        });
+    }
 }
 
 // Use available desktop height before scrolling without raising the scrollable
@@ -794,6 +819,13 @@ QList<int> PrintDialog::resolvePages(QString *error) const
 
 void PrintDialog::schedulePreview()
 {
+    queuePreview(!typingPages_);
+}
+
+// Refreshes at once when no change arrived during the last interval, then waits for a
+// pause and refreshes once more if further changes arrived meanwhile.
+void PrintDialog::queuePreview(bool leading)
+{
     // Validate page edits immediately so the previous selection cannot stay printable.
     QString error;
     const QList<int> pages = resolvePages(&error);
@@ -805,12 +837,38 @@ void PrintDialog::schedulePreview()
     printButton_->setEnabled(false);
     if (pages_.isEmpty()) {
         previewTimer_->stop();
+        previewPending_ = false;
         preview_->clear(error);
         if (printSettings().scaleMode == ScaleMode::FitToPage)
             scalePercentSpin_->clear();
         return;
     }
+    if (leading && isVisible() && !previewTimer_->isActive())
+        refreshPreview();
+    else
+        previewPending_ = true;
     previewTimer_->start();
+}
+
+std::future<QList<QPrinterInfo>> PrintDialog::findPrinters()
+{
+    const auto search = [] { return QPrinterInfo::availablePrinters(); };
+#ifdef Q_OS_LINUX
+    // Qt loads its print plugin on first use without locking, so load it on this thread.
+    QPrinterInfo::defaultPrinterName();
+    try {
+        return std::async(std::launch::async, search);
+    } catch (const std::system_error &) {
+    }
+#endif
+    // Qt's Windows print devices share an unlocked list with the caller's QPrinter.
+    return std::async(std::launch::deferred, search);
+}
+
+QPrinterInfo PrintDialog::printerInfo(const QString &name) const
+{
+    const auto found = printers_.constFind(name);
+    return found != printers_.cend() ? found.value() : QPrinterInfo::printerInfo(name);
 }
 
 // Query only the selected device and cache even an unavailable default for this dialog.
@@ -820,7 +878,7 @@ QPageSize PrintDialog::selectedPrinterDefaultPageSize()
     if (!cached.isValid()) {
         const QString name = printerCombo_->currentData().toString();
         const QPageSize size = name.isEmpty() ? QPageSize()
-            : QPrinterInfo::printerInfo(name).defaultPageSize();
+            : printerInfo(name).defaultPageSize();
         cached = QVariant::fromValue(size);
         printerCombo_->setItemData(printerCombo_->currentIndex(), cached, kDefaultPaperSizeRole);
     }
@@ -855,7 +913,7 @@ const PrintDialog::PaperCapabilities &PrintDialog::selectedPaperCapabilities()
         if (paperQuery_) {
             capabilities = paperQuery_(name);
         } else if (!name.isEmpty()) {
-            const QPrinterInfo info = QPrinterInfo::printerInfo(name);
+            const QPrinterInfo info = printerInfo(name);
             capabilities = {info.supportedPageSizes(), info.supportsCustomPageSizes(),
                             info.minimumPhysicalPageSize(), info.maximumPhysicalPageSize()};
         }
@@ -950,6 +1008,7 @@ bool PrintDialog::applyPrinterSettings(QString *error)
 bool PrintDialog::refreshPreview()
 {
     previewTimer_->stop();
+    previewPending_ = false;
     QString error;
     const QList<int> pages = resolvePages(&error);
     if (pages != pages_) {

@@ -39,6 +39,7 @@
 #include <QPolygonF>
 #include <QResizeEvent>
 #include <QRubberBand>
+#include <QScopeGuard>
 #include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QSet>
@@ -416,7 +417,6 @@ void ViewerWidget::restoreFind(const QString &query, bool caseSensitive, bool wh
     documentSearch_->start(doc_, query, caseSensitive, wholeWord,
                            [this, match = currentMatch](std::vector<TextMatch> matches) {
         matches_ = std::move(matches);
-        rebuildMatchIndex();
         currentMatch_ = matches_.empty() ? -1
             : std::clamp(match, 0, static_cast<int>(matches_.size()) - 1);
         emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
@@ -464,6 +464,7 @@ void ViewerWidget::setDocument(Document *doc)
     currentPage_ = 0;
     zoomMode_ = ZoomMode::FitWidth;
     cache_.clear();
+    previewSeed_.reset();
     preview_.clear(); // the frozen images belong to the outgoing document
     pending_.clear();
     renderFailures_.clear();
@@ -528,7 +529,6 @@ void ViewerWidget::setDocument(Document *doc)
     emit annotationsChanged();
     matches_ = {};
     matches_.shrink_to_fit();
-    matchesByPage_.clear();
     currentMatch_ = -1;
     findQuery_.clear();
     emit findStatusChanged(0, 0);
@@ -614,6 +614,7 @@ void ViewerWidget::relayout()
     if (toolMode_ == ToolMode::FillForms)
         syncFormEditors(); // re-anchor editors after a zoom / rotation / page-mode change
     viewport()->update();
+    scheduleVisibleRenders();
 }
 
 void ViewerWidget::updateScrollBars()
@@ -628,10 +629,12 @@ void ViewerWidget::updateScrollBars()
 
 void ViewerWidget::invalidateRenders(PreviewPolicy preview)
 {
-    if (preview == PreviewPolicy::Keep)
+    if (preview == PreviewPolicy::Keep) {
         seedPreview(); // before cache_.clear(): it reads the images we are dropping
-    else
+    } else {
+        previewSeed_.reset();
         preview_.clear();
+    }
     engine_->cancelRequests(viewerId_);
     ++viewEpoch_; // per-viewer epoch; results from older epochs are discarded
     cache_.clear();
@@ -690,19 +693,37 @@ void ViewerWidget::seedPreview()
         return std::abs(a - currentPage_) < std::abs(b - currentPage_);
     });
 
+    buildPreview();
+    std::vector<PreviewSeed> seeds;
+    seeds.reserve(pages.size());
+    for (int pageNo : pages) {
+        const PageCache::Entry *e = cache_.get(pageNo);
+        seeds.push_back(e ? PreviewSeed{pageNo, e->image, e->covered, layout_.pageRect(pageNo)}
+                          : PreviewSeed{pageNo, {}, {}, {}});
+    }
+    previewSeed_.emplace(std::move(preview_), std::move(seeds));
+    preview_ = PreviewLayer{};
+}
+
+void ViewerWidget::buildPreview()
+{
+    if (!previewSeed_)
+        return;
+    auto [previous, seeds] = std::move(*previewSeed_);
+    previewSeed_.reset();
     // Rebuilt from scratch rather than edited in place, so a tile for a page we
     // have moved away from can never squat the budget ahead of the page the user
     // is actually looking at.
     PreviewLayer next;
-    for (int pageNo : pages) {
+    for (const PreviewSeed &seed : seeds) {
         // Carry the tile the page already had, then let a fresh render replace
         // it. During a fast zoom burst nothing fresh has landed yet, and the
         // older tile still maps correctly - it carries its own page fraction, so
         // it lands in the right place at any scale.
-        if (const PreviewLayer::Tile *t = preview_.tile(pageNo))
-            next.adopt(pageNo, *t);
-        if (const PageCache::Entry *e = cache_.get(pageNo))
-            next.add(pageNo, e->image, e->covered, layout_.pageRect(pageNo));
+        if (const PreviewLayer::Tile *t = previous.tile(seed.page))
+            next.adopt(seed.page, *t);
+        if (!seed.image.isNull())
+            next.add(seed.page, seed.image, seed.covered, seed.pageRect);
     }
     preview_ = std::move(next);
 }
@@ -874,7 +895,8 @@ void ViewerWidget::setZoomEaseProgressForTest(double t)
 
 void ViewerWidget::ensureRendered(int pageNo, const QRect &neededCanvas)
 {
-    requestPageData(pageNo);
+    // After the submit, so the render usually reaches the document lock first.
+    const auto pageData = qScopeGuard([this, pageNo] { requestPageData(pageNo); });
     const QRect pr = layout_.pageRect(pageNo);
     if (!pr.isValid() || renderFailures_.contains(pageNo))
         return;
@@ -908,7 +930,8 @@ void ViewerWidget::ensureRendered(int pageNo, const QRect &neededCanvas)
     req.rotation = rotation_;
     req.epoch = viewEpoch_;
     req.token = nextToken_++;
-    req.theme = pageTheme_; // Comfort is applied by the worker; Inverted below
+    req.theme = pageTheme_;
+    req.devicePixelRatio = dpr_;
     // Unrenderable giant pages still produce a normal failed result. Avoid
     // converting their potentially overflowing device offsets into a clip first.
     if (clipped && std::max(pr.width(), pr.height()) * dpr_ <= kMaxDevicePixel) {
@@ -921,10 +944,35 @@ void ViewerWidget::ensureRendered(int pageNo, const QRect &neededCanvas)
     engine_->submit(req);
 }
 
+void ViewerWidget::scheduleVisibleRenders()
+{
+    if (visibleRendersQueued_)
+        return;
+    visibleRendersQueued_ = true;
+    QMetaObject::invokeMethod(this, [this] {
+        visibleRendersQueued_ = false;
+        if (!doc_ || !isVisible() || viewport()->size().isEmpty())
+            return;
+        const QRect vpCanvas(contentOffset(), viewport()->size());
+        for (int pageNo : layout_.pagesInViewport(vpCanvas)) {
+            const QRect pageCanvas = layout_.pageRect(pageNo);
+            if (!pageCanvas.isValid())
+                continue;
+            // As paintEvent: a page it would draw sharp requests nothing, not even page data.
+            const QRect needed = pageCanvas.intersected(vpCanvas);
+            const PageCache::Entry *e = cache_.get(pageNo);
+            if (zoomEase_.active() || !e || !e->covered.contains(needed))
+                ensureRendered(pageNo, needed);
+        }
+        buildPreview();
+    }, Qt::QueuedConnection);
+}
+
 void ViewerWidget::onResultReady(const mervin::RenderResult &result)
 {
     if (result.requester != viewerId_)
         return; // broadcast result belongs to a different viewer/document
+    buildPreview();
 
     // Accept only the most-recent request we issued for this page; an older,
     // superseded result (e.g. from a region we have since scrolled past) is
@@ -945,10 +993,7 @@ void ViewerWidget::onResultReady(const mervin::RenderResult &result)
         return;
     }
 
-    QImage img = result.image;
-    if (pageTheme_ == PageTheme::Inverted)
-        img.invertPixels();
-    img.setDevicePixelRatio(dpr_);
+    const QImage &img = result.image;
     cache_.put(result.pageNo, img, covered);
     if (zoomEase_.active()) {
         // Map fresh tiles into the eased page rectangle so they sharpen in place during animation.
@@ -1024,6 +1069,7 @@ void ViewerWidget::recoverFailedPage()
 
 void ViewerWidget::paintEvent(QPaintEvent *event)
 {
+    buildPreview();
     updateRenderFailureNotice();
     QPainter p(viewport());
     // Canvas backdrop behind the pages: a dark slate in both themes, a step
@@ -1121,16 +1167,17 @@ void ViewerWidget::paintEvent(QPaintEvent *event)
             continue;
 
         // Find highlights (current match drawn in a stronger colour).
-        if (!matches_.empty()) {
-            const auto it = matchesByPage_.constFind(i);
-            if (it != matchesByPage_.constEnd()) {
-                p.setPen(Qt::NoPen);
-                for (int mi : it.value()) {
-                    const TextMatch &m = matches_[mi];
-                    p.setBrush(mi == currentMatch_ ? kCurrentMatchColor : kMatchColor);
-                    for (const QRectF &pr : textIndex_->rangeRects(m.page, m.start, m.length))
-                        p.drawRect(pageRectToWidget(i, pr));
-                }
+        const auto first = std::partition_point(matches_.begin(), matches_.end(),
+                                                [i](const TextMatch &m) { return m.page < i; });
+        const auto last = std::partition_point(first, matches_.end(),
+                                               [i](const TextMatch &m) { return m.page == i; });
+        if (first != last) {
+            p.setPen(Qt::NoPen);
+            for (auto it = first; it != last; ++it) {
+                const TextMatch &m = *it;
+                p.setBrush(it - matches_.begin() == currentMatch_ ? kCurrentMatchColor : kMatchColor);
+                for (const QRectF &pr : textIndex_->rangeRects(m.page, m.start, m.length))
+                    p.drawRect(pageRectToWidget(i, pr));
             }
         }
 
@@ -1167,6 +1214,7 @@ void ViewerWidget::hideEvent(QHideEvent *event)
     endZoomEase(); // before the clear below: the ease draws those tiles
     // A tab switched away from should not sit on frozen images; showEvent
     // re-renders what is visible anyway.
+    previewSeed_.reset();
     preview_.clear();
 }
 
@@ -1212,6 +1260,7 @@ void ViewerWidget::resizeEvent(QResizeEvent *event)
         syncAnnotPopup();
     if (propertiesPopup_ && propertiesPopup_->isVisible())
         syncPropertiesPopup();
+    scheduleVisibleRenders();
 }
 
 void ViewerWidget::showEvent(QShowEvent *event)
@@ -1246,6 +1295,7 @@ void ViewerWidget::showEvent(QShowEvent *event)
     if (toolMode_ == ToolMode::FillForms)
         syncFormEditors(); // build editors now the viewport finally has a real size
     viewport()->update();
+    scheduleVisibleRenders();
     restoring_ = wasRestoring;
 }
 
@@ -1339,6 +1389,7 @@ void ViewerWidget::scrollContentsBy(int, int)
         syncPropertiesPopup(); // keep the open properties popup anchored
     clearLinkToolTip();
     viewport()->update();
+    scheduleVisibleRenders();
 }
 
 void ViewerWidget::keyPressEvent(QKeyEvent *event)
@@ -1754,6 +1805,7 @@ void ViewerWidget::goToPage(int pageNo)
     if (propertiesPopup_ && propertiesPopup_->isVisible())
         syncPropertiesPopup();
     viewport()->update();
+    scheduleVisibleRenders();
 }
 
 // Next / Previous move by whatever unit is on screen. In Scroll::Single that is a
@@ -1839,6 +1891,7 @@ void ViewerWidget::applyPendingRestore()
     }
     emit pageChanged(currentPage_ + 1, pageCount());
     viewport()->update();
+    scheduleVisibleRenders();
 
     restoring_ = wasRestoring;
 }
@@ -2137,46 +2190,35 @@ void ViewerWidget::syncPropertiesPopup()
 
 // ---- Find ------------------------------------------------------------------
 
-void ViewerWidget::rebuildMatchIndex()
-{
-    matchesByPage_.clear();
-    for (int i = 0; i < static_cast<int>(matches_.size()); ++i)
-        matchesByPage_[matches_[i].page].append(i);
-}
-
 void ViewerWidget::startFind(const QString &query, bool caseSensitive, bool wholeWord)
 {
     findQuery_ = query;
     findCaseSensitive_ = caseSensitive;
     findWholeWord_ = wholeWord;
+    const bool highlighted = !matches_.empty();
     matches_.clear();
-    matchesByPage_.clear();
     currentMatch_ = -1;
 
     documentSearch_->cancel();
     emit findStatusChanged(0, 0);
-    viewport()->update();
+    if (highlighted)
+        viewport()->update();
     documentSearch_->start(doc_, query, caseSensitive, wholeWord,
                            [this](std::vector<TextMatch> matches) {
         matches_ = std::move(matches);
-    rebuildMatchIndex();
 
     if (!matches_.empty()) {
         // Prefer the first match at or after the current page.
-        int chosen = 0;
-        for (int i = 0; i < static_cast<int>(matches_.size()); ++i) {
-            if (matches_[i].page >= currentPage_) {
-                chosen = i;
-                break;
-            }
-        }
-        currentMatch_ = chosen;
+        const auto after = std::partition_point(matches_.begin(), matches_.end(),
+            [page = currentPage_](const TextMatch &m) { return m.page < page; });
+        currentMatch_ = after == matches_.end() ? 0 : static_cast<int>(after - matches_.begin());
         scrollToMatch(currentMatch_);
     }
 
     emit findStatusChanged(currentMatch_ >= 0 ? currentMatch_ + 1 : 0,
                            static_cast<int>(matches_.size()));
-    viewport()->update();
+    if (!matches_.empty())
+        viewport()->update();
     });
 }
 
@@ -2207,7 +2249,6 @@ void ViewerWidget::clearFind()
     documentSearch_->cancel();
     findQuery_.clear();
     matches_.clear();
-    matchesByPage_.clear();
     currentMatch_ = -1;
     emit findStatusChanged(0, 0);
     viewport()->update();

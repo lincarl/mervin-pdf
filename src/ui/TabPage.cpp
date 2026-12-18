@@ -744,21 +744,22 @@ std::shared_ptr<TabPage::OpenResult> TabPage::readDocument(DocumentOpener &opene
     result->source = sourceStamp(path);
     result->document.reset(
         opener.open(path, password, &result->error, &result->needsPassword).release());
-    if (!result->document) {
-        result->stableSource = result->source == sourceStamp(path);
-        return result;
-    }
-    result->document->hasForm(); // cache the answer before the viewer installs it
-    if (const auto blob = result->document->mervinMeasurements()) {
-        MeasureDoc measurements;
-        if (parseMeasurements(*blob, &measurements))
-            result->measurements = std::move(measurements);
-        else
-            result->document->markMeasurementsUnreadable(); // saves keep it as it is
+    if (result->document) {
+        result->document->hasForm(); // cache the answer before the viewer installs it
+        if (const auto blob = result->document->mervinMeasurements()) {
+            MeasureDoc measurements;
+            if (parseMeasurements(*blob, &measurements))
+                result->measurements = std::move(measurements);
+            else
+                result->document->markMeasurementsUnreadable(); // saves keep it as it is
+        }
     }
     // A replacement during the read cannot establish that this is an existing
-    // edited tab's version, even if its initial metadata matched.
-    result->stableSource = result->source == sourceStamp(path);
+    // edited tab's version, even if its initial metadata matched. After Stop, the
+    // drive is not asked again: one that stopped answering would leave a second
+    // stuck thread, still holding the path's reservation.
+    if (!job::stopped())
+        result->stableSource = result->source == sourceStamp(path);
     return result;
 }
 

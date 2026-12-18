@@ -3,6 +3,7 @@
 #include "render/Document.h"
 #include "render/DocumentSearch.h"
 #include "render/FormModel.h"
+#include "render/OpenPrefetch.h"
 #include "render/RenderEngine.h"
 #include "render/TextIndex.h"
 #include "Stalls.h"
@@ -81,6 +82,19 @@ QString writePdf(const QTemporaryDir &dir, const QString &name,
     if (!file.open(QIODevice::WriteOnly) || file.write(pdf) != pdf.size())
         return {};
     return path;
+}
+
+QString writeEmptyPages(const QTemporaryDir &dir, const QString &name, int pages)
+{
+    QByteArray kids;
+    QList<QByteArray> objects{"<< /Type /Catalog /Pages 2 0 R >>", {}};
+    for (int page = 0; page < pages; ++page) {
+        kids += QByteArray::number(page + 3) + " 0 R ";
+        objects.append("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>");
+    }
+    objects[1] = "<< /Type /Pages /Kids [" + kids + "] /Count " + QByteArray::number(pages)
+                 + " >>";
+    return writePdf(dir, name, objects);
 }
 
 // Writes a one-page PDF to `dir` with the web address text "Visit www.inet.se now."
@@ -497,6 +511,70 @@ private slots:
         QVERIFY(!document->renderPage(0, 1.0, 0).isNull());
         document.reset();
         QVERIFY(background::settle(10000));
+    }
+
+    void launchReadOfAChangedFileIsNotUsed()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = writeEmptyPages(dir, QStringLiteral("changed.pdf"), 1);
+        QVERIFY(!path.isEmpty());
+        auto engine = std::make_unique<RenderEngine>();
+        const auto discard = qScopeGuard(&openprefetch::discard);
+        openprefetch::start(engine->opener(), engine->baseContext().get(), path);
+        const auto tabOpen = engine->opener();
+        // Without the engine's workers, settle() waits only for the read ahead.
+        engine.reset();
+        QVERIFY(background::settle(10000));
+        QCOMPARE(writeEmptyPages(dir, QStringLiteral("changed.pdf"), 2), path);
+        auto doc = tabOpen->open(path);
+        QVERIFY(doc);
+        QCOMPARE(doc->pageCount(), 2);
+    }
+
+    // Stop while a tab waits for the launch read must not read the file itself, which on
+    // a drive that stopped answering would leave a second stuck thread. The file does
+    // not exist, so a read would report it as not found.
+    void stopWhileWaitingForTheLaunchReadReadsNothing()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("missing.pdf"));
+        auto engine = std::make_unique<RenderEngine>();
+        const auto discard = qScopeGuard(&openprefetch::discard);
+        auto launchRead = std::make_shared<std::atomic<bool>>(true);
+        job::testing::holdWhen([path, launchRead](job::Step step, const QString &file) {
+            if (step != job::Step::Reading || file != path || !launchRead->exchange(false))
+                return false;
+            // The held launch read has progressed, so a tab waiting for it forwards that
+            // progress, which shows the tab has reached the wait.
+            job::progressed();
+            return true;
+        });
+        const auto releaseHold = qScopeGuard(&job::testing::release);
+        openprefetch::start(engine->opener(), engine->baseContext().get(), path);
+        QTRY_COMPARE_WITH_TIMEOUT(job::testing::held(), 1, 10000);
+
+        job::State tab;
+        QString error = QStringLiteral("unset");
+        std::unique_ptr<Document> doc;
+        std::atomic<bool> finished{false};
+        std::thread worker([&tab, &error, &doc, &finished, opener = engine->opener(), path] {
+            const job::Scope scope(tab);
+            doc = opener->open(path, QString(), &error);
+            finished.store(true);
+        });
+        const auto finishWorker = qScopeGuard([&worker] {
+            job::testing::release();
+            if (worker.joinable())
+                worker.join();
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(tab.snapshot().ticks > 0, 10000);
+        tab.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.load(), 10000);
+        worker.join();
+        QVERIFY(!doc);
+        QCOMPARE(error, job::notRunError());
     }
 
     // Quitting waits for a close whose follow-up removes a file, such as a tab's

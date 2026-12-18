@@ -3,7 +3,10 @@
 #include "render/Document.h"
 #include "render/RenderEngine.h"
 
-#include <QListWidget>
+#include <QAbstractListModel>
+#include <QHash>
+#include <QIcon>
+#include <QListView>
 #include <QScrollBar>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -12,8 +15,56 @@ namespace mervin {
 
 namespace {
 constexpr int kThumbW = 140; // device pixels
-constexpr int kPageRole = Qt::UserRole;
 } // namespace
+
+// Rows derive from the page count, so switching documents costs the same at any length.
+class ThumbnailSidebar::Model : public QAbstractListModel
+{
+public:
+    using QAbstractListModel::QAbstractListModel;
+
+    int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : pages_; }
+
+    QVariant data(const QModelIndex &index, int role) const override
+    {
+        if (!index.isValid() || index.row() >= pages_)
+            return {};
+        switch (role) {
+        case Qt::DisplayRole:
+            return QString::number(index.row() + 1);
+        case Qt::DecorationRole:
+            if (const auto it = icons_.constFind(index.row()); it != icons_.constEnd())
+                return it.value();
+            return {};
+        case Qt::SizeHintRole:
+            return QSize(kThumbW + 16, kThumbW * 4 / 3 + 24);
+        case Qt::TextAlignmentRole:
+            return int(Qt::AlignHCenter | Qt::AlignBottom);
+        default:
+            return {};
+        }
+    }
+
+    void reset(int pages)
+    {
+        beginResetModel();
+        pages_ = pages;
+        icons_.clear();
+        endResetModel();
+    }
+
+    bool hasIcon(int row) const { return icons_.contains(row); }
+
+    void setIcon(int row, const QPixmap &icon)
+    {
+        icons_.insert(row, QIcon(icon));
+        emit dataChanged(index(row), index(row), {Qt::DecorationRole});
+    }
+
+private:
+    int pages_ = 0;
+    QHash<int, QIcon> icons_;
+};
 
 ThumbnailSidebar::ThumbnailSidebar(RenderEngine *engine, QWidget *parent)
     : QWidget(parent)
@@ -22,7 +73,9 @@ ThumbnailSidebar::ThumbnailSidebar(RenderEngine *engine, QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
 
-    list_ = new QListWidget(this);
+    list_ = new QListView(this);
+    model_ = new Model(list_);
+    list_->setModel(model_);
     list_->setViewMode(QListView::IconMode);
     list_->setFlow(QListView::TopToBottom);
     list_->setWrapping(false);
@@ -40,10 +93,10 @@ ThumbnailSidebar::ThumbnailSidebar(RenderEngine *engine, QWidget *parent)
 
     connect(list_->verticalScrollBar(), &QScrollBar::valueChanged, this,
             [this] { renderTimer_->start(); });
-    connect(list_, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+    connect(list_, &QListView::clicked, this, [this](const QModelIndex &index) {
         if (syncingSelection_)
             return;
-        emit pageSelected(item->data(kPageRole).toInt());
+        emit pageSelected(index.row());
     });
 }
 
@@ -51,27 +104,27 @@ void ThumbnailSidebar::setDocument(Document *doc)
 {
     doc_ = doc;
     cache_.clear();
-    list_->clear();
-    if (!doc_)
-        return;
-
-    const int n = doc_->pageCount();
-    for (int i = 0; i < n; ++i) {
-        auto *item = new QListWidgetItem(QString::number(i + 1), list_);
-        item->setData(kPageRole, i);
-        item->setSizeHint(QSize(kThumbW + 16, kThumbW * 4 / 3 + 24));
-        item->setTextAlignment(Qt::AlignHCenter | Qt::AlignBottom);
-    }
-    renderTimer_->start();
+    pendingPage_ = -1;
+    model_->reset(doc_ ? doc_->pageCount() : 0);
+    if (doc_)
+        renderTimer_->start();
 }
 
 void ThumbnailSidebar::setCurrentPage(int page)
 {
-    if (page < 0 || page >= list_->count())
+    if (page < 0 || page >= model_->rowCount())
         return;
+    // Centering a row lays out every row after a new document, about a millisecond
+    // for 10,000 pages, so a closed sidebar selects the page once it is shown.
+    if (!isVisible()) {
+        pendingPage_ = page;
+        return;
+    }
+    pendingPage_ = -1;
     syncingSelection_ = true;
-    list_->setCurrentRow(page);
-    list_->scrollToItem(list_->item(page), QAbstractItemView::PositionAtCenter);
+    const QModelIndex index = model_->index(page);
+    list_->setCurrentIndex(index);
+    list_->scrollTo(index, QAbstractItemView::PositionAtCenter);
     syncingSelection_ = false;
     renderTimer_->start();
 }
@@ -87,21 +140,41 @@ void ThumbnailSidebar::setPaused(bool paused)
         renderTimer_->start(); // the rows scrolled into view meanwhile
 }
 
+void ThumbnailSidebar::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (pendingPage_ >= 0)
+        setCurrentPage(pendingPage_);
+    renderTimer_->start();
+}
+
 void ThumbnailSidebar::renderVisible()
 {
-    if (!doc_ || !engine_ || paused_)
+    // Thumbnails render on the UI thread under the document lock, which would delay
+    // the page itself, so a closed sidebar renders none.
+    if (!doc_ || !engine_ || paused_ || !isVisible())
         return;
     const QRect vp = list_->viewport()->rect();
-    for (int i = 0; i < list_->count(); ++i) {
-        QListWidgetItem *item = list_->item(i);
-        if (!item->icon().isNull())
-            continue; // already rendered
-        const QRect r = list_->visualItemRect(item);
-        if (!r.intersects(vp))
-            continue; // not visible yet
-        const int page = item->data(kPageRole).toInt();
+    const int rows = model_->rowCount();
+    // Rows run top to bottom, so the first visible one can be found by bisection.
+    int first = 0;
+    for (int count = rows; count > 0;) {
+        const int half = count / 2;
+        if (list_->visualRect(model_->index(first + half)).bottom() < vp.top()) {
+            first += half + 1;
+            count -= half + 1;
+        } else {
+            count = half;
+        }
+    }
+    for (int page = first; page < rows; ++page) {
+        const QRect r = list_->visualRect(model_->index(page));
+        if (r.top() > vp.bottom())
+            break;
+        if (model_->hasIcon(page) || !r.intersects(vp))
+            continue;
         if (cache_.contains(page)) {
-            item->setIcon(cache_.get(page));
+            model_->setIcon(page, cache_.get(page));
             continue;
         }
         const double wPts = doc_->pageSize(page).width();
@@ -110,7 +183,7 @@ void ThumbnailSidebar::renderVisible()
         if (!img.isNull()) {
             const QPixmap pm = QPixmap::fromImage(img);
             cache_.put(page, pm);
-            item->setIcon(pm);
+            model_->setIcon(page, pm);
         }
     }
 }

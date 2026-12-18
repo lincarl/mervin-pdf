@@ -187,6 +187,8 @@ private slots:
     void restoredDuplexReachesPrinter();
     void customOrderValidationAndStaleResults();
     void sheetAlwaysFitsAfterResizeAndOrientation();
+    void settingsChangesRenderAtOnceAndCoalesceBursts();
+    void typedPageSelectionsWaitForAPause();
     void blackAndWhitePreviewConvertsOnce();
     void previewReportsAnUnrenderablePage();
     void previewPredictsAPrintRefusal();
@@ -1160,6 +1162,131 @@ void TstPrintDialog::sheetAlwaysFitsAfterResizeAndOrientation()
     QVERIFY(std::abs(double(turnedContent.width()) / turnedContent.height() - 160.0 / 75.0) < 0.05);
 }
 
+void TstPrintDialog::settingsChangesRenderAtOnceAndCoalesceBursts()
+{
+    RenderEngine engine;
+    QSignalSpy results(&engine, &RenderEngine::resultReady);
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    // A screen-resolution printer would cap the black-and-white preview below 150 dpi.
+    QPrinter printer(QPrinter::HighResolution);
+    configurePrinter(printer);
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
+    dialog.show();
+    auto *preview = dialog.findChild<PrintPreviewWidget *>();
+    auto *colour = dialog.findChild<QComboBox *>("printColour");
+    auto *quality = dialog.findChild<QComboBox *>("printQuality");
+    auto *custom = dialog.findChild<QLineEdit *>("printPages");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    QVERIFY(preview && colour && quality && custom && print);
+    QTRY_VERIFY(preview->isReady());
+    QTRY_VERIFY(previewRenderRetired(engine, results));
+    const quint64 requester = results.constLast().constFirst().value<RenderResult>().requester;
+    const int rasterizations = RenderEngine::testing::rasterizations(engine);
+    const qsizetype earlier = results.size();
+
+    // The first change after a pause is applied and rendered before control returns.
+    colour->setCurrentIndex(colour->findData(int(printing::ColourMode::BlackAndWhite)));
+    QVERIFY(print->isEnabled());
+    const int queued = RenderEngine::testing::pendingRequests(engine, requester);
+    QVERIFY(queued > 0 || RenderEngine::testing::rasterizations(engine) > rasterizations);
+
+    // Further changes in the same burst wait for a pause, then render only the final state.
+    quality->setCurrentIndex(quality->findData(600));
+    QVERIFY(!print->isEnabled());
+    quality->setCurrentIndex(quality->findData(150));
+    QVERIFY(!print->isEnabled());
+    QTRY_VERIFY(print->isEnabled());
+    // Black and white renders at the print quality. The page is fitted to the printable
+    // width or height, whichever is smaller relative to the page. The preview shows the
+    // final state's 150 dpi render, although the first change's 300 dpi render can
+    // arrive after it.
+    const QRectF printable = printer.pageLayout().paintRect(QPageLayout::Point);
+    const double fit = std::min(printable.width() / 100, printable.height() / 160);
+    const auto widthAt = [fit](int dpi) { return 100 * fit * dpi / 72; };
+    QTRY_VERIFY(std::abs(preview->imageSize().width() - widthAt(150)) <= 2);
+    QTRY_VERIFY(previewRenderRetired(engine, results));
+    QVERIFY(preview->isReady());
+    const int shown = preview->imageSize().width();
+    QVERIFY2(std::abs(shown - widthAt(150)) <= 2,
+             qPrintable(QStringLiteral("%1 px wide").arg(shown)));
+    QVERIFY(RenderEngine::testing::rasterizations(engine) - rasterizations <= 2);
+    for (qsizetype i = earlier; i < results.size(); ++i) {
+        const int width = results.at(i).constFirst().value<RenderResult>().image.width();
+        QVERIFY2(std::abs(width - widthAt(150)) <= 2 || std::abs(width - widthAt(300)) <= 2,
+                 qPrintable(QStringLiteral("unexpected %1 px render").arg(width)));
+    }
+}
+
+// Typing "15" must not render page 1 first, so typed page numbers wait for a pause even
+// after a quiet interval. The preview keeps the previous page until then. Steps with the
+// arrows still render at once.
+void TstPrintDialog::typedPageSelectionsWaitForAPause()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    // Pages 1, 2 and 3 are red, green and blue at the preview's centre.
+    const auto shows = [](PrintPreviewWidget *preview, int page) {
+        const QColor colour = centreColour(preview);
+        const int channels[] = {colour.red(), colour.green(), colour.blue()};
+        for (int i = 0; i < 3; ++i) {
+            if ((i == page - 1) != (channels[i] > 150))
+                return false;
+        }
+        return preview->isReady();
+    };
+
+    // Typing in the custom field selects Custom, and still waits.
+    {
+        PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
+        dialog.show();
+        auto *preview = dialog.findChild<PrintPreviewWidget *>();
+        auto *customRadio = dialog.findChild<QRadioButton *>("printCustomPages");
+        auto *custom = dialog.findChild<QLineEdit *>("printPages");
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        QVERIFY(preview && customRadio && custom && print);
+        QTRY_VERIFY(preview->isReady());
+        QVERIFY(print->isEnabled());
+        QVERIFY(!customRadio->isChecked());
+        QTest::keyClicks(custom, QStringLiteral("2"));
+        QVERIFY(customRadio->isChecked());
+        QVERIFY(!print->isEnabled());
+        QVERIFY(shows(preview, 1));
+        QTRY_VERIFY(print->isEnabled());
+        QTRY_VERIFY(shows(preview, 2));
+    }
+
+    // Typing in a page range box waits. An arrow step after the pause renders at once.
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
+    auto *preview = dialog.findChild<PrintPreviewWidget *>();
+    auto *range = dialog.findChild<QRadioButton *>("printPageRange");
+    auto *from = dialog.findChild<QSpinBox *>("printFromPage");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    QVERIFY(preview && range && from && print);
+    range->setChecked(true);
+    QVERIFY(!print->isEnabled());
+    dialog.show();
+    // The change made while hidden renders after a pause, which leaves the dialog idle.
+    QTRY_VERIFY(print->isEnabled());
+    QTRY_VERIFY(shows(preview, 1));
+    from->setFocus();
+    from->selectAll();
+    QTest::keyClicks(from, QStringLiteral("3"));
+    QCOMPARE(from->value(), 3);
+    QVERIFY(!print->isEnabled());
+    QVERIFY(shows(preview, 1));
+    QTRY_VERIFY(print->isEnabled());
+    QTRY_VERIFY(shows(preview, 3));
+    QTest::keyClick(from, Qt::Key_Down);
+    QCOMPARE(from->value(), 2);
+    QVERIFY(print->isEnabled());
+    QVERIFY(!preview->isReady());
+    QTRY_VERIFY(shows(preview, 2));
+}
+
 void TstPrintDialog::blackAndWhitePreviewConvertsOnce()
 {
     RenderEngine engine;
@@ -1371,12 +1498,17 @@ void TstPrintDialog::previewShowsTheVisiblePartOfALargePage()
     auto *colour = dialog.findChild<QComboBox *>("printColour");
     QVERIFY(preview && scale && colour);
     QTRY_VERIFY(preview->isReady());
-    QSignalSpy rendered(preview, &PrintPreviewWidget::previewReady);
     scale->setCurrentIndex(1); // Actual size
     colour->setCurrentIndex(2);
-    QTRY_VERIFY(!rendered.isEmpty());
+    // The scale change renders in colour at once. Black and white follows after a pause,
+    // at the 300 dpi print quality, which the colour preview's screen resolution is not.
+    const auto showsBlackAndWhite = [preview] {
+        return std::abs(preview->imageScale() - 300.0 / 72) < 0.001;
+    };
+    QTRY_VERIFY(showsBlackAndWhite());
     QTRY_VERIFY(previewRenderRetired(engine, results));
-    QTRY_VERIFY(preview->isReady());
+    QVERIFY(preview->isReady());
+    QVERIFY(showsBlackAndWhite());
 
     // The page centre lands at the printable area's centre, in sheet points.
     const QImage image = preview->grab().toImage();

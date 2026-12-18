@@ -5,12 +5,15 @@
 #include "render/ComfortTransform.h"
 #include "render/Document.h"
 #include "render/MuPdfLocks.h"
+#include "render/OpenPrefetch.h"
 
 #include <mupdf/fitz.h>
 
 #include <QByteArray>
 #include <QPointer>
 #include <QScopeGuard>
+#include <QThread>
+#include <QThreadPool>
 #include <QtGlobal>
 
 #include <algorithm>
@@ -20,6 +23,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -49,6 +53,43 @@ void unlockCallback(void *user, int lock)
 void warningCallback(void *, const char *message)
 {
     qDebug("MuPDF: %s", message);
+}
+
+constexpr qsizetype kFillChunk = qsizetype(1) << 20;
+
+// Writing a new page image first faults in its memory, which takes longer than
+// rasterizing into it. The kernel faults different parts of one buffer on several
+// threads at once, so idle pool threads take chunks too, leaving one core for the
+// UI thread.
+void fillWhite(uchar *data, qsizetype bytes)
+{
+    struct Fill
+    {
+        uchar *data;
+        qsizetype bytes;
+        qsizetype chunks;
+        std::atomic<qsizetype> next{0};
+        std::atomic<qsizetype> finished{0};
+        std::mutex mutex;
+        std::condition_variable done;
+    };
+    const auto fill = std::make_shared<Fill>(data, bytes, (bytes + kFillChunk - 1) / kFillChunk);
+    const auto work = [](Fill &f) {
+        for (qsizetype chunk; (chunk = f.next.fetch_add(1)) < f.chunks;) {
+            const qsizetype begin = chunk * kFillChunk;
+            std::memset(f.data + begin, 0xFF, std::min(kFillChunk, f.bytes - begin));
+            if (f.finished.fetch_add(1) + 1 == f.chunks) {
+                std::lock_guard lock(f.mutex);
+                f.done.notify_all();
+            }
+        }
+    };
+    const int helpers = int(std::clamp<qsizetype>(QThread::idealThreadCount() - 2, 0, fill->chunks / 2));
+    for (int i = 0; i < helpers; ++i)
+        QThreadPool::globalInstance()->start([fill, work] { work(*fill); });
+    work(*fill);
+    std::unique_lock lock(fill->mutex);
+    fill->done.wait(lock, [&fill] { return fill->finished.load() == fill->chunks; });
 }
 
 // Harvest embedded-image bounds and source-pixel classifications for Comfort. fz_device must be
@@ -564,6 +605,18 @@ std::unique_ptr<Document> RenderEngine::open(fz_context *ctx, std::shared_ptr<fz
         fz_drop_context(ctx);
         return nullptr;
     }
+    if (auto prefetched = openprefetch::take(base.get(), path, password)) {
+        fz_drop_context(ctx);
+        return prefetched;
+    }
+    // Stop gives up a wait for the launch read. On a drive that stopped answering,
+    // reading the file again would leave a second stuck thread.
+    if (job::stopped()) {
+        if (error)
+            *error = job::notRunError();
+        fz_drop_context(ctx);
+        return nullptr;
+    }
     const QByteArray utf8 = path.toUtf8();
     //: Shown when the complete source file cannot be read. A partially read file
     //: is not opened, even if the PDF reader could repair it.
@@ -944,6 +997,7 @@ void RenderEngine::workerLoop(const std::shared_ptr<Shared> &shared, fz_context 
         std::vector<fz_rect> fzOverlays;
         std::vector<int> fzOverlaySeq;
         QVector<ComfortImageRect> imageRects;
+        QImage target;
         // This worker's own context, so the level returns to it in fz_always.
         const int textLevel = fz_text_aa_level(ctx);
         const int graphicsLevel = fz_graphics_aa_level(ctx);
@@ -963,25 +1017,30 @@ void RenderEngine::workerLoop(const std::shared_ptr<Shared> &shared, fz_context 
                 fz_throw(ctx, FZ_ERROR_ARGUMENT, "page raster beyond the rasteriser's range");
             }
 
-            if (req.clip.isEmpty()) {
-                // Whole page (normal zoom).
-                pix = fz_new_pixmap_from_display_list(ctx, list, ctm, fz_device_rgb(ctx), 0);
-            } else {
-                // Clipped tile (deep zoom): render only the requested band of the
-                // page's full device image, so the pixmap stays small no matter
-                // how high the scale. clip is in device px relative to the full
-                // image's top-left, which maps onto the transformed bbox origin.
+            // A clipped tile (deep zoom) renders only the requested band of the
+            // page's full device image, so the pixmap stays small no matter how
+            // high the scale. clip is in device px relative to the full image's
+            // top-left, which maps onto the transformed bbox origin.
+            fz_irect bbox = full;
+            if (!req.clip.isEmpty()) {
                 fz_irect want;
                 want.x0 = full.x0 + req.clip.left();
                 want.y0 = full.y0 + req.clip.top();
                 want.x1 = want.x0 + req.clip.width();
                 want.y1 = want.y0 + req.clip.height();
-                const fz_irect bbox = fz_intersect_irect(want, full);
-                if (bbox.x1 > bbox.x0 && bbox.y1 > bbox.y0) {
-                    pix = fz_new_pixmap_with_bbox(ctx, fz_device_rgb(ctx), bbox, nullptr, 0);
-                    fz_clear_pixmap_with_value(ctx, pix, 0xFF);
-                    fz_fill_pixmap_from_display_list(ctx, list, ctm, pix);
-                }
+                bbox = fz_intersect_irect(want, full);
+            }
+            if (bbox.x1 > bbox.x0 && bbox.y1 > bbox.y0) {
+                // MuPDF draws straight into the result image's pixels.
+                target = QImage(bbox.x1 - bbox.x0, bbox.y1 - bbox.y0, QImage::Format_RGB888);
+                if (target.isNull())
+                    fz_throw(ctx, FZ_ERROR_SYSTEM, "out of memory for the page image");
+                pix = fz_new_pixmap_with_data(ctx, fz_device_rgb(ctx), target.width(), target.height(),
+                                              nullptr, 0, target.bytesPerLine(), target.bits());
+                pix->x = bbox.x0;
+                pix->y = bbox.y0;
+                fillWhite(target.bits(), target.sizeInBytes());
+                fz_fill_pixmap_from_display_list(ctx, list, ctm, pix);
             }
 
             if (pix) {
@@ -1125,15 +1184,6 @@ void RenderEngine::workerLoop(const std::shared_ptr<Shared> &shared, fz_context 
                     }
                 }
 
-                const int w = fz_pixmap_width(ctx, pix);
-                const int h = fz_pixmap_height(ctx, pix);
-                const int stride = fz_pixmap_stride(ctx, pix);
-                unsigned char *samples = fz_pixmap_samples(ctx, pix);
-
-                // Deep-copy into a QImage so the fz_pixmap can be dropped
-                // immediately. Nothing after this construction may fz_throw.
-                QImage img(samples, w, h, stride, QImage::Format_RGB888);
-                res.image = img.copy();
                 res.ok = true;
             }
         }
@@ -1156,11 +1206,18 @@ void RenderEngine::workerLoop(const std::shared_ptr<Shared> &shared, fz_context 
             (void)fz_convert_error(ctx, nullptr);
         }
 
+        if (res.ok)
+            res.image = std::move(target);
         // The transform is per-pixel (switching treatment at image-rect
         // boundaries), so it applies to whole-page renders and clipped
         // deep-zoom tiles identically.
         if (!job->canceled.load() && res.ok && req.theme == PageTheme::Comfort)
             applyComfortTransform(res.image, imageRects);
+        if (!job->canceled.load() && res.ok) {
+            if (req.theme == PageTheme::Inverted)
+                res.image.invertPixels();
+            res.image.setDevicePixelRatio(req.devicePixelRatio);
+        }
 
         if (!job->canceled.load())
             deliver(std::move(res));

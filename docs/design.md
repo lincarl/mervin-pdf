@@ -536,8 +536,15 @@ restored tabs load when selected. Restoring a tab preserves Recent order and its
 last-opened time, and does not re-add a document removed from Recent. Explicit file
 opens still update Recent, including command-line opens that use a recovery copy.
 
-The first window is shown before any document is checked, and command-line files
-create their placeholders at once. Staged batches finish when their shells are queued,
+Before the first window is created, a background thread starts to open the last
+command-line file, which takes the view (`openprefetch`). The window is shown
+without waiting for it or for any other document check, and command-line files
+create their placeholders at once. The first load of that path through the same
+engine without a password takes the document, waiting for it as its own read and
+passing on its progress and Stop. Stop then ends the load without reading the
+file. A failed read or a source stamp that changed since leaves the load to read
+the file itself. A file that opens from a recovery copy starts no such read, and a
+read that nothing takes is dropped after 10 seconds. Staged batches finish when their shells are queued,
 so a command-line read that stopped answering cannot delay session restore. The
 development-only `--quit-after-startup` option separately waits for requested loads
 after both shell batches are queued, so startup timing still measures usable documents.
@@ -941,9 +948,12 @@ user space for rotated pages and non-zero page origins.
 `TextIndex` extracts structured text per document and keeps glyph rectangles for
 selection, hit testing, copying, and find highlights. The in-document matcher adds
 case-sensitive and whole-word behavior on top of the extracted text. `DocumentSearch`
-owns a separate serial worker and text cache so changing queries leaves the UI responsive.
-Nothing waits for the worker: a newer query or closing the tab cancels the running
-search, and one stuck reading a page ends once the read returns.
+owns a separate serial worker and a text-only cache so changing queries leaves the UI
+responsive. Nothing waits for the worker: a newer query or closing the tab cancels the
+running search, and one stuck reading a page ends once the read returns. Once a search
+has read every page of a document with at most 64K characters of text, later searches
+match that text on the UI thread and post the result, so it arrives before the next
+paint. Larger documents keep matching on the worker.
 
 Recent-file content search runs on its own worker and opens files independently. It
 returns the first matching page and a short snippet for each file. The Recent page's
@@ -951,10 +961,19 @@ All scope lists file-name matches at once and scans only the remaining files. Ge
 Searches run on one `background::start` task per window at a time, with a MuPDF
 context of its own that shares the process's MuPDF locks. The task takes the newest
 query waiting and ends when none is, so no thread is kept between searches. Nothing
-joins it. A newer search or destroying the service stops the running one at its next
-file or page. One stuck in a file on a share that stopped answering keeps only the
-newest query waiting, so stuck searches never collect threads. Files are scanned in
-order, so later files wait while one does not answer.
+joins it. Each search reads files on up to four threads, the task and three helpers
+with cloned contexts, each file on a document of its own. A thread that finds no
+unopened file helps with the remaining pages of an open file once its first page has
+no match. It reads them only when its own open finds the source stamp that the
+opening thread read before its open, and skips a file that a writer has taken since.
+The opening thread looks up the first page without loading the page tree when that
+lookup, which trusts each `/Pages` node's `/Count`, finds the page the tree numbers
+first. Hits and progress are reported in path order, each file once it is
+complete, and a match abandons the file's later pages. The next query starts only
+after the helpers end. A newer search or destroying the service stops the running one
+at its next file or page. One stuck in a file on a share that stopped answering keeps
+only the newest query waiting, so stuck searches never collect threads. Results for
+later files wait while one does not answer.
 
 PDF links, search state, and viewer state remain tab-local. The window-owned sidebars
 are rebound to the active tab. Per-file view state is written when tabs or windows
@@ -1631,6 +1650,20 @@ page when even that raster is beyond 2^20 pixels, or when the plan at the print 
 is, so it predicts the pages that printing refuses. It keeps the colour conversion and
 its reduction to the device size between paints, and redoes them only for a new
 render, colour mode or device size.
+
+The first settings change after a 100 ms pause updates the preview at once. Changes
+within 100 ms of each other wait for a 100 ms pause and render only the final state,
+so a burst renders at most twice. Resizes and typed page selections always wait for
+that pause. The preview renders once the dialog has sized itself to its settings.
+
+Printer discovery can wait for network browsing, about 250 ms with CUPS and Avahi.
+On Linux, Print searches for printers on a worker thread while the GUI thread
+constructs its QPrinter, which searches again when there is no default printer. The
+CUPS print devices keep no shared state, and CUPS keeps its connection state per
+thread. Qt's Windows print devices share an unlocked list, so on Windows, and when
+the worker cannot start, the search runs on the GUI thread after the QPrinter exists.
+The dialog reuses the found printers' details for paper sizes instead of querying each
+selected printer again.
 
 Print to file reserves and checks the destination against source and open tabs before
 output begins. QPrinter writes a private local PDF, then closes before the worker

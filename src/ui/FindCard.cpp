@@ -140,14 +140,15 @@ void FindCard::open(const QString &preset)
     } else if (!wasOpen && !edit_->text().isEmpty()) {
         dirty_ = true; // closing cleared the highlights; search the kept query again
     }
+    // Before showing, so the search runs while the card is laid out and painted.
+    if (dirty_)
+        emitSearch();
     show();
     raise();
     if (stack_)
         stack_->relayout();
     edit_->setFocus(Qt::ShortcutFocusReason);
     edit_->selectAll();
-    if (dirty_)
-        emitSearch();
     if (!wasOpen)
         emit openChanged(true);
 }

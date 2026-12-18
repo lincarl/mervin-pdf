@@ -10,9 +10,12 @@
 #include <QPageLayout>
 #include <QPageSize>
 #include <QPrinter>
+#include <QPrinterInfo>
 #include <QString>
 
 #include <functional>
+#include <future>
+#include <optional>
 
 class QCheckBox;
 class QComboBox;
@@ -53,10 +56,17 @@ public:
     };
     using PaperQuery = std::function<PaperCapabilities(const QString &)>;
 
+    // Supplied printers replace the dialog's own search for available printers.
     PrintDialog(QPrinter *printer, mervin::RenderEngine *engine, mervin::Document *document,
                 int rotation, QPageLayout::Orientation initialOrientation, int currentPage,
                 const QString &suggestedFileName, QWidget *parent = nullptr,
-                PaperQuery paperQuery = {});
+                PaperQuery paperQuery = {},
+                std::optional<QList<QPrinterInfo>> printers = std::nullopt);
+
+    // Each search can wait for network discovery. On Linux it runs on another thread,
+    // so a caller can construct its QPrinter in the meantime. Elsewhere, and when no
+    // thread can start, it runs on the calling thread when the result is requested.
+    static std::future<QList<QPrinterInfo>> findPrinters();
 
     // Valid after exec() == Accepted, when useSystemDialog() == false.
     QList<int> selectedPages() const { return pages_; } // 1-based, in print order
@@ -75,12 +85,14 @@ private:
     void growToFitSettings();
     void accept() override;
     QList<int> resolvePages(QString *error) const;
+    QPrinterInfo printerInfo(const QString &name) const;
     QPageSize selectedPrinterDefaultPageSize();
     const PaperCapabilities &selectedPaperCapabilities();
     void refreshPaperSizes(const QPageSize &preferred);
     void selectPaperSize(const QPageSize &size);
     void updatePageLayoutControls();
     void schedulePreview();
+    void queuePreview(bool leading);
     bool refreshPreview();
     bool applyPrinterSettings(QString *error);
     void updateNavigation();
@@ -95,6 +107,9 @@ private:
     QList<int> pages_;
     bool useSystemDialog_ = false;
     bool printerSelectionChanged_ = false;
+    bool previewPending_ = false;
+    // Set while typed page numbers are applied, which wait for a pause before rendering.
+    bool typingPages_ = false;
     // Saved choices replace constructor defaults for native handoff. Live custom
     // edits leave this baseline intact, as they did before preference persistence.
     struct NativeSettings
@@ -110,6 +125,7 @@ private:
     mervin::printing::DuplexMode duplexMode_ = mervin::printing::DuplexMode::LongSide;
     PaperQuery paperQuery_;
     QHash<QString, PaperCapabilities> paperCapabilities_;
+    QHash<QString, QPrinterInfo> printers_;
 
     QComboBox *printerCombo_ = nullptr;
     QComboBox *paperSizeCombo_ = nullptr;

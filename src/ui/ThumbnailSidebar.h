@@ -4,7 +4,7 @@
 
 #include <QWidget>
 
-class QListWidget;
+class QListView;
 class QTimer;
 
 namespace mervin {
@@ -32,17 +32,23 @@ public:
 signals:
     void pageSelected(int page);
 
+protected:
+    void showEvent(QShowEvent *event) override;
+
 private slots:
     void renderVisible(); // render thumbnails for currently-visible rows
 
 private:
     RenderEngine *engine_ = nullptr;
     Document *doc_ = nullptr;
-    QListWidget *list_ = nullptr;
+    QListView *list_ = nullptr;
+    class Model;
+    Model *model_ = nullptr;
     QTimer *renderTimer_ = nullptr;
     ThumbnailCache cache_;
     bool syncingSelection_ = false;
     bool paused_ = false;
+    int pendingPage_ = -1; // selected while the sidebar was closed
 };
 
 } // namespace mervin
