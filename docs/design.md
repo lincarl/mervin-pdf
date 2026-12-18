@@ -951,10 +951,15 @@ All scope lists file-name matches at once and scans only the remaining files. Ge
 Searches run on one `background::start` task per window at a time, with a MuPDF
 context of its own that shares the process's MuPDF locks. The task takes the newest
 query waiting and ends when none is, so no thread is kept between searches. Nothing
-joins it. A newer search or destroying the service stops the running one at its next
-file or page. One stuck in a file on a share that stopped answering keeps only the
-newest query waiting, so stuck searches never collect threads. Files are scanned in
-order, so later files wait while one does not answer.
+joins it. Each search reads files on up to four threads, the task and three helpers
+with cloned contexts, each file on a document of its own. A thread that finds no
+unopened file helps with the remaining pages of an open file once its first page has
+no match. Hits and progress are reported in path order, each file once it is
+complete, and a match abandons the file's later pages. The next query starts only
+after the helpers end. A newer search or destroying the service stops the running one
+at its next file or page. One stuck in a file on a share that stopped answering keeps
+only the newest query waiting, so stuck searches never collect threads. Results for
+later files wait while one does not answer.
 
 PDF links, search state, and viewer state remain tab-local. The window-owned sidebars
 are rebound to the active tab. Per-file view state is written when tabs or windows

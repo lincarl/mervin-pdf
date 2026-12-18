@@ -29,6 +29,7 @@ private slots:
     void blankQueryFinishesImmediately();
     void emptyPathListFinishes();
     void findsTermInRealPdf();
+    void reportsFilesInPathOrder();
     void missesAbsentTerm();
     void replacedQueryRejectsQueuedResults();
     void destroyedSearchDropsQueuedResults();
@@ -103,6 +104,34 @@ QString writeSearchPdf(const QTemporaryDir &dir)
     return path;
 }
 
+// Writes one page per entry of `texts` to `name`, or returns empty on failure.
+QString writePagesPdf(const QTemporaryDir &dir, const QString &name, const QList<QByteArray> &texts)
+{
+    const int font = 3 + 2 * int(texts.size());
+    QByteArray kids;
+    QList<QByteArray> objs;
+    objs << "<< /Type /Catalog /Pages 2 0 R >>";
+    objs << QByteArray();
+    for (int page = 0; page < texts.size(); ++page) {
+        const QByteArray content = "BT /F1 10 Tf 50 740 Td (" + texts[page] + ") Tj ET";
+        kids += QByteArray::number(3 + 2 * page) + " 0 R ";
+        objs << "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 "
+                + QByteArray::number(font) + " 0 R >> >> /Contents "
+                + QByteArray::number(4 + 2 * page) + " 0 R >>";
+        objs << "<< /Length " + QByteArray::number(content.size()) + " >>\nstream\n"
+                + content + "\nendstream";
+    }
+    objs[1] = "<< /Type /Pages /Kids [" + kids + "] /Count " + QByteArray::number(texts.size()) + " >>";
+    objs << "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+
+    const QString path = dir.filePath(name);
+    const QByteArray pdf = assemblePdf(objs);
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(pdf) != pdf.size())
+        return {};
+    return path;
+}
+
 } // namespace
 
 void TstContentSearch::blankQueryFinishesImmediately()
@@ -157,6 +186,44 @@ void TstContentSearch::findsTermInRealPdf()
     QVERIFY(!done.at(0).at(0).toBool());
     QCOMPARE(done.at(0).at(1).toInt(), 1);
     QVERIFY(!cs.isRunning());
+}
+
+// A long file ahead of quick ones still comes first, with its first matching page.
+void TstContentSearch::reportsFilesInPathOrder()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    QList<QByteArray> longPages;
+    for (int page = 1; page <= 40; ++page)
+        longPages << "Filler page " + QByteArray::number(page);
+    longPages[29] = "First walnut on page thirty";
+    longPages[35] = "Second walnut on page thirty-six";
+    const QString late = writePagesPdf(files, QStringLiteral("late.pdf"), longPages);
+    const QString none = writePagesPdf(files, QStringLiteral("none.pdf"), {"Nothing here", "Nor here"});
+    const QString missing = files.filePath(QStringLiteral("missing.pdf"));
+    const QString early = writePagesPdf(files, QStringLiteral("early.pdf"), {"A walnut at once"});
+    QVERIFY(!late.isEmpty() && !none.isEmpty() && !early.isEmpty());
+
+    ContentSearch cs;
+    QSignalSpy hits(&cs, &ContentSearch::hit);
+    QSignalSpy progress(&cs, &ContentSearch::progress);
+    QSignalSpy done(&cs, &ContentSearch::finished);
+    cs.start({late, none, missing, early}, QStringLiteral("WALNUT"));
+    QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+
+    QCOMPARE(hits.count(), 2);
+    QCOMPARE(hits.at(0).at(0).toString(), late);
+    QCOMPARE(hits.at(0).at(1).toInt(), 30);
+    QCOMPARE(hits.at(0).at(2).toString(), QStringLiteral("First walnut on page thirty"));
+    QCOMPARE(hits.at(1).at(0).toString(), early);
+    QCOMPARE(hits.at(1).at(1).toInt(), 1);
+    QCOMPARE(progress.count(), 4);
+    for (int i = 0; i < 4; ++i) {
+        QCOMPARE(progress.at(i).at(0).toInt(), i + 1);
+        QCOMPARE(progress.at(i).at(1).toInt(), 4);
+    }
+    QVERIFY(!done.at(0).at(0).toBool());
+    QCOMPARE(done.at(0).at(1).toInt(), 2);
 }
 
 // Checks that a known absent query finishes with no hits.
