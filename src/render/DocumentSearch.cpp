@@ -49,7 +49,7 @@ void DocumentSearch::start(Document *document, const QString &query, bool matchC
         return;
     if (document_ != document->lifetime()) {
         document_ = document->lifetime();
-        index_ = std::make_shared<TextIndex>(engine_->baseContext(), document);
+        index_ = std::make_shared<TextIndex>(engine_->baseContext(), document, false);
     }
     const quint64 generation = generation_->load();
     std::function<void(testing::Phase, const QString &)> observer;

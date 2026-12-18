@@ -39,14 +39,19 @@ QString normalizedWebUrl(const QString &raw)
 
 } // namespace
 
-TextIndex::TextIndex(std::shared_ptr<fz_context> baseCtx, Document *doc)
-    : base_(std::move(baseCtx)), lifetime_(doc ? doc->lifetime() : nullptr), doc_(doc)
+TextIndex::TextIndex(std::shared_ptr<fz_context> baseCtx, Document *doc, bool geometry)
+    : base_(std::move(baseCtx)), lifetime_(doc ? doc->lifetime() : nullptr), doc_(doc),
+      geometry_(geometry)
 {
     // Clone the base context so text extraction runs on its own context,
     // independent of the render workers (MuPDF's documented multi-thread model;
     // the shared store is protected by the base context's lock callbacks).
     if (base_)
         ctx_ = fz_clone_context(base_.get());
+    // Text colours are not kept, so they need no colour management. The setting
+    // belongs to this clone alone.
+    if (ctx_)
+        fz_disable_icc(ctx_);
     pageCount_ = doc_ ? doc_->pageCount() : 0;
 }
 
@@ -136,27 +141,28 @@ const TextIndex::PageText &TextIndex::ensure(int pageNo)
                     if (c == 0x09)
                         c = ' '; // normalise tabs to spaces
 
-                    const fz_rect r = fz_rect_from_quad(ch->quad);
-                    const QRectF box(r.x0 - ox, r.y0 - oy, r.x1 - r.x0, r.y1 - r.y0);
-
                     if (QChar::requiresSurrogates(c)) {
                         pt.text.append(QChar(QChar::highSurrogate(c)));
                         pt.text.append(QChar(QChar::lowSurrogate(c)));
-                        pt.rects.push_back(box);
-                        pt.rects.push_back(box);
                     } else {
                         pt.text.append(QChar(c));
-                        pt.rects.push_back(box);
+                    }
+                    if (geometry_) {
+                        const fz_rect r = fz_rect_from_quad(ch->quad);
+                        const QRectF box(r.x0 - ox, r.y0 - oy, r.x1 - r.x0, r.y1 - r.y0);
+                        pt.rects.resize(pt.text.size(), box);
                     }
                 }
                 const int lineEnd = static_cast<int>(pt.text.size());
                 if (lineEnd > lineStart) {
                     const fz_rect lb = line->bbox;
-                    pt.lines.push_back(
-                        LineSpan{lineStart, lineEnd,
-                                 QRectF(lb.x0 - ox, lb.y0 - oy, lb.x1 - lb.x0, lb.y1 - lb.y0)});
+                    if (geometry_)
+                        pt.lines.push_back(
+                            LineSpan{lineStart, lineEnd,
+                                     QRectF(lb.x0 - ox, lb.y0 - oy, lb.x1 - lb.x0, lb.y1 - lb.y0)});
                     pt.text.append(QLatin1Char('\n')); // line separator
-                    pt.rects.push_back(QRectF());      // null rect for the separator
+                    if (geometry_)
+                        pt.rects.push_back(QRectF()); // null rect for the separator
                 }
             }
         }
@@ -287,6 +293,8 @@ QString TextIndex::textRange(int pageNo, int start, int length)
 
 std::vector<QRectF> TextIndex::rangeRects(int pageNo, int start, int length)
 {
+    if (!geometry_)
+        return {};
     const PageText &pt = ensure(pageNo);
     const int n = static_cast<int>(pt.text.size());
     start = std::clamp(start, 0, n);
@@ -345,7 +353,7 @@ std::vector<TextLink> TextIndex::detectLinksInText(const QString &text, int page
 
 std::optional<TextLink> TextIndex::linkAt(int pageNo, QPointF pagePoint)
 {
-    if (pageNo < 0 || pageNo >= pageCount_)
+    if (!geometry_ || pageNo < 0 || pageNo >= pageCount_)
         return std::nullopt;
 
     if (!ensure(pageNo).ready)
@@ -365,13 +373,11 @@ std::optional<TextLink> TextIndex::linkAt(int pageNo, QPointF pagePoint)
     return std::nullopt;
 }
 
-std::vector<TextMatch> TextIndex::matchInText(const QString &text, int page,
-                                              const QString &query,
-                                              bool caseSensitive, bool wholeWord)
+void TextIndex::matchInText(const QString &text, int page, const QString &query,
+                            bool caseSensitive, bool wholeWord, std::vector<TextMatch> &out)
 {
-    std::vector<TextMatch> out;
     if (query.isEmpty())
-        return out;
+        return;
 
     const Qt::CaseSensitivity cs = caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
     const int qlen = static_cast<int>(query.size());
@@ -397,7 +403,6 @@ std::vector<TextMatch> TextIndex::matchInText(const QString &text, int page,
             from = idx + 1; // keep scanning for a word-boundary match
         }
     }
-    return out;
 }
 
 std::vector<TextMatch> TextIndex::search(const QString &query, bool caseSensitive, bool wholeWord,
@@ -410,10 +415,8 @@ std::vector<TextMatch> TextIndex::search(const QString &query, bool caseSensitiv
         if (canceled && canceled())
             break;
         const PageText &pt = ensure(p);
-        if (pt.text.isEmpty())
-            continue;
-        auto pageMatches = matchInText(pt.text, p, query, caseSensitive, wholeWord);
-        out.insert(out.end(), pageMatches.begin(), pageMatches.end());
+        if (!pt.text.isEmpty())
+            matchInText(pt.text, p, query, caseSensitive, wholeWord, out);
     }
     return out;
 }

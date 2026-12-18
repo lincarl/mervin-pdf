@@ -47,7 +47,9 @@ struct TextLink
 class TextIndex
 {
 public:
-    TextIndex(std::shared_ptr<fz_context> baseCtx, Document *doc);
+    // Without `geometry`, only the page text is kept, for an index that only searches.
+    // Positions, rectangles and links then read as empty.
+    TextIndex(std::shared_ptr<fz_context> baseCtx, Document *doc, bool geometry = true);
     ~TextIndex();
 
     TextIndex(const TextIndex &) = delete;
@@ -107,15 +109,15 @@ public:
 private:
     const PageText &ensure(int pageNo);
     static std::vector<TextLink> detectLinksInText(const QString &text, int page);
-    static std::vector<TextMatch> matchInText(const QString &text, int page,
-                                              const QString &query,
-                                              bool caseSensitive, bool wholeWord);
+    static void matchInText(const QString &text, int page, const QString &query,
+                            bool caseSensitive, bool wholeWord, std::vector<TextMatch> &out);
 
     std::shared_ptr<fz_context> base_; // see RenderEngine::baseContext()
     fz_context *ctx_ = nullptr; // cloned from the base context; owned
     std::shared_ptr<DocumentLifetime> lifetime_;
     Document *doc_ = nullptr;   // not owned
     int pageCount_ = 0;
+    bool geometry_ = true;
     std::unordered_map<int, PageText> pages_;
     std::function<void(int)> loader_;
 };
