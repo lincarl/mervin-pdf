@@ -37,6 +37,9 @@ public:
     // reduced a conversion to the device size, for tests.
     int conversions() const { return conversions_; }
     int reductions() const { return reductions_; }
+    // The size and scale of the render the widget accepted and paints, for tests.
+    QSize imageSize() const { return image_.size(); }
+    double imageScale() const { return imageScale_; }
 
 signals:
     void previewReady();

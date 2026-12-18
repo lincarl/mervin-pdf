@@ -161,20 +161,6 @@ bool previewRenderRetired(const RenderEngine &engine, const QSignalSpy &results)
     return RenderEngine::testing::pendingRequests(engine, result.requester) == 0;
 }
 
-// The render delivered from index `from` on with the newest epoch, which is the one the
-// preview shows. Earlier requests can still finish after a later one, and the preview
-// drops their renders, so the last delivery need not be the one shown.
-RenderResult newestRender(const QSignalSpy &results, qsizetype from)
-{
-    RenderResult newest;
-    for (qsizetype i = from; i < results.size(); ++i) {
-        auto result = results.at(i).constFirst().value<RenderResult>();
-        if (result.epoch >= newest.epoch)
-            newest = std::move(result);
-    }
-    return newest;
-}
-
 } // namespace
 
 class TstPrintDialog : public QObject
@@ -1218,10 +1204,10 @@ void TstPrintDialog::settingsChangesRenderAtOnceAndCoalesceBursts()
     const QRectF printable = printer.pageLayout().paintRect(QPageLayout::Point);
     const double fit = std::min(printable.width() / 100, printable.height() / 160);
     const auto widthAt = [fit](int dpi) { return 100 * fit * dpi / 72; };
-    QTRY_VERIFY(std::abs(newestRender(results, earlier).image.width() - widthAt(150)) <= 2);
+    QTRY_VERIFY(std::abs(preview->imageSize().width() - widthAt(150)) <= 2);
     QTRY_VERIFY(previewRenderRetired(engine, results));
     QVERIFY(preview->isReady());
-    const int shown = newestRender(results, earlier).image.width();
+    const int shown = preview->imageSize().width();
     QVERIFY2(std::abs(shown - widthAt(150)) <= 2,
              qPrintable(QStringLiteral("%1 px wide").arg(shown)));
     QVERIFY(RenderEngine::testing::rasterizations(engine) - rasterizations <= 2);
@@ -1512,13 +1498,12 @@ void TstPrintDialog::previewShowsTheVisiblePartOfALargePage()
     auto *colour = dialog.findChild<QComboBox *>("printColour");
     QVERIFY(preview && scale && colour);
     QTRY_VERIFY(preview->isReady());
-    const qsizetype earlier = results.size();
     scale->setCurrentIndex(1); // Actual size
     colour->setCurrentIndex(2);
     // The scale change renders in colour at once. Black and white follows after a pause,
     // at the 300 dpi print quality, which the colour preview's screen resolution is not.
-    const auto showsBlackAndWhite = [&results, earlier] {
-        return std::abs(newestRender(results, earlier).scale - 300.0 / 72) < 0.001;
+    const auto showsBlackAndWhite = [preview] {
+        return std::abs(preview->imageScale() - 300.0 / 72) < 0.001;
     };
     QTRY_VERIFY(showsBlackAndWhite());
     QTRY_VERIFY(previewRenderRetired(engine, results));
