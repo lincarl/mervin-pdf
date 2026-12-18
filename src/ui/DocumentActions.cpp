@@ -75,12 +75,15 @@ namespace {
 
 using mervin::PageOps;
 
-// Shows a message that blocks only `window`, so the other windows stay usable.
+// Shows a message that blocks only `window`, so the other windows stay usable. A
+// `name`, such as a printer's, takes the place of %1 in `text`.
 void tellInWindow(QWidget *window, QMessageBox::Icon icon, const QString &title,
-                  const QString &text)
+                  const QString &text, const QString &name = {})
 {
     const QPointer<QMessageBox> box(new QMessageBox(icon, title, text, QMessageBox::Ok, window));
     box->setWindowModality(Qt::WindowModal);
+    if (!name.isEmpty())
+        mervin::setTextWithName(*box, text, name);
     box->exec();
     delete box.data(); // a Quit in another window may already have deleted its parent
 }
@@ -2611,6 +2614,7 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         if (!page || result->failure == PrintResult::Failure::None)
             return;
         QString message;
+        QString printer;
         switch (result->failure) {
         case PrintResult::Failure::None:
             return;
@@ -2627,8 +2631,8 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             message = tr("Could not start the print job.");
             break;
         case PrintResult::Failure::PrinterGone:
-            message = QCoreApplication::translate("PrintDialog", "The printer %1 is no longer available.")
-                          .arg(QChar(0x2068) + result->error + QChar(0x2069));
+            message = QCoreApplication::translate("PrintDialog", "The printer %1 is no longer available.");
+            printer = result->error;
             break;
         case PrintResult::Failure::NextPage:
             message = tr("Could not start the next printed page.");
@@ -2647,39 +2651,41 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             message += QStringLiteral("\n\n")
                 + tr("Pages sent to the printer may already have printed.");
         }
-        deliverPrintFailure(page, message);
+        deliverPrintFailure(page, message, printer);
     };
     page->startOperation(std::move(print));
 }
 
 // Reports terminal printer failure through the current owner after queued tab changes.
-void MainWindow::deliverPrintFailure(TabPage *tab, const QString &message)
+void MainWindow::deliverPrintFailure(TabPage *tab, const QString &message, const QString &printer)
 {
     const QPointer<TabPage> page(tab);
     auto *window = page ? qobject_cast<MainWindow *>(page->window()) : nullptr;
     if (!window)
         return;
-    const auto discarded = connect(window, &QObject::destroyed, tab, [page, message] {
-        QTimer::singleShot(0, page, [page, message] {
+    const auto discarded = connect(window, &QObject::destroyed, tab, [page, message, printer] {
+        QTimer::singleShot(0, page, [page, message, printer] {
             if (page)
-                deliverPrintFailure(page, message);
+                deliverPrintFailure(page, message, printer);
         });
     });
-    window->whenTabsCanChange([page, owner = QPointer<MainWindow>(window), message, discarded] {
+    window->whenTabsCanChange([page, owner = QPointer<MainWindow>(window), message, printer,
+                               discarded] {
         disconnect(discarded);
         auto *current = page ? qobject_cast<MainWindow *>(page->window()) : nullptr;
         if (!current)
             return;
         if (current != owner) {
-            deliverPrintFailure(page, message);
+            deliverPrintFailure(page, message, printer);
             return;
         }
         //: Title of the print dialog and of messages about printing.
         const QString title = tr("Print");
         if (!current->hiddenToTray_)
-            tellInWindow(current, QMessageBox::Warning, title, message);
+            tellInWindow(current, QMessageBox::Warning, title, message, printer);
         else if (current->wm_)
-            current->wm_->notifyInTray(title, message);
+            current->wm_->notifyInTray(title, printer.isEmpty() ? message
+                : message.arg(QChar(0x2068) + printer + QChar(0x2069)));
     });
 }
 

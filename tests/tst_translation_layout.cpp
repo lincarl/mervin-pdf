@@ -1792,9 +1792,9 @@ void TstTranslationLayout::print()
     QVERIFY(percent->value() > 1000);
     inspect(tiny, QStringLiteral("Print large automatic percentage"));
 
-    // Print found the selected printer gone, as when it left the network. CUPS names
-    // cannot contain spaces, so no print server has these printers.
-    const QString gone = QStringLiteral("Second floor colour laser printer beside the stairs");
+    // Print found the selected printer gone, as when it left the network. A CUPS name
+    // has no spaces to wrap at, so it can only be shortened.
+    const QString gone = QStringLiteral("HP_Color_LaserJet_Pro_MFP_M479fdw_Second_Floor");
     QPrinter gonePrinter;
     gonePrinter.setOutputFormat(QPrinter::PdfFormat);
     gonePrinter.setPageSize(QPageSize(QPageSize::A4));
@@ -1803,7 +1803,8 @@ void TstTranslationLayout::print()
         mervin::printing::PrinterList{{{gone, QString(), QPrinterInfo()},
                                        {QStringLiteral("Office test printer"), QString(),
                                         QPrinterInfo()}},
-                                      gone});
+                                      gone},
+        [](const QPrinter &, const QString &) { return false; });
     auto *goneToFile = goneDialog.findChild<QCheckBox *>(QStringLiteral("printToFile"));
     auto *goneConfirm = goneDialog.findChild<QPushButton *>(QStringLiteral("printConfirm"));
     auto *gonePreview = goneDialog.findChild<mervin::PrintPreviewWidget *>();
@@ -1826,11 +1827,21 @@ void TstTranslationLayout::print()
     QVERIFY2(messageArea.contains(messageNeeds),
              "The printer notice does not fit the print preview");
 
-    QMessageBox printerGone(QMessageBox::Warning, MainWindow::tr("Print"),
-        PrintDialog::tr("The printer %1 is no longer available.")
-            .arg(QChar(0x2068) + gone + QChar(0x2069)),
-        QMessageBox::Ok);
+    // The print job found the queue gone. Its message box shows the name as this does.
+    QMessageBox printerGone(QMessageBox::Warning, MainWindow::tr("Print"), QString(),
+                            QMessageBox::Ok);
+    mervin::setTextWithName(printerGone, PrintDialog::tr("The printer %1 is no longer available."),
+                            gone);
     inspect(printerGone, QStringLiteral("Print job printer no longer available"));
+    // A name wider than the screen is shortened, keeping both ends.
+    QMessageBox printerGoneLong(QMessageBox::Warning, MainWindow::tr("Print"), QString(),
+                                QMessageBox::Ok);
+    mervin::setTextWithName(printerGoneLong,
+                            PrintDialog::tr("The printer %1 is no longer available."),
+                            gone.repeated(5));
+    QVERIFY(printerGoneLong.text().contains(QStringLiteral("HP_Color")));
+    QVERIFY(printerGoneLong.text().contains(QStringLiteral("Second_Floor")));
+    inspect(printerGoneLong, QStringLiteral("Print job printer with a very long name"));
 
     QMessageBox warning(QMessageBox::Warning, MainWindow::tr("Print"),
         MainWindow::tr("Could not finish the print job.") + QStringLiteral("\n\n")

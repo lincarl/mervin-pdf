@@ -3,6 +3,8 @@
 #include <QComboBox>
 #include <QFontMetrics>
 #include <QLineEdit>
+#include <QMessageBox>
+#include <QScreen>
 #include <QStyle>
 #include <QStyleOption>
 #include <QString>
@@ -60,6 +62,20 @@ inline QString elidedLabelText(const QFontMetrics &metrics, const QString &text,
         result = metrics.elidedText(text, mode, available);
     }
     return result;
+}
+
+// Sets `text` with `name` in place of its %1. QMessageBox wraps the sentence but can
+// clip an unbroken name, so the name is shortened in the middle to half the screen,
+// which leaves room for the icon and a translated sentence, and isolated for
+// right-to-left text.
+inline void setTextWithName(QMessageBox &box, const QString &text, const QString &name)
+{
+    box.ensurePolished();
+    const int width = box.screen() ? box.screen()->availableGeometry().width() / 2 : 400;
+    box.setTextFormat(Qt::PlainText);
+    box.setText(text.arg(QChar(0x2068)
+                         + elidedLabelText(box.fontMetrics(), name, Qt::ElideMiddle, qMax(1, width))
+                         + QChar(0x2069)));
 }
 
 } // namespace mervin

@@ -289,7 +289,9 @@ private:
     // Collects custom or native print choices before transferring output to its worker.
     void showPrintDialog(mervin::TabPage *tab, const std::shared_ptr<PrintRequest> &request);
     // Queues printer failure in the current surviving window of the source tab.
-    static void deliverPrintFailure(mervin::TabPage *tab, const QString &message);
+    // `printer`, when given, takes the place of %1 in `message`.
+    static void deliverPrintFailure(mervin::TabPage *tab, const QString &message,
+                                    const QString &printer = {});
     struct MergeRequest;
     struct MergeResult;
     static void queueMergeOperation(mervin::TabPage *tab,
