@@ -6,7 +6,9 @@
 #include "io/Background.h"
 #include "io/JobContext.h"
 #include "dialogs/PrintDialog.h"
+#include "dialogs/PrintPasswordDialog.h"
 #include "print/PrintLayout.h"
+#include "print/PrintServer.h"
 #include "print/PrinterSearch.h"
 #include "print/PrintPreviewWidget.h"
 #include "render/Document.h"
@@ -25,6 +27,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QDir>
 #include <QFileDialog>
@@ -47,6 +50,7 @@
 #include <QScopeGuard>
 #include <QTimer>
 #include <QTransform>
+#include <QUuid>
 #include <QtTest>
 
 #include <algorithm>
@@ -523,6 +527,7 @@ private slots:
     void stoppedFileOutputKeepsDestination_data();
     void stoppedFileOutputKeepsDestination();
     void printEndFailureIsReported();
+    void refusedPrintServerPasswordEndsTheJob();
     void measuredPreparationRunsInBackground();
     void stoppedMeasuredPreparationRemovesItsFiles();
     void editorCommitCanDeletePrintOwner();
@@ -2014,6 +2019,71 @@ void TstPrintOutput::printEndFailureIsReported()
     QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
     QTRY_COMPARE_WITH_TIMEOUT(dialogs.messages, QStringList{"Could not finish the print job."}, 10000);
     QVERIFY(reachedFinish);
+    QVERIFY(!QFileInfo::exists(output));
+}
+
+// The print server asks for a password as the job is sent, on the job's worker. The
+// answer reaches it from a dialog on the GUI thread. When the server refuses it and the
+// user then cancels, the job is reported as failed and publishes nothing.
+void TstPrintOutput::refusedPrintServerPasswordEndsTheJob()
+{
+    RenderEngine engine;
+    MainWindow window(&engine, nullptr);
+    QVERIFY(mervin::testing::openAndWait(window, sourcePath_));
+    const QString output = files_.filePath("refused-password.pdf");
+    const QByteArray typed = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    std::mutex mutex;
+    std::optional<printing::Credentials> first;
+    std::optional<printing::Credentials> second;
+    bool asked = false;
+    printing::testing::setHook([&](const printing::testing::Event &event,
+                                  const printing::testing::PrinterCall &call) {
+        if (event.phase == printing::testing::Phase::FinishJob) {
+            auto answer = printing::testing::requestPassword(QStringLiteral("print-user"));
+            auto again = printing::testing::requestPassword(QStringLiteral("other-user"));
+            printing::testing::refuseLastRequest();
+            std::lock_guard<std::mutex> lock(mutex);
+            first = std::move(answer);
+            second = std::move(again);
+            asked = true;
+        }
+        return !call || call();
+    });
+    const auto clearHook = qScopeGuard([] { printing::testing::setHook({}); });
+    // The user answers the first request as another user and cancels the second.
+    QStringList shown;
+    QTimer answering;
+    QObject::connect(&answering, &QTimer::timeout, &window, [&] {
+        auto *dialog = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto *user = dialog->findChild<QLineEdit *>("printPasswordUser");
+        auto *password = dialog->findChild<QLineEdit *>("printPasswordField");
+        auto *ok = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+        const bool refused = dialog->findChild<QLabel *>("printPasswordRefused") != nullptr;
+        shown.append(user->text() + (refused ? QStringLiteral(" refused") : QString()));
+        if (shown.size() == 1) {
+            user->setText(QStringLiteral("print-account"));
+            QVERIFY(!ok->isEnabled());
+            password->setText(QString::fromLatin1(typed));
+            ok->click();
+        } else {
+            dialog->reject();
+        }
+    });
+    answering.start(10);
+    PrintInteraction dialogs(window, output);
+    QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
+    QTRY_COMPARE_WITH_TIMEOUT(dialogs.messages,
+                              QStringList{"The print server did not accept the print job."}, 10000);
+    QCOMPARE(shown, (QStringList{"print-user", "other-user refused"}));
+    std::lock_guard<std::mutex> lock(mutex);
+    QVERIFY(asked);
+    QVERIFY(first);
+    QCOMPARE(first->user, QStringLiteral("print-account"));
+    // Compared without QCOMPARE, which would print the password on failure.
+    QVERIFY(first->password == typed);
+    QVERIFY(!second);
     QVERIFY(!QFileInfo::exists(output));
 }
 

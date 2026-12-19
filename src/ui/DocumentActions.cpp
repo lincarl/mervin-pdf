@@ -4,7 +4,9 @@
 #include "dialogs/ExtractDialog.h"
 #include "dialogs/MergeDialog.h"
 #include "dialogs/PrintDialog.h"
+#include "dialogs/PrintPasswordDialog.h"
 #include "dialogs/SecurityDialog.h"
+#include "io/Background.h"
 #include "io/DestinationConsent.h"
 #include "io/JobContext.h"
 #include "print/PageRange.h"
@@ -58,6 +60,9 @@
 #include <QWidgetAction>
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <unordered_map>
 
 using mervin::TabPage;
@@ -120,7 +125,7 @@ struct PreparedPrintDocument
 struct PrintResult
 {
     enum class Failure { None, DestinationOpen, TemporaryFile, Start, PrinterGone, NextPage, Render,
-                         End, Write };
+                         End, Refused, Write };
     Failure failure = Failure::None;
     QString error;
     int page = 0;
@@ -2575,7 +2580,8 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     auto result = std::make_shared<PrintResult>();
     TabPage::Operation print;
     print.destination = output.isEmpty() ? QString() : QFileInfo(output).absolutePath();
-    print.work = [work, request, lifetime, pages, settings, printerName, output, open, result] {
+    print.work = [work, request, lifetime, pages, settings, printerName, output, open, result,
+                  page] {
         // Once output begins, every QPrinter call and its destruction stays here.
         auto printer = std::move(work->printer);
         std::unique_ptr<QTemporaryDir> stage;
@@ -2597,8 +2603,18 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             }
             printer->setOutputFileName(stage->filePath(QStringLiteral("printed.pdf")));
         }
-        printPages(*printer, lifetime, pages, request->rotation, settings, printerName,
-                   !request->prepared, *result);
+        // Qt's CUPS engine sends the job from here, where CUPS would ask on the terminal
+        // for a password the print server wants, and reports no refusal.
+        const bool accepted = mervin::printing::answeringPasswords(
+            [page, printerName](const mervin::printing::PasswordRequest &asked) {
+                return askPrintPassword(page, printerName, asked);
+            },
+            [&] {
+                printPages(*printer, lifetime, pages, request->rotation, settings, printerName,
+                           !request->prepared, *result);
+            });
+        if (!accepted && result->failure == PrintResult::Failure::None)
+            result->failure = PrintResult::Failure::Refused;
         // QPrinter can keep the PDF engine's file open until destruction on Windows.
         printer.reset();
         mervin::printing::testing::checkpoint({mervin::printing::testing::Phase::PrinterClosed,
@@ -2655,8 +2671,15 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             //: have accepted earlier pages.
             message = tr("Could not finish the print job.");
             break;
+        case PrintResult::Failure::Refused:
+            //: The print server, such as CUPS, refused the print job, as when the user
+            //: canceled its request for a user name and password or the server did not
+            //: accept them. The server took no pages.
+            message = tr("The print server did not accept the print job.");
+            break;
         }
-        if (output.isEmpty() && result->submittedPages > 0) {
+        if (output.isEmpty() && result->submittedPages > 0
+            && result->failure != PrintResult::Failure::Refused) {
             //: Warning after a native print failure. Submitted pages cannot be retracted.
             message += QStringLiteral("\n\n")
                 + tr("Pages sent to the printer may already have printed.");
@@ -2664,6 +2687,102 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         deliverPrintFailure(page, message, printer);
     };
     page->startOperation(std::move(print));
+}
+
+// A print job's wait for the answer to a password request. The GUI thread holds it while
+// it asks, and dropping its last copy unanswered refuses the request.
+struct MainWindow::PrintPasswordAsk
+{
+    struct Reply
+    {
+        std::mutex mutex;
+        std::condition_variable changed;
+        bool done = false;
+        bool abandoned = false; // the job stopped waiting
+        std::optional<mervin::printing::Credentials> credentials;
+    };
+    std::shared_ptr<Reply> reply = std::make_shared<Reply>();
+
+    ~PrintPasswordAsk() { give(std::nullopt); }
+
+    void give(std::optional<mervin::printing::Credentials> credentials)
+    {
+        std::lock_guard<std::mutex> lock(reply->mutex);
+        if (reply->done || reply->abandoned) {
+            if (credentials)
+                credentials->password.fill('\0');
+            return;
+        }
+        reply->credentials = std::move(credentials);
+        reply->done = true;
+        reply->changed.notify_all();
+    }
+
+    bool abandoned() const
+    {
+        std::lock_guard<std::mutex> lock(reply->mutex);
+        return reply->abandoned;
+    }
+};
+
+std::optional<mervin::printing::Credentials> MainWindow::askPrintPassword(
+    QPointer<TabPage> page, const QString &printer, const mervin::printing::PasswordRequest &request)
+{
+    auto ask = std::make_shared<PrintPasswordAsk>();
+    const auto reply = ask->reply;
+    mervin::background::post(page, [page, printer, request, ask = std::move(ask)] {
+        showPrintPassword(page, printer, request, ask);
+    });
+    std::unique_lock<std::mutex> lock(reply->mutex);
+    // Stop sets no signal this wait could see, so look for it now and then.
+    while (!reply->done && !mervin::job::stopped())
+        reply->changed.wait_for(lock, std::chrono::milliseconds(100));
+    if (!reply->done) {
+        reply->abandoned = true;
+        return std::nullopt;
+    }
+    return std::exchange(reply->credentials, std::nullopt);
+}
+
+// Shows the password request in the current owner of the source tab once its queued tab
+// changes are done. A window in the tray refuses it.
+void MainWindow::showPrintPassword(QPointer<TabPage> page, const QString &printer,
+                                   const mervin::printing::PasswordRequest &request,
+                                   const std::shared_ptr<PrintPasswordAsk> &ask)
+{
+    auto *window = page ? qobject_cast<MainWindow *>(page->window()) : nullptr;
+    if (!window || ask->abandoned())
+        return;
+    // A moved tab survives its old window, whose pending queue is discarded.
+    const auto discarded = connect(window, &QObject::destroyed, page, [page, printer, request, ask] {
+        QTimer::singleShot(0, page, [page, printer, request, ask] {
+            if (page)
+                showPrintPassword(page, printer, request, ask);
+        });
+    });
+    window->whenTabsCanChange([page, owner = QPointer<MainWindow>(window), printer, request, ask,
+                               discarded] {
+        disconnect(discarded);
+        auto *current = page ? qobject_cast<MainWindow *>(page->window()) : nullptr;
+        if (!current || ask->abandoned())
+            return;
+        if (current != owner) {
+            showPrintPassword(page, printer, request, ask);
+            return;
+        }
+        if (current->hiddenToTray_)
+            return;
+        const OperationScope operation(current);
+        const QPointer<mervin::PrintPasswordDialog> dialog(
+            new mervin::PrintPasswordDialog(printer, request, current));
+        dialog->setWindowModality(Qt::WindowModal);
+        const bool accepted = dialog->exec() == QDialog::Accepted;
+        std::optional<mervin::printing::Credentials> credentials;
+        if (accepted && dialog)
+            credentials = dialog->takeCredentials();
+        delete dialog.data(); // a Quit in another window may already have deleted its parent
+        ask->give(std::move(credentials));
+    });
 }
 
 // Reports terminal printer failure through the current owner after queued tab changes.

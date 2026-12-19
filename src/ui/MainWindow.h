@@ -31,6 +31,10 @@ class TabPage;
 class ThumbnailSidebar;
 class WindowManager;
 class CloseFlow;
+namespace printing {
+struct Credentials;
+struct PasswordRequest;
+} // namespace printing
 } // namespace mervin
 
 class QLineEdit;
@@ -292,6 +296,16 @@ private:
     // `printer`, when given, takes the place of %1 in `message`.
     static void deliverPrintFailure(mervin::TabPage *tab, const QString &message,
                                     const QString &printer = {});
+    struct PrintPasswordAsk;
+    // From a print job's worker: asks for the password the print server wants to print
+    // on `printer`, in the current window of the source tab, and waits for the answer.
+    // None when the user cancels, or the tab, its window or the job is gone.
+    static std::optional<mervin::printing::Credentials> askPrintPassword(
+        QPointer<mervin::TabPage> page, const QString &printer,
+        const mervin::printing::PasswordRequest &request);
+    static void showPrintPassword(QPointer<mervin::TabPage> page, const QString &printer,
+                                  const mervin::printing::PasswordRequest &request,
+                                  const std::shared_ptr<PrintPasswordAsk> &ask);
     struct MergeRequest;
     struct MergeResult;
     static void queueMergeOperation(mervin::TabPage *tab,

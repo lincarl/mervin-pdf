@@ -103,6 +103,11 @@ Warning after a native print failure. Submitted pages cannot be retracted.</extr
         <translation>ბეჭდვის დავალების დასრულება ვერ მოხერხდა.</translation>
     </message>
     <message>
+        <source>The print server did not accept the print job.</source>
+        <extracomment>The print server, such as CUPS, refused the print job, as when the user canceled its request for a user name and password or the server did not accept them. The server took no pages.</extracomment>
+        <translation>ბეჭდვის სერვერმა ბეჭდვის სამუშაო არ მიიღო.</translation>
+    </message>
+    <message>
         <source>Choose a different file name - use Save edits to write back to the original.</source>
         <extracomment>&quot;Save edits&quot; is a command in the Save menu. Use its translation here.</extracomment>
         <translation>აირჩიეთ ფაილის სხვა სახელი - გამოიყენეთ რედაქტირების შენახვა ორიგინალში დასაბრუნებლად.</translation>
@@ -3026,6 +3031,28 @@ Open your system&apos;s Settings → Default Applications (or right-click a PDF 
     <message>
         <source>Copy property</source>
         <translation>თვისების კოპირება</translation>
+    </message>
+</context>
+<context>
+    <name>mervin::PrintPasswordDialog</name>
+    <message>
+        <source>The print server asks for a user name and password to print on %1.</source>
+        <extracomment>Asked when Print sends a job to a printer whose print server, such as CUPS, wants a user name and password first. %1 is the printer&apos;s name. Nothing has printed yet, and Cancel ends the print job.</extracomment>
+        <translation>ბეჭდვის სერვერი %1 პრინტერზე დასაბეჭდად მომხმარებლის სახელსა და პაროლს ითხოვს.</translation>
+    </message>
+    <message>
+        <source>&amp;User name:</source>
+        <extracomment>The account name the print server knows the user by.</extracomment>
+        <translation>&amp;მომხმარებლის სახელი:</translation>
+    </message>
+    <message>
+        <source>&amp;Password:</source>
+        <translation>&amp;პაროლი:</translation>
+    </message>
+    <message>
+        <source>The print server did not accept that user name and password.</source>
+        <extracomment>Shown below the password field when the print server refused the user name and password given before for this print job.</extracomment>
+        <translation>ბეჭდვის სერვერმა ეს მომხმარებლის სახელი და პაროლი არ მიიღო.</translation>
     </message>
 </context>
 <context>

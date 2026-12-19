@@ -1842,7 +1842,7 @@ thread, and Qt registers its password dialog only on the GUI thread, so on a sea
 thread CUPS would prompt on the terminal, which can stop a process started in the
 background, or fail, which looks like a list without printers. Each search therefore
 sets a callback on its thread that refuses without asking and notes the request, and
-restores CUPS's own afterwards (`printing::refusingPasswords()`). It finds `cupsSetPasswordCB2` in the libcups
+restores the callback it replaced afterwards (`printing::refusingPasswords()`). It finds `cupsSetPasswordCB2` in the libcups
 (`libcups.so.2`) that Qt's print support loaded, so building needs no CUPS development
 package. Without that library or symbol, no callback is set. A search that was refused
 a password while it made its list drops that list, which may lack every printer, so
@@ -1985,6 +1985,24 @@ service is stopped, restarting or out of reach, or the server answers with an er
 other than that it has no such queue, as when it refuses the request as forbidden, the
 job ends with "Could not start the print job.". Windows does not check, as Qt's Windows printers share an unlocked list
 that only the GUI thread uses.
+
+Qt's CUPS engine sends the job when the painter ends, on the job's worker. A print server
+that wants a user name and password then asks through the worker thread's CUPS callback,
+where CUPS would prompt on the terminal, or fail without one, and Qt's engine ignores the
+failure, so the job would be lost while the app reported nothing. The job therefore runs
+inside `printing::answeringPasswords()`, which sets a callback on its thread that posts
+the request to the tab's current window and waits for the answer. That window asks in a
+window-modal "Password required" dialog with the user name CUPS would send, which the user
+can change, and the password. It asks once the window's queued tab changes are done, and
+follows a moved tab. A window in the tray, a closed tab or a stopped job refuses the
+request. When the server refuses an answer, CUPS asks again and the dialog says so.
+Afterwards the worker reads CUPS's status of the last request on its thread, after
+clearing any earlier one, and a job the server refused, including after Cancel in the
+dialog, ends with "The print server did not accept the print job." The password is kept
+only until CUPS has sent it, and is never logged. As worker threads are reused, also by
+printer searches, the thread then closes its CUPS connection, which holds the credentials
+sent, and forgets a changed user name. The queue check before the job still refuses
+password requests, as above, so the dialog comes when the job is sent.
 
 Print to file reserves and checks the destination against source and open tabs before
 output begins. QPrinter writes a private local PDF, then closes before the worker

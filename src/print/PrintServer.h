@@ -2,6 +2,7 @@
 
 #include "print/PrinterSearch.h"
 
+#include <QByteArray>
 #include <QString>
 
 #include <functional>
@@ -16,6 +17,30 @@ namespace mervin::printing {
 // terminal, which can stop a process started in the background, or fail. Elsewhere
 // than Linux it only runs work.
 bool refusingPasswords(const std::function<void()> &work);
+
+// A print server's request for a user name and password, as a print job meets it.
+struct PasswordRequest
+{
+    QString user; // the name CUPS sends unless the answer gives another
+    bool again = false; // the server did not accept an earlier answer of this job
+};
+
+struct Credentials
+{
+    QString user;
+    QByteArray password;
+};
+
+// Blocks until the request is answered. None refuses it.
+using PasswordAnswer = std::function<std::optional<Credentials>(const PasswordRequest &)>;
+
+// Runs work on the calling thread with the print server's password requests passed to
+// `answer` on that thread, and returns whether the server accepted the last request work
+// made, as Qt's CUPS engine does not say. Each password stays in memory only until CUPS
+// has sent it, and the thread forgets the user name and the connection that carries them
+// afterwards, as later work on that thread, such as a printer search, must not use them.
+// Elsewhere than Linux it only runs work and returns true.
+bool answeringPasswords(const PasswordAnswer &answer, const std::function<void()> &work);
 
 // The printers and the default printer, with their names, descriptions and default as Qt
 // gives them and, on Linux, which ones the print server discovered on the network without a
@@ -47,5 +72,13 @@ QueueState queueStateFrom(std::optional<int> ippStatus, bool passwordRequested,
 // or has removed its temporary one, so when the server has no such queue, Qt's lookup
 // decides: it finds such a printer, and makes that queue again.
 QueueState queueState(const QString &printerName);
+
+namespace testing {
+// From work inside answeringPasswords(), passes a request for `user` to its answer, as
+// CUPS would, and returns the answer.
+std::optional<Credentials> requestPassword(const QString &user);
+// From work inside answeringPasswords(), makes the server refuse the last request.
+void refuseLastRequest();
+} // namespace testing
 
 } // namespace mervin::printing

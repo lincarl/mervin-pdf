@@ -104,6 +104,11 @@ Warning after a native print failure. Submitted pages cannot be retracted.</extr
         <translation>Lucrarea de imprimare nu a putut fi finalizată.</translation>
     </message>
     <message>
+        <source>The print server did not accept the print job.</source>
+        <extracomment>The print server, such as CUPS, refused the print job, as when the user canceled its request for a user name and password or the server did not accept them. The server took no pages.</extracomment>
+        <translation>Serverul de imprimare nu a acceptat lucrarea de imprimare.</translation>
+    </message>
+    <message>
         <source>Choose a different file name - use Save edits to write back to the original.</source>
         <extracomment>&quot;Save edits&quot; is a command in the Save menu. Use its translation here.</extracomment>
         <translation>Alegeți alt nume de fișier. Folosiți Salvați editările pentru a scrie modificările în fișierul original.</translation>
@@ -3041,6 +3046,28 @@ Deschideți Setările sistemului dvs. → Aplicații implicite (sau faceți clic
     <message>
         <source>Copy property</source>
         <translation>Copiați proprietatea</translation>
+    </message>
+</context>
+<context>
+    <name>mervin::PrintPasswordDialog</name>
+    <message>
+        <source>The print server asks for a user name and password to print on %1.</source>
+        <extracomment>Asked when Print sends a job to a printer whose print server, such as CUPS, wants a user name and password first. %1 is the printer&apos;s name. Nothing has printed yet, and Cancel ends the print job.</extracomment>
+        <translation>Serverul de imprimare cere un nume de utilizator și o parolă pentru a imprima la %1.</translation>
+    </message>
+    <message>
+        <source>&amp;User name:</source>
+        <extracomment>The account name the print server knows the user by.</extracomment>
+        <translation>&amp;Nume de utilizator:</translation>
+    </message>
+    <message>
+        <source>&amp;Password:</source>
+        <translation>&amp;Parola:</translation>
+    </message>
+    <message>
+        <source>The print server did not accept that user name and password.</source>
+        <extracomment>Shown below the password field when the print server refused the user name and password given before for this print job.</extracomment>
+        <translation>Serverul de imprimare nu a acceptat acest nume de utilizator și această parolă.</translation>
     </message>
 </context>
 <context>

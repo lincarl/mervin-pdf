@@ -12,6 +12,7 @@
 #include "dialogs/MergeDialog.h"
 #include "dialogs/OcrPopup.h"
 #include "dialogs/PrintDialog.h"
+#include "dialogs/PrintPasswordDialog.h"
 #include "dialogs/RowList.h"
 #include "ui/WindowPlacement.h"
 #include "dialogs/SecurityDialog.h"
@@ -274,6 +275,8 @@ private slots:
     void renderFailure();
     void print_data() { addLanguageMatrix(); }
     void print();
+    void printPassword_data() { addLanguageMatrix(); }
+    void printPassword();
     void security_data() { addLanguageMatrix(); }
     void security();
     // Selects language, font and minimum-width rows for saved-file recovery warnings.
@@ -1718,6 +1721,23 @@ void TstTranslationLayout::renderFailure()
     QTRY_VERIFY(notice->isVisible());
     inspect(window, QStringLiteral("Page render failure"), notice);
     QVERIFY(viewer->viewport()->rect().contains(notice->geometry()));
+}
+
+// The print server asks for a user name and password as a print job is sent, again after
+// refusing an answer, and the job then reports the refusal. A CUPS queue name has no
+// spaces to wrap at.
+void TstTranslationLayout::printPassword()
+{
+    const QString printer = QStringLiteral("HP_Color_LaserJet_Pro_MFP_M479fdw_Second_Floor");
+    mervin::PrintPasswordDialog first(printer, {QStringLiteral("engineering-office"), false});
+    inspect(first, QStringLiteral("Print server password"));
+    mervin::PrintPasswordDialog again(printer, {QStringLiteral("engineering-office"), true});
+    QVERIFY(again.findChild<QLabel *>(QStringLiteral("printPasswordRefused")));
+    inspect(again, QStringLiteral("Print server password refused"));
+    QMessageBox refused(QMessageBox::Warning, MainWindow::tr("Print"),
+                        MainWindow::tr("The print server did not accept the print job."),
+                        QMessageBox::Ok);
+    inspect(refused, QStringLiteral("Print job refused by the print server"));
 }
 
 void TstTranslationLayout::print()

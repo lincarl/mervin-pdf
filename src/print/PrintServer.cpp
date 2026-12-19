@@ -1,10 +1,12 @@
 #include "print/PrintServer.h"
 
 #include <QPrinterInfo>
+#include <QScopeGuard>
+
+#include <utility>
 
 #ifdef Q_OS_LINUX
 #include <QByteArray>
-#include <QScopeGuard>
 #include <QUrl>
 #include <dlfcn.h>
 #endif
@@ -28,26 +30,96 @@ void *cupsSymbol(const char *name)
 
 } // namespace
 
+namespace {
+
+// What answeringPasswords() keeps while its work runs.
+struct Answering
+{
+    const PasswordAnswer &answer;
+    QByteArray password; // the last one given, which CUPS reads after the callback returns
+    bool answered = false;
+    bool userChanged = false;
+    bool refused = false; // by a test
+
+    void forgetPassword()
+    {
+        password.fill('\0');
+        password.clear();
+    }
+
+    // Null refuses the request.
+    const char *ask(const QString &user, std::optional<Credentials> *given = nullptr)
+    {
+        forgetPassword();
+        std::optional<Credentials> credentials = answer({user, answered});
+        if (given && credentials)
+            *given = credentials;
+        if (!credentials)
+            return nullptr;
+        answered = true;
+        if (credentials->user != user) {
+            setUser(credentials->user.toLocal8Bit());
+            userChanged = true;
+        }
+        password = std::move(credentials->password);
+        return password.constData();
+    }
+
+    static void setUser(const QByteArray &user);
+};
+
+thread_local Answering *answering = nullptr;
+
+#ifdef Q_OS_LINUX
+using Callback = const char *(*)(const char *prompt, void *http, const char *method,
+                                 const char *resource, void *userData);
+using SetCallback = void (*)(Callback callback, void *userData);
+using UserName = const char *(*)();
+
+SetCallback setCallback()
+{
+    static const auto set = reinterpret_cast<SetCallback>(cupsSymbol("cupsSetPasswordCB2"));
+    return set;
+}
+
+UserName userName()
+{
+    static const auto name = reinterpret_cast<UserName>(cupsSymbol("cupsUser"));
+    return name;
+}
+
+// Sets the callback of the innermost answeringPasswords() on this thread, or else CUPS's
+// own, its default on these threads, which null restores.
+void restoreCallback()
+{
+    if (answering && userName()) {
+        setCallback()([](const char *, void *, const char *, const char *, void *userData)
+                          -> const char * {
+            return static_cast<Answering *>(userData)->ask(QString::fromLocal8Bit(userName()()));
+        }, answering);
+    } else {
+        setCallback()(nullptr, nullptr);
+    }
+}
+#endif
+
+} // namespace
+
 bool refusingPasswords(const std::function<void()> &work)
 {
 #ifdef Q_OS_LINUX
-    using Callback = const char *(*)(const char *prompt, void *http, const char *method,
-                                     const char *resource, void *userData);
-    using SetCallback = void (*)(Callback callback, void *userData);
-    static const auto setCallback = reinterpret_cast<SetCallback>(cupsSymbol("cupsSetPasswordCB2"));
-    if (!setCallback) {
+    if (!setCallback()) {
         work();
         return false;
     }
     bool asked = false;
-    setCallback([](const char *, void *, const char *, const char *, void *userData)
-                    -> const char * {
+    setCallback()([](const char *, void *, const char *, const char *, void *userData)
+                      -> const char * {
         *static_cast<bool *>(userData) = true;
         return nullptr;
     }, &asked);
-    // CUPS cannot report the callback it had. On these threads it is its own default,
-    // which null restores.
-    const auto restore = qScopeGuard([] { setCallback(nullptr, nullptr); });
+    // CUPS cannot report the callback it had, which is answeringPasswords()'s or its own.
+    const auto restore = qScopeGuard([] { restoreCallback(); });
     work();
     return asked;
 #else
@@ -55,6 +127,77 @@ bool refusingPasswords(const std::function<void()> &work)
     return false;
 #endif
 }
+
+void Answering::setUser(const QByteArray &user)
+{
+#ifdef Q_OS_LINUX
+    using SetUser = void (*)(const char *user);
+    static const auto set = reinterpret_cast<SetUser>(cupsSymbol("cupsSetUser"));
+    if (set)
+        set(user.isNull() ? nullptr : user.constData());
+#else
+    Q_UNUSED(user);
+#endif
+}
+
+bool answeringPasswords(const PasswordAnswer &answer, const std::function<void()> &work)
+{
+    Answering state{answer};
+    Answering *const outer = std::exchange(answering, &state);
+    const auto restore = qScopeGuard([&state, outer] {
+        state.forgetPassword();
+        answering = outer;
+    });
+#ifdef Q_OS_LINUX
+    using LastError = int (*)();
+    using SetError = void (*)(int status, const char *message, int localize);
+    using SetServer = void (*)(const char *server);
+    static const auto lastError = reinterpret_cast<LastError>(cupsSymbol("cupsLastError"));
+    static const auto setError = reinterpret_cast<SetError>(cupsSymbol("_cupsSetError"));
+    static const auto setServer = reinterpret_cast<SetServer>(cupsSymbol("cupsSetServer"));
+    if (setCallback())
+        restoreCallback();
+    // An error left by an earlier request on this thread is not this work's.
+    if (setError)
+        setError(0, nullptr, 0);
+    const auto forget = qScopeGuard([&state, outer] {
+        answering = outer;
+        if (setCallback())
+            restoreCallback();
+        // The thread's connection keeps the credentials CUPS sent, and the user name
+        // given stays this thread's, so later work on the thread would use them.
+        if (state.answered && setServer)
+            setServer(nullptr);
+        if (state.userChanged)
+            Answering::setUser(QByteArray());
+    });
+    work();
+    if (state.refused)
+        return false;
+    return !lastError || !setError || lastError() <= 0x00ff;
+#else
+    work();
+    return !state.refused;
+#endif
+}
+
+namespace testing {
+
+std::optional<Credentials> requestPassword(const QString &user)
+{
+    Q_ASSERT(answering);
+    std::optional<Credentials> given;
+    answering->ask(user, &given);
+    return given;
+}
+
+void refuseLastRequest()
+{
+    Q_ASSERT(answering);
+    answering->refused = true;
+}
+
+} // namespace testing
 
 std::optional<PrinterList> listPrinters()
 {

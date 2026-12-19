@@ -104,6 +104,11 @@ Warning after a native print failure. Submitted pages cannot be retracted.</extr
         <translation>Nije moguće završiti zadatak štampanja.</translation>
     </message>
     <message>
+        <source>The print server did not accept the print job.</source>
+        <extracomment>The print server, such as CUPS, refused the print job, as when the user canceled its request for a user name and password or the server did not accept them. The server took no pages.</extracomment>
+        <translation>Server za štampanje nije prihvatio zadatak za štampanje.</translation>
+    </message>
+    <message>
         <source>Choose a different file name - use Save edits to write back to the original.</source>
         <extracomment>&quot;Save edits&quot; is a command in the Save menu. Use its translation here.</extracomment>
         <translation>Izaberite drugo ime datoteke. Za upis u izvornu datoteku koristite Sačuvaj izmjene.</translation>
@@ -3041,6 +3046,28 @@ Otvorite sistemska Podešavanja → Podrazumijevane aplikacije (ili desni klik n
     <message>
         <source>Copy property</source>
         <translation>Kopiraj svojstvo</translation>
+    </message>
+</context>
+<context>
+    <name>mervin::PrintPasswordDialog</name>
+    <message>
+        <source>The print server asks for a user name and password to print on %1.</source>
+        <extracomment>Asked when Print sends a job to a printer whose print server, such as CUPS, wants a user name and password first. %1 is the printer&apos;s name. Nothing has printed yet, and Cancel ends the print job.</extracomment>
+        <translation>Server za štampanje traži korisničko ime i lozinku za štampanje na %1.</translation>
+    </message>
+    <message>
+        <source>&amp;User name:</source>
+        <extracomment>The account name the print server knows the user by.</extracomment>
+        <translation>&amp;Korisničko ime:</translation>
+    </message>
+    <message>
+        <source>&amp;Password:</source>
+        <translation>&amp;Lozinka:</translation>
+    </message>
+    <message>
+        <source>The print server did not accept that user name and password.</source>
+        <extracomment>Shown below the password field when the print server refused the user name and password given before for this print job.</extracomment>
+        <translation>Server za štampanje nije prihvatio to korisničko ime i lozinku.</translation>
     </message>
 </context>
 <context>
