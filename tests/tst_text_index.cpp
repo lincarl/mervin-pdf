@@ -416,7 +416,9 @@ void TstTextIndex::rightToLeftFieldTextBelongsToItsWidget()
     QCOMPARE(index.widgetAt(0, alefBet + 3), 0); // gimel dalet
     QCOMPARE(index.widgetAt(0, heVav), 1);
     QCOMPARE(index.widgetAt(0, heVav + 3), 1); // zayin het
-    QCOMPARE(index.widgetAt(0, text.indexOf(QStringLiteral("Printed"))), -1);
+    const int printed = text.indexOf(QStringLiteral("Printed"));
+    QVERIFY2(printed >= 0, qPrintable(text));
+    QCOMPARE(index.widgetAt(0, printed), -1);
 }
 
 QTEST_GUILESS_MAIN(TstTextIndex)
