@@ -1782,6 +1782,14 @@ while the search runs, as it did before searches ran ahead, then waits for the s
 if it has begun. A search whose thread has not begun by then may never begin, so Print
 searches itself instead, and the thread does nothing if it begins later.
 
+A listing that cannot ask the print server, as when the print service is stopped,
+restarting or out of reach, finds no list. libcups then gives no destinations and an
+error other than the "not found" with which a print server without printers answers.
+The last list and the QPrinter prepared for it stay, an open dialog does not change,
+and the next search tries again. When Print has no list yet and its search finds none
+for this reason, the dialog opens without printers, as it does for a server without
+printers, and Print does not search again on the GUI thread.
+
 A print server can ask for a password. CUPS asks through a callback it keeps per
 thread, and Qt registers its password dialog only on the GUI thread, so on a search's
 thread CUPS would prompt on the terminal, which can stop a process started in the

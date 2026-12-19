@@ -79,6 +79,7 @@ struct PrinterSearch::Job
     QString printerFor;              // guarded by mutex
     bool kept = false;               // guarded by mutex
     bool passwordNeeded = false;     // guarded by mutex: the list was refused a password
+    bool failed = false;             // guarded by mutex: the print server could not be asked
     bool done = false;               // guarded by mutex
     std::atomic<bool> abandoned{false};
 };
@@ -211,17 +212,20 @@ void PrinterSearch::start(bool keepPrepared)
                 owner->take();
         };
         // A list made while a password was refused may lack every printer.
-        PrinterList list;
-        if (refusing([&list, &search] { list = search(); })) {
+        std::optional<PrinterList> found;
+        const bool refused = refusing([&found, &search] { found = search(); });
+        if (refused || !found) {
             {
                 const std::lock_guard<std::mutex> lock(job->mutex);
-                job->passwordNeeded = true;
+                job->passwordNeeded = refused;
+                job->failed = !refused;
                 job->done = true;
             }
             job->changed.notify_all();
             background::post(self, take);
             return;
         }
+        const PrinterList &list = *found;
         const QString wanted = wantedPrinter(list.defaultName, list.printers);
         // Its own copy, as the GUI thread takes the list before this thread is done.
         std::optional<Printer> use;
@@ -276,6 +280,13 @@ void PrinterSearch::setList(PrinterList list)
     emit found(*list_);
 }
 
+// A listing that could not ask the print server keeps the last list.
+void PrinterSearch::searchHere()
+{
+    if (std::optional<PrinterList> found = backend_.search())
+        setList(std::move(*found));
+}
+
 void PrinterSearch::take()
 {
     if (!job_)
@@ -287,6 +298,7 @@ void PrinterSearch::take()
     bool done = false;
     bool kept = false;
     bool passwordNeeded = false;
+    bool failed = false;
     {
         const std::lock_guard<std::mutex> lock(job_->mutex);
         if (job_->list && !job_->listTaken) {
@@ -299,14 +311,16 @@ void PrinterSearch::take()
             printerFor = job_->printerFor;
             kept = job_->kept;
             passwordNeeded = job_->passwordNeeded;
+            failed = job_->failed;
             done = true;
         }
     }
     if (done) {
-        // A refused list leaves the last one, and the QPrinter prepared for it, current.
+        // A refused or failed list leaves the last one, and the QPrinter prepared for it,
+        // current.
         if (passwordNeeded) {
             passwordNeeded_ = true;
-        } else if (!kept) {
+        } else if (!kept && !failed) {
             ready_ = std::move(printer);
             readyFor_ = printerFor;
             readyDetails_ = details;
@@ -333,7 +347,9 @@ PrinterSearch::Ready PrinterSearch::forDialog()
         // connection, so this one counts as the search Print starts.
         lastStart_ = backend_.now();
         schedule();
-        setList(backend_.search());
+        searchHere();
+        if (!list_)
+            return {PrinterList(), backend_.printer(nullptr), QPrinterInfo()};
         auto prepared = printerForList();
         return {*list_, std::move(prepared.printer), prepared.details};
     }
@@ -360,17 +376,19 @@ PrinterSearch::Ready PrinterSearch::forDialog()
                 // never begin.
                 job_.reset();
                 schedule();
-                setList(backend_.search());
+                searchHere();
             } else {
                 std::unique_lock<std::mutex> lock(job->mutex);
                 job->changed.wait(lock, [&job] { return job->list || job->done; });
                 lock.unlock();
                 take();
-                if (!list_)
-                    setList(backend_.search());
+                // Here Qt's password dialog can answer the print server. A search that
+                // could not ask the server is not repeated.
+                if (!list_ && passwordNeeded_)
+                    searchHere();
             }
         }
-        return {*list_, std::move(printer), QPrinterInfo()};
+        return {list_.value_or(PrinterList()), std::move(printer), QPrinterInfo()};
     }
     // The list can change while the QPrinter is built, so read it after.
     auto prepared = printerForList();

@@ -56,7 +56,7 @@ bool refusingPasswords(const std::function<void()> &work)
 #endif
 }
 
-PrinterList listPrinters()
+std::optional<PrinterList> listPrinters()
 {
     PrinterList list;
 #ifdef Q_OS_LINUX
@@ -79,9 +79,20 @@ PrinterList listPrinters()
         reinterpret_cast<GetDestinations>(cupsSymbol("cupsGetDests"));
     static const auto freeDestinations =
         reinterpret_cast<FreeDestinations>(cupsSymbol("cupsFreeDests"));
+    using LastError = int (*)();
+    static const auto lastError = reinterpret_cast<LastError>(cupsSymbol("cupsLastError"));
     if (getDestinations && freeDestinations) {
         Destination *destinations = nullptr;
         const int count = getDestinations(&destinations);
+        // A print server without printers answers that it found none. Any other failure,
+        // as from a stopped or unreachable server, leaves no list.
+        if (count == 0 && lastError) {
+            const int status = lastError();
+            if (status > 0x00ff && status != kIppNotFound) {
+                freeDestinations(count, destinations);
+                return std::nullopt;
+            }
+        }
         for (int i = 0; i < count; ++i) {
             const Destination &destination = destinations[i];
             // Qt names a destination and its instance as QCupsPrinterSupport does.

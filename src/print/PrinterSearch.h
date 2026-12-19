@@ -61,7 +61,9 @@ struct PrinterList
 // password while it made its list, that list is dropped and forDialog() searches on the
 // GUI thread instead of starting one. Searches still run on their own, and the next one
 // that makes its list without a request ends this. A QPrinter refused a password is
-// dropped, so forDialog() builds the QPrinter for that list on the GUI thread.
+// dropped, so forDialog() builds the QPrinter for that list on the GUI thread. A search
+// that could not ask the print server leaves the last list and the prepared QPrinter
+// current.
 //
 // Use it only where Qt's print devices may be searched for on another thread while
 // the GUI thread uses its own, as with CUPS on Linux.
@@ -76,8 +78,9 @@ public:
     {
         // GUI thread, once, before the first search.
         std::function<void()> loadSupport;
-        // A background thread, or the GUI thread when none can start (see run).
-        std::function<PrinterList()> search;
+        // A background thread, or the GUI thread when none can start (see run). None
+        // when the print server could not be asked.
+        std::function<std::optional<PrinterList>()> search;
         // Any thread. Reads a printer's details, which builds a print device, and for a
         // printer the print server discovered on the network makes it create a temporary
         // queue that asks the printer.
@@ -140,6 +143,7 @@ private:
     void take(); // takes what the running search has finished so far
     void schedule();
     void setList(PrinterList list);
+    void searchHere();
     struct Prepared
     {
         std::unique_ptr<QPrinter> printer;

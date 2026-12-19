@@ -55,6 +55,7 @@ struct FakeSystem
     std::mutex mutex;
     std::condition_variable changed;
     PrinterList found;       // what the next search finds
+    bool unreachable = false; // searches cannot ask the print server and find no list
     bool hold = false;       // searches wait for release()
     bool holdPrinters = false; // QPrinters built on a search's thread wait for releasePrinters()
     bool holdDetails = false; // details read on a search's thread wait for releaseDetails()
@@ -111,7 +112,7 @@ struct FakeSystem
             const std::lock_guard<std::mutex> lock(fake->mutex);
             fake->supportLoaded = QThread::currentThread() == gui;
         };
-        backend.search = [fake, gui] {
+        backend.search = [fake, gui]() -> std::optional<PrinterList> {
             std::unique_lock<std::mutex> lock(fake->mutex);
             if (!fake->supportLoaded)
                 fake->searchedFirst = true;
@@ -123,6 +124,8 @@ struct FakeSystem
             fake->changed.notify_all();
             fake->changed.wait(lock, [&fake] { return !fake->hold; });
             ++fake->finished;
+            if (fake->unreachable)
+                return std::nullopt;
             return fake->found;
         };
         backend.details = [fake, gui](const QString &) {
@@ -211,6 +214,8 @@ private slots:
     void printWithAListDoesNotWait();
     void printWithoutAListWaitsForTheRunningSearch();
     void printWithoutAListOrSearchSearchesAtOnce();
+    void unreachableServerLeavesTheLastList();
+    void printWithoutAListOpensWhileTheServerIsUnreachable();
     void preparedPrinterFollowsTheListDefault();
     void intervalSearchesKeepTheQPrinterForADiscoveredPrinter();
     void intervalSearchesRebuildTheQPrinterForAQueue();
@@ -409,6 +414,68 @@ void TstPrinterSearch::printWithoutAListOrSearchSearchesAtOnce()
     ready = search.forDialog();
     QCOMPARE(ready.printer->docName(), QStringLiteral("worker:"));
     QTRY_VERIFY(!search.searching());
+}
+
+// A search that cannot ask the print server, as when the print service is stopped or
+// restarting, finds no list. The last list and the QPrinter prepared for it stay, and the
+// next search tries again.
+void TstPrinterSearch::unreachableServerLeavesTheLastList()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    fake->found = printerList({"Office"}, "Office");
+    PrinterSearch search(FakeSystem::backend(fake));
+    QSignalSpy found(&search, &PrinterSearch::found);
+    search.setShown(true);
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(found.size(), 1);
+
+    fake->unreachable = true;
+    fake->now = PrinterSearch::kIntervalMs;
+    search.checkDue();
+    QVERIFY(fake->waitForSearches(2));
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(found.size(), 1);
+    QCOMPARE(names(*search.list()), QStringList{"Office"});
+    QCOMPARE(search.dueAt(), 2 * PrinterSearch::kIntervalMs);
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->hold = true;
+    }
+    auto ready = search.forDialog();
+    QCOMPARE(names(ready.list), QStringList{"Office"});
+    QCOMPARE(ready.printer->docName(), QStringLiteral("worker:Office"));
+    QCOMPARE(fake->workerPrinters.load(), 1);
+
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->unreachable = false;
+        fake->found = printerList({"Office", "Home"}, "Office");
+    }
+    QVERIFY(finishSearch(*fake, search));
+    QCOMPARE(found.size(), 2);
+    QCOMPARE(names(*search.list()), (QStringList{"Office", "Home"}));
+}
+
+// Print opens without printers, as when the server has none, and does not ask the
+// server again on the GUI thread, where an unreachable server would hold it.
+void TstPrinterSearch::printWithoutAListOpensWhileTheServerIsUnreachable()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    fake->unreachable = true;
+    fake->hold = true;
+    PrinterSearch search(FakeSystem::backend(fake));
+    search.setShown(true);
+    QVERIFY(fake->waitForSearches(1));
+    fake->onGuiPrinter = [&fake] { fake->release(); };
+
+    auto ready = search.forDialog();
+    fake->onGuiPrinter = nullptr;
+    QVERIFY(ready.list.printers.isEmpty());
+    QCOMPARE(ready.printer->docName(), QStringLiteral("gui:"));
+    QCOMPARE(fake->guiSearches, 0);
+    QVERIFY(!search.list());
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->started(), 1);
 }
 
 void TstPrinterSearch::preparedPrinterFollowsTheListDefault()
