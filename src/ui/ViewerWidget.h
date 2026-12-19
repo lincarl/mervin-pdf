@@ -743,9 +743,12 @@ private:
     void ensureCanvasRectVisible(const QRectF &canvasRect);
     void keepClearOfFindCard(const QRectF &canvasRect); // after scrolling to a match
     std::optional<QRectF> matchCanvasRect(int matchIndex) const;
-    // Puts a find card that is aside back in its usual place once the current match is
-    // clear of that place or no match is current.
-    void updateFindCardAside();
+    // Shows the find card aside while the current match lies under its usual place, and
+    // puts it back otherwise. Without `mayMove` it only puts back a card that is aside, as
+    // after a scroll, so the card does not hop while the user scrolls. The scheduled form
+    // runs once the current event is done, after a zoom or resize has also scrolled.
+    void placeFindCard(bool mayMove);
+    void scheduleFindCardPlace(bool mayMove);
 
     // Selection drag autoscroll.
     void maybeAutoScroll(QPoint viewportPos);
@@ -911,6 +914,8 @@ private:
     QPointer<QWidget> annotPanel_;          // non-owning; the Comment panel (press guard)
     QPointer<QWidget> findCard_;            // non-owning; the find card (press guard, match scroll)
     QPointer<PanelStack> findStack_;        // non-owning; places findCard_
+    bool findCardPlaceQueued_ = false;
+    bool findCardMayMove_ = false;
     QElapsedTimer sincePanelPopupClosed_;   // started when the unit dropdown closes
 
     // Form-fill (AcroForm) state. formModel_ is null for non-form documents.

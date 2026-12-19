@@ -56,6 +56,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <utility>
 
 namespace mervin {
 
@@ -511,7 +512,7 @@ void ViewerWidget::applyFindResults(std::vector<TextMatch> matches)
         viewport()->update();
     formMatchesStale_ = true;
     syncFormEditorMatches();
-    updateFindCardAside();
+    scheduleFindCardPlace(true);
 }
 
 int ViewerWidget::firstMatchFrom(const TextMatch &place) const
@@ -633,7 +634,7 @@ void ViewerWidget::setDocument(Document *doc)
     findSearching_ = false;
     findQuery_.clear();
     emit findStatusChanged(0, 0);
-    updateFindCardAside();
+    placeFindCard(false);
 
     markMeasurementsSaved();
     emitMeasurementsChanged();
@@ -715,7 +716,7 @@ void ViewerWidget::relayout()
     updateScrollBars();
     if (toolMode_ == ToolMode::FillForms)
         syncFormEditors(); // re-anchor editors after a zoom / rotation / page-mode change
-    updateFindCardAside();
+    scheduleFindCardPlace(true);
     viewport()->update();
     scheduleVisibleRenders();
 }
@@ -1366,7 +1367,7 @@ void ViewerWidget::resizeEvent(QResizeEvent *event)
         syncAnnotPopup();
     if (propertiesPopup_ && propertiesPopup_->isVisible())
         syncPropertiesPopup();
-    updateFindCardAside();
+    scheduleFindCardPlace(true);
     scheduleVisibleRenders();
 }
 
@@ -1494,7 +1495,7 @@ void ViewerWidget::scrollContentsBy(int, int)
         syncAnnotPopup(); // keep the open annotation editor anchored
     if (propertiesPopup_ && propertiesPopup_->isVisible())
         syncPropertiesPopup(); // keep the open properties popup anchored
-    updateFindCardAside();
+    scheduleFindCardPlace(false);
     clearLinkToolTip();
     viewport()->update();
     scheduleVisibleRenders();
@@ -1912,7 +1913,7 @@ void ViewerWidget::goToPage(int pageNo)
         syncAnnotPopup();
     if (propertiesPopup_ && propertiesPopup_->isVisible())
         syncPropertiesPopup();
-    updateFindCardAside();
+    scheduleFindCardPlace(true);
     viewport()->update();
     scheduleVisibleRenders();
 }
@@ -2362,7 +2363,7 @@ void ViewerWidget::clearFind()
     formMatchesStale_ = true;
     syncFormEditorMatches();
     emit findStatusChanged(0, 0);
-    updateFindCardAside();
+    placeFindCard(false);
     viewport()->update();
 }
 
@@ -2382,7 +2383,7 @@ void ViewerWidget::scrollToMatch(int matchIndex)
         if (box.isValid())
             verticalScrollBar()->setValue(std::clamp(box.top() - 20, 0, verticalScrollBar()->maximum()));
         if (!textIndex_->pageReady(m.page)) pendingMatchScroll_ = matchIndex;
-        updateFindCardAside();
+        placeFindCard(false);
         return;
     }
     ensureCanvasRectVisible(*canvasRect);
@@ -2460,7 +2461,7 @@ void ViewerWidget::keepClearOfFindCard(const QRectF &canvasRect)
     // What scrolling cannot uncover, such as a match at Fit Page, moves the card
     // aside instead, so the page stays where it is.
     if (!findCard_ || !findCard_->isVisible()) {
-        updateFindCardAside();
+        placeFindCard(false);
         return;
     }
     constexpr int kClear = 8;
@@ -2488,9 +2489,22 @@ void ViewerWidget::keepClearOfFindCard(const QRectF &canvasRect)
     placeCard();
 }
 
-void ViewerWidget::updateFindCardAside()
+void ViewerWidget::scheduleFindCardPlace(bool mayMove)
 {
-    if (!findStack_ || !findCard_ || !findStack_->isAside(findCard_))
+    if (!findStack_ || !findCard_)
+        return;
+    findCardMayMove_ = findCardMayMove_ || mayMove;
+    if (std::exchange(findCardPlaceQueued_, true))
+        return;
+    QMetaObject::invokeMethod(this, [this] {
+        findCardPlaceQueued_ = false;
+        placeFindCard(std::exchange(findCardMayMove_, false));
+    }, Qt::QueuedConnection);
+}
+
+void ViewerWidget::placeFindCard(bool mayMove)
+{
+    if (!findStack_ || !findCard_ || (!mayMove && !findStack_->isAside(findCard_)))
         return;
     const std::optional<QRectF> canvasRect = findCard_->isHidden() ? std::nullopt
                                                                    : matchCanvasRect(currentMatch_);

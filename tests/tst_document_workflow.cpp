@@ -3181,6 +3181,63 @@ private slots:
         viewer->setDocument(nullptr);
     }
 
+    // A zoom that brings the current match under the card moves the card aside without
+    // scrolling, as Find does. A scroll that brings it there leaves the card in place, so the
+    // card does not hop while the user scrolls.
+    void aZoomMovesTheCardOffTheCurrentMatchAndAScrollDoesNot()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("corners.pdf"));
+        QVERIFY(writeCornersPdf(path));
+        SearchDeliveries deliveries;
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 700);
+        tab.show();
+        QVERIFY(tab.open(path));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setZoomEaseMs(0);
+        viewer->setZoomMode(ViewerWidget::ZoomMode::FitWidth);
+        viewer->setFormMode(true);
+        FindCard *card = tab.findCard();
+        card->open(QStringLiteral("absent"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        const QRect usual = card->geometry();
+        const int fitWidthView = viewer->viewport()->width();
+        card->open(QStringLiteral("Cedar"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        card->next();
+        QCOMPARE(viewer->currentMatchNumber(), 2);
+        QLineEdit *editor = fieldEditor(*viewer, QStringLiteral("Cedar"));
+        QVERIFY(editor);
+        QTRY_VERIFY(editor->property("mervinFindMatch").toByteArray() == QByteArray("current")
+                    && viewer->viewport()->rect().contains(editor->geometry())
+                    && !usual.intersects(editor->geometry()));
+        QCoreApplication::sendPostedEvents();
+        QCOMPARE(card->geometry(), usual);
+
+        QScrollBar *bar = viewer->verticalScrollBar();
+        bar->setValue(bar->value() + editor->geometry().center().y() - usual.center().y());
+        QVERIFY(usual.intersects(editor->geometry()));
+        QCoreApplication::sendPostedEvents();
+        QCOMPARE(card->geometry(), usual);
+
+        viewer->setZoomMode(ViewerWidget::ZoomMode::FitPage);
+        // Fit Page has no vertical scroll bar, so the viewport and the card's usual place
+        // reach further right.
+        const auto home = [&] {
+            return usual.translated(viewer->viewport()->width() - fitWidthView, 0);
+        };
+        QTRY_VERIFY(cardInTheCorner(card, home()));
+        QCOMPARE(bar->maximum(), 0);
+        QVERIFY(home().intersects(editor->geometry()));
+        QVERIFY(!card->geometry().intersects(editor->geometry()));
+        viewer->setDocument(nullptr);
+    }
+
     // Where scrolling can uncover a match under the card, Find scrolls and the card stays.
     void findScrollsAMatchClearOfTheCardWhereItCan()
     {

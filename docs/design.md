@@ -1041,11 +1041,14 @@ scroll bar has a range, `PanelStack` shows the card in the viewport's bottom-rig
 corner with the stack's 12-pixel insets, and the page stays where it is. The other
 panels keep their places, and the card keeps its focus and typing. The card stays in
 its usual place when the match would lie under it in the corner too, or when another
-panel takes up the corner. While the card is aside, the viewer checks the current match
-again after each scroll, zoom, resize, page change, search result, Fill Forms change
-and the end of a search, and puts the card back once the match is clear of its usual
-place or no match is current. Only showing a match moves the card aside. Dragging it
-from the corner moves the stack from there. The stack also raises its panels above
+panel takes up the corner. A match can also come under the card without Find, as when a
+zoom, a resize, Fill Forms or a reload moves it. So after each zoom, resize, page change,
+search result and Fill Forms change, once the change is done (`placeFindCard`), the
+viewer moves the card aside under the same conditions while the current match lies under
+its usual place, without scrolling, and puts it back once the match is clear of that
+place or no match is current. A scroll only puts back a card that is aside and never
+moves it there, so the card does not hop while the user scrolls. Ending the search or
+closing Find puts the card back. Dragging it from the corner moves the stack from there. The stack also raises its panels above
 widgets the viewport gains later, such as form field editors.
 
 Recent-file content search runs on its own worker and opens files independently. It
