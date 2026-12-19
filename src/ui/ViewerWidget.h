@@ -53,6 +53,7 @@ class FormModel;
 class AnnotModel;
 class AnnotPopup;
 class PdfPropertiesPopup;
+class PanelStack;
 
 // The page canvas: a continuous-scroll viewer that renders pages on demand via
 // the RenderEngine and paints cached pixmaps. Also owns the per-document text
@@ -261,8 +262,10 @@ public:
     // place an annotation). Non-owning.
     void setAnnotPanel(QWidget *panel) { annotPanel_ = panel; }
     // The floating find card. Presses over it never reach the page tools, and
-    // scrolling to a match keeps the match out from under it. Non-owning.
-    void setFindCard(QWidget *card) { findCard_ = card; }
+    // scrolling to a match keeps the match out from under it. With the `stack` that
+    // places the card, a match that scrolling cannot uncover moves the card aside
+    // instead. Non-owning.
+    void setFindCard(QWidget *card, PanelStack *stack = nullptr);
 
     // --- form filling (AcroForm) ---
     // The form-fill tool is active (Ctrl+Shift+F): fillable fields are highlighted
@@ -739,6 +742,10 @@ private:
     void scrollToMatch(int matchIndex);
     void ensureCanvasRectVisible(const QRectF &canvasRect);
     void keepClearOfFindCard(const QRectF &canvasRect); // after scrolling to a match
+    std::optional<QRectF> matchCanvasRect(int matchIndex) const;
+    // Puts a find card that is aside back in its usual place once the current match is
+    // clear of that place or no match is current.
+    void updateFindCardAside();
 
     // Selection drag autoscroll.
     void maybeAutoScroll(QPoint viewportPos);
@@ -903,6 +910,7 @@ private:
     QPointer<QWidget> measurePanel_;        // non-owning; the page-overlapping panel
     QPointer<QWidget> annotPanel_;          // non-owning; the Comment panel (press guard)
     QPointer<QWidget> findCard_;            // non-owning; the find card (press guard, match scroll)
+    QPointer<PanelStack> findStack_;        // non-owning; places findCard_
     QElapsedTimer sincePanelPopupClosed_;   // started when the unit dropdown closes
 
     // Form-fill (AcroForm) state. formModel_ is null for non-form documents.

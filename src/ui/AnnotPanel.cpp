@@ -212,7 +212,7 @@ void AnnotPanel::mouseMoveEvent(QMouseEvent *event)
     if (dragging_ && (event->buttons() & Qt::LeftButton)) {
         const QPoint g = event->globalPosition().toPoint();
         if (stack_)
-            stack_->nudge(g - dragLastGlobal_);
+            stack_->nudge(this, g - dragLastGlobal_);
         dragLastGlobal_ = g;
         event->accept();
         return;

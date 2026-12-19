@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QPoint>
 #include <QPointer>
+#include <QRect>
 #include <QVector>
 
 class QWidget;
@@ -27,18 +28,32 @@ public:
     // Reposition every visible panel from the current anchor. Safe to call often.
     void relayout();
 
-    // Drag the whole stack by `delta` (viewport pixels); pins the user anchor.
-    void nudge(const QPoint &delta);
+    // Drag the whole stack by `delta` (viewport pixels) as `dragged` is dragged; pins the
+    // user anchor. Dragging a panel that is aside puts it back in the stack where it is.
+    void nudge(const QWidget *dragged, const QPoint &delta);
+
+    // Show `panel` in the viewport's bottom-right corner instead of its place in the stack
+    // while `cover` (viewport coordinates) lies under that place and clear of the corner,
+    // and the corner is clear of the other panels. Otherwise, and for an empty `cover`, put
+    // it back. The other panels keep their places either way.
+    void keepClearOf(QWidget *panel, const QRectF &cover);
+    bool isAside(const QWidget *panel) const { return panel && aside_ == panel; }
+    // Where the stack places `panel`, also while it is aside.
+    QRect stackGeometry(const QWidget *panel) const;
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void anchorTopRight(); // recompute the default top-right anchor
+    QRect cornerGeometry(const QWidget *panel) const;
+    bool overlapsOthers(const QRect &rect, const QWidget *panel) const;
     QVector<QPointer<QWidget>> panels_;
     QPointer<QWidget> viewport_;
     QPoint anchor_;          // top-right corner of the stack, in viewport coordinates
     bool userMoved_ = false; // once dragged, stop re-pinning to the top-right
+    QPointer<QWidget> aside_;
+    QRect asideHome_;
 };
 
 } // namespace mervin

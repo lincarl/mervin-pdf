@@ -10,6 +10,7 @@
 #include "render/RenderTypes.h"
 #include "ui/AnnotPopup.h"
 #include "ui/Icons.h"
+#include "ui/PanelStack.h"
 #include "ui/PdfPropertiesPopup.h"
 #include "ui/ThemeTokens.h"
 
@@ -510,6 +511,7 @@ void ViewerWidget::applyFindResults(std::vector<TextMatch> matches)
         viewport()->update();
     formMatchesStale_ = true;
     syncFormEditorMatches();
+    updateFindCardAside();
 }
 
 int ViewerWidget::firstMatchFrom(const TextMatch &place) const
@@ -631,6 +633,7 @@ void ViewerWidget::setDocument(Document *doc)
     findSearching_ = false;
     findQuery_.clear();
     emit findStatusChanged(0, 0);
+    updateFindCardAside();
 
     markMeasurementsSaved();
     emitMeasurementsChanged();
@@ -712,6 +715,7 @@ void ViewerWidget::relayout()
     updateScrollBars();
     if (toolMode_ == ToolMode::FillForms)
         syncFormEditors(); // re-anchor editors after a zoom / rotation / page-mode change
+    updateFindCardAside();
     viewport()->update();
     scheduleVisibleRenders();
 }
@@ -1362,6 +1366,7 @@ void ViewerWidget::resizeEvent(QResizeEvent *event)
         syncAnnotPopup();
     if (propertiesPopup_ && propertiesPopup_->isVisible())
         syncPropertiesPopup();
+    updateFindCardAside();
     scheduleVisibleRenders();
 }
 
@@ -1489,6 +1494,7 @@ void ViewerWidget::scrollContentsBy(int, int)
         syncAnnotPopup(); // keep the open annotation editor anchored
     if (propertiesPopup_ && propertiesPopup_->isVisible())
         syncPropertiesPopup(); // keep the open properties popup anchored
+    updateFindCardAside();
     clearLinkToolTip();
     viewport()->update();
     scheduleVisibleRenders();
@@ -1906,6 +1912,7 @@ void ViewerWidget::goToPage(int pageNo)
         syncAnnotPopup();
     if (propertiesPopup_ && propertiesPopup_->isVisible())
         syncPropertiesPopup();
+    updateFindCardAside();
     viewport()->update();
     scheduleVisibleRenders();
 }
@@ -2355,6 +2362,7 @@ void ViewerWidget::clearFind()
     formMatchesStale_ = true;
     syncFormEditorMatches();
     emit findStatusChanged(0, 0);
+    updateFindCardAside();
     viewport()->update();
 }
 
@@ -2368,14 +2376,31 @@ void ViewerWidget::scrollToMatch(int matchIndex)
     if (layoutMode_.scroll == ViewLayout::Scroll::Single && m.page != currentPage_)
         goToPage(m.page);
 
-    const auto rects = textIndex_->rangeRects(m.page, m.start, m.length);
-    if (rects.empty()) {
+    const std::optional<QRectF> canvasRect = matchCanvasRect(matchIndex);
+    if (!canvasRect) {
         const QRect box = layout_.pageRect(m.page);
         if (box.isValid())
             verticalScrollBar()->setValue(std::clamp(box.top() - 20, 0, verticalScrollBar()->maximum()));
         if (!textIndex_->pageReady(m.page)) pendingMatchScroll_ = matchIndex;
+        updateFindCardAside();
         return;
     }
+    ensureCanvasRectVisible(*canvasRect);
+    keepClearOfFindCard(*canvasRect);
+    if (layoutMode_.scroll != ViewLayout::Scroll::Single)
+        updateCurrentPage();
+}
+
+std::optional<QRectF> ViewerWidget::matchCanvasRect(int matchIndex) const
+{
+    if (matchIndex < 0 || matchIndex >= static_cast<int>(matches_.size()) || !textIndex_)
+        return std::nullopt;
+    const TextMatch &m = matches_[matchIndex];
+    if (!layout_.pageRect(m.page).isValid())
+        return std::nullopt;
+    const auto rects = textIndex_->rangeRects(m.page, m.start, m.length);
+    if (rects.empty())
+        return std::nullopt;
     QRectF canvasRect;
     const auto unite = [&](const QRectF &pageRect) {
         const QRectF c = pageRectToCanvas(m.page, pageRect);
@@ -2417,10 +2442,13 @@ void ViewerWidget::scrollToMatch(int matchIndex)
                 unite(field->rect);
         }
     }
-    ensureCanvasRectVisible(canvasRect);
-    keepClearOfFindCard(canvasRect);
-    if (layoutMode_.scroll != ViewLayout::Scroll::Single)
-        updateCurrentPage();
+    return canvasRect;
+}
+
+void ViewerWidget::setFindCard(QWidget *card, PanelStack *stack)
+{
+    findCard_ = card;
+    findStack_ = stack;
 }
 
 void ViewerWidget::keepClearOfFindCard(const QRectF &canvasRect)
@@ -2429,13 +2457,21 @@ void ViewerWidget::keepClearOfFindCard(const QRectF &canvasRect)
     // it just clear of the card: below it while the card sits in the top half of
     // the view (its usual place), above it otherwise. With no vertical room left,
     // as at the top of a page in single-page mode, move it left of the card.
-    if (!findCard_ || !findCard_->isVisible())
+    // What scrolling cannot uncover, such as a match at Fit Page, moves the card
+    // aside instead, so the page stays where it is.
+    if (!findCard_ || !findCard_->isVisible()) {
+        updateFindCardAside();
         return;
+    }
     constexpr int kClear = 8;
-    const QRectF card(findCard_->geometry());
+    const QRectF card(findStack_ ? findStack_->stackGeometry(findCard_) : findCard_->geometry());
     QRectF onScreen = canvasRect.translated(-contentOffset());
+    const auto placeCard = [&] {
+        if (findStack_)
+            findStack_->keepClearOf(findCard_, canvasRect.translated(-contentOffset()));
+    };
     if (!onScreen.intersects(card))
-        return;
+        return placeCard();
     QScrollBar *vb = verticalScrollBar();
     const bool cardHigh = card.center().y() < viewport()->height() / 2.0;
     const double wantTop = cardHigh ? card.bottom() + kClear : card.top() - kClear - onScreen.height();
@@ -2443,12 +2479,22 @@ void ViewerWidget::keepClearOfFindCard(const QRectF &canvasRect)
                             vb->minimum(), vb->maximum()));
     onScreen = canvasRect.translated(-contentOffset());
     if (!onScreen.intersects(card))
-        return;
+        return placeCard();
     QScrollBar *hb = horizontalScrollBar();
     const double overlap = onScreen.right() - (card.left() - kClear);
     if (overlap > 0)
         hb->setValue(std::clamp(hb->value() + static_cast<int>(std::lround(overlap)),
                                 hb->minimum(), hb->maximum()));
+    placeCard();
+}
+
+void ViewerWidget::updateFindCardAside()
+{
+    if (!findStack_ || !findCard_ || !findStack_->isAside(findCard_))
+        return;
+    const std::optional<QRectF> canvasRect = findCard_->isHidden() ? std::nullopt
+                                                                   : matchCanvasRect(currentMatch_);
+    findStack_->keepClearOf(findCard_, canvasRect ? canvasRect->translated(-contentOffset()) : QRectF());
 }
 
 void ViewerWidget::ensureCanvasRectVisible(const QRectF &c)

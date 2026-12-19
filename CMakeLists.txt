@@ -285,6 +285,8 @@ add_library(mervin_viewer STATIC
     src/ui/ViewerMeasurements.cpp
     src/ui/AnnotPopup.cpp
     src/ui/AnnotPopup.h
+    src/ui/PanelStack.cpp
+    src/ui/PanelStack.h
     src/ui/PdfPropertiesPopup.cpp
     src/ui/PdfPropertiesPopup.h
 )
@@ -336,8 +338,6 @@ add_library(mervin_app STATIC
     src/ui/WaitBar.cpp
     src/ui/WaitBar.h
     src/ui/MeasureTypes.h
-    src/ui/PanelStack.cpp
-    src/ui/PanelStack.h
     src/ui/AnnotPanel.cpp
     src/ui/AnnotPanel.h
     src/dialogs/ExportMeasureDialog.cpp

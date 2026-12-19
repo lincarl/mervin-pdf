@@ -556,7 +556,6 @@ TabPage::TabPage(RenderEngine *engine, QWidget *parent)
     // intent; the viewer owns the matches. Closing it ends the search, so the
     // highlights go and typing returns to the page.
     findCard_ = new FindCard(viewer_->viewport());
-    viewer_->setFindCard(findCard_);
     connect(findCard_, &FindCard::searchChanged, viewer_, &ViewerWidget::startFind);
     connect(findCard_, &FindCard::findNext, viewer_, &ViewerWidget::findNext);
     connect(findCard_, &FindCard::findPrev, viewer_, &ViewerWidget::findPrev);
@@ -574,6 +573,7 @@ TabPage::TabPage(RenderEngine *engine, QWidget *parent)
     // open/close order (incl. a document switch, which resets tool state and
     // emits the *Changed signals below).
     panelStack_ = new PanelStack(viewer_->viewport(), this);
+    viewer_->setFindCard(findCard_, panelStack_);
     findCard_->setStack(panelStack_);
     measurePanel_->setStack(panelStack_);
     annotPanel_->setStack(panelStack_);
