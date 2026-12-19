@@ -1768,8 +1768,11 @@ next one. A second Print before the next search ends builds one for the printer 
 list gives, which reads that printer's details from the server.
 
 A search lists the printers without their details, from libcups's destinations: their
-names, descriptions and the default printer, which ask only the print server and the
-local DNS-SD service (`printing::listPrinters()`). Reading a printer's details builds a
+names and descriptions, which ask only the print server and the local DNS-SD service
+(`printing::listPrinters()`). It takes the default printer from Qt
+(`QPrinterInfo::defaultPrinterName()`), which asks the same, as the destinations mark no
+default when the user's lpoptions file has options for the print server's default
+printer, or when `PRINTER` names an instance, while Qt still finds one. Reading a printer's details builds a
 print device, and for a printer CUPS discovered on the network without a queue, as a
 driverless printer on a desktop without cups-browsed, that makes the print server create
 a temporary queue and ask the printer. Its destination lacks the queue URI

@@ -17,8 +17,8 @@ namespace mervin::printing {
 // than Linux it only runs work.
 bool refusingPasswords(const std::function<void()> &work);
 
-// The printers and the default printer, with their names and descriptions as Qt gives
-// them and, on Linux, which ones the print server discovered on the network without a
+// The printers and the default printer, with their names, descriptions and default as Qt
+// gives them and, on Linux, which ones the print server discovered on the network without a
 // permanent queue, but without their details, which only a print device gives. Building
 // one per printer, as QPrinterInfo::availablePrinters() does, makes the print server
 // create a temporary queue for each printer it discovered on the network, which asks

@@ -112,11 +112,13 @@ std::optional<PrinterList> listPrinters()
                 else if (qstrcmp(option.name, "printer-is-temporary") == 0)
                     temporary = qstrcmp(option.value, "true") == 0;
             }
-            if (destination.isDefault)
-                list.defaultName = name;
             list.printers.append({name, description, std::nullopt, !queued || temporary});
         }
         freeDestinations(count, destinations);
+        // cupsGetDests() marks no default when lpoptions has options for the server's
+        // default printer, or when PRINTER names an instance, while Qt still finds one.
+        // QPrinter and the print dialogs use Qt's.
+        list.defaultName = QPrinterInfo::defaultPrinterName();
         return list;
     }
     for (const QString &name : QPrinterInfo::availablePrinterNames())
