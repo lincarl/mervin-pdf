@@ -1834,11 +1834,10 @@ selection. When the selected printer leaves, the dialog selects the default prin
 else the first one left, as choosing it by hand would, with its paper sizes and
 preview, or Print to file when none is left. While Print to file is selected, it stays
 selected. As with a choice by hand, the new selection is remembered only when the user
-then prints. A search brings no details, so details read earlier for printers that are
-not selected are read again when one is chosen, while the selected printer keeps its
-paper list. A list that brings new details, as the one Print starts with, has the paper
-sizes read from older details read again; the selected printer's paper list changes
-only when they differ, and its paper stays when the printer still takes it.
+then prints. Only the list the dialog opens with has details: on Linux for the printer
+it opens on, and on Windows, where no search runs, for every printer. The lists searches
+bring have none, so details read earlier for printers that are not selected are read
+again when one is chosen, while the selected printer keeps its details and paper list.
 
 In two cases the first search after opening does more, as long as the user has not
 given the dialog any input yet, every choice is still as the dialog opened, and
