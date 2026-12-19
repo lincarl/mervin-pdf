@@ -1838,8 +1838,8 @@ worker or the native print dialog. Qt's Windows print devices share an unlocked 
 so on Windows, and when the worker cannot start, Print searches on the GUI thread
 after the QPrinter exists, as before. The dialog uses the details the lists bring,
 which give a printer's paper sizes and default paper. It reads a printer's details
-itself only for a printer the latest list has none for, a discovered printer, when that
-printer is chosen or named by the saved choices it restores, and not again while it
+itself only for a printer the latest list has none for, as a discovered printer, when
+that printer is chosen or named by the saved choices it restores, and not again while it
 stays selected. Records Qt could not resolve have no name and are left out.
 
 Exit tells a running search to stop at its next step and gives it 200 ms, or 3 s on
@@ -1853,24 +1853,25 @@ over then, so the wait stays 200 ms. The single-instance lock
 is normally released by then. When writes of the app's own files are stuck, the
 process keeps it until it ends, and the next copy waits up to these 3 s longer.
 
-The Print dialog opens on the default printer of the last search, which can be up
-to five minutes old, and keeps that selection. Every search that finishes while the
-dialog is open updates its printer list, including the first one after opening. New
-printers join the list and printers that left disappear, without changing the
-selection, the focus, the preview or the dialog's size. A name wider than the list is
-shortened until the list opens. A changed default printer does not change the
-selection. When the selected printer leaves, the dialog selects the default printer,
-else the first one left, as choosing it by hand would, with its paper sizes and
-preview, or Print to file when none is left. While Print to file is selected, it stays
-selected. As with a choice by hand, the new selection is remembered only when the user
-then prints. Every list a search brings has the details of each printer with a
-permanent queue, and on Windows, where no search runs, the list the dialog opens with
-has every printer's. Those details replace the ones the dialog had, and when they give
-the selected printer other paper sizes, its paper list changes, keeping the chosen paper
-when the printer still offers it, else its default or first paper. A discovered printer has
-details only in the list of a search that prepared a QPrinter for it, as the search
-Print starts usually does. Without them, the selected printer keeps the details and
-paper list the dialog has until it is chosen again, and details read earlier for any
+The Print dialog opens on the default printer of the last search, which can be up to
+five minutes old, and keeps that selection. Every search that finishes while the dialog
+is open updates its printer list, including the first one after opening. New printers
+join the list and printers that left disappear, without changing the selection, the
+focus, the preview or the dialog's size. A name wider than the list is shortened until
+the list opens. A changed default printer does not change the selection. When the
+selected printer leaves, the dialog selects the default printer, else the first one
+left, as choosing it by hand would, with its paper sizes and preview, or Print to file
+when none is left. While Print to file is selected, it stays selected. As with a choice
+by hand, the new selection is remembered only when the user then prints. Every list a
+search brings from its thread has the details of each printer with a permanent queue; a
+list Print makes on the GUI thread, after a password request or when the search's thread
+does not begin, has none. On Windows, where no search runs, the list the dialog opens
+with has every printer's. Those details replace the ones the dialog had, and when they
+give the selected printer other paper sizes, its paper list changes, keeping the chosen
+paper when the printer still offers it, else its default or first paper. A discovered
+printer has details only in the list of a search that prepared a QPrinter for it, as the
+search Print starts usually does. Without them, the selected printer keeps the details
+and paper list the dialog has until it is chosen again, and details read earlier for any
 other printer are read again when it is chosen.
 
 In two cases the first search after opening does more, as long as the user has not
