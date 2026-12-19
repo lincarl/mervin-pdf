@@ -244,6 +244,37 @@ printing::Preferences savedForHome(PrintDialog &dialog)
     return saved;
 }
 
+// The test printers do not exist, so unless a test supplies its own, Qt's switch and
+// lookups behave as without them and never ask the host's print server about one.
+class TestPrintDialog : public PrintDialog
+{
+public:
+    TestPrintDialog(QPrinter *printer, RenderEngine *engine, Document *document, int rotation,
+                    QPageLayout::Orientation initialOrientation, int currentPage,
+                    const QString &suggestedFileName, QWidget *parent = nullptr,
+                    PaperQuery paperQuery = {},
+                    std::optional<printing::PrinterList> printers = std::nullopt,
+                    PrinterCheck printerCheck = {}, PrinterSwitch printerSwitch = {},
+                    PrinterLookup printerLookup = {})
+        : PrintDialog(printer, engine, document, rotation, initialOrientation, currentPage,
+                      suggestedFileName, parent, std::move(paperQuery), std::move(printers),
+                      std::move(printerCheck),
+                      printerSwitch ? std::move(printerSwitch) : PrinterSwitch(switchWithoutPrinters),
+                      printerLookup ? std::move(printerLookup)
+                                    : PrinterLookup([](const QString &) { return QPrinterInfo(); }))
+    {
+    }
+
+private:
+    // As QPrinter::setPrinterName(), which leaves the QPrinter as it is for a printer it
+    // cannot find.
+    static void switchWithoutPrinters(QPrinter &printer, const QString &name)
+    {
+        if (name.isEmpty())
+            printer.setOutputFormat(QPrinter::PdfFormat);
+    }
+};
+
 } // namespace
 
 class TstPrintDialog : public QObject
@@ -350,7 +381,7 @@ void TstPrintDialog::defaultsAndLiveSettings()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 2, "coloured");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 2, "coloured");
     dialog.show();
     auto *preview = dialog.findChild<PrintPreviewWidget *>();
     auto *alignment = dialog.findChild<QComboBox *>("printAlignment");
@@ -459,7 +490,7 @@ void TstPrintDialog::automaticScaleFollowsPreviewGeometry()
     QCOMPARE(document->pageSize(1), pageSizes.last());
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "mixed");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "mixed");
     dialog.show();
     auto *percent = dialog.findChild<QSpinBox *>("printScalePercent");
     auto *next = dialog.findChild<QPushButton *>("printNextPage");
@@ -509,7 +540,7 @@ void TstPrintDialog::automaticScaleFollowsPreviewGeometry()
 
     QPrinter rotatedPrinter;
     configurePrinter(rotatedPrinter);
-    PrintDialog rotated(&rotatedPrinter, &engine, document.get(), 90,
+    TestPrintDialog rotated(&rotatedPrinter, &engine, document.get(), 90,
                         QPageLayout::Portrait, 1, "rotated");
     rotated.show();
     auto *rotatedPercent = rotated.findChild<QSpinBox *>("printScalePercent");
@@ -529,7 +560,7 @@ void TstPrintDialog::repeatPageControlsAndIndependentOrientation()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "repeat");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "repeat");
     auto *layout = dialog.findChild<QComboBox *>("printPageLayout");
     auto *rows = dialog.findChild<QSpinBox *>("printRows");
     auto *columns = dialog.findChild<QSpinBox *>("printColumns");
@@ -588,7 +619,7 @@ void TstPrintDialog::preferencesRestoreAllChoices()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog source(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "source");
+    TestPrintDialog source(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "source");
     const auto combo = [&source](const char *name, int value) {
         auto *control = source.findChild<QComboBox *>(name);
         QVERIFY(control);
@@ -648,7 +679,7 @@ void TstPrintDialog::preferencesRestoreAllChoices()
 
     QPrinter restoredPrinter;
     configurePrinter(restoredPrinter);
-    PrintDialog restored(&restoredPrinter, &engine, document.get(), 0,
+    TestPrintDialog restored(&restoredPrinter, &engine, document.get(), 0,
                          QPageLayout::Portrait, 2, "restored");
     restored.restorePreferences(saved);
     QVERIFY(restored.preferences() == saved);
@@ -693,7 +724,7 @@ void TstPrintDialog::preferencesFallBackForUnavailablePrinterAndPaper()
     const QPageSize stock(QSizeF(510, 737), QPageSize::Point,
                           QStringLiteral("Driver stock"), QPageSize::ExactMatch);
     const QPageSize letter(QPageSize::Letter);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
         "fallback", nullptr, [stock, letter](const QString &) {
             return PrintDialog::PaperCapabilities{{stock, letter}, false, {}, {}};
         });
@@ -750,7 +781,7 @@ void TstPrintDialog::preferencesHandleChangedPageCounts()
     QCOMPARE(document->pageCount(), 3);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 2, "shorter");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 2, "shorter");
     auto *from = dialog.findChild<QSpinBox *>("printFromPage");
     auto *to = dialog.findChild<QSpinBox *>("printToPage");
     auto *custom = dialog.findChild<QLineEdit *>("printPages");
@@ -799,7 +830,7 @@ void TstPrintDialog::printerChangesSelectDefaultPaper()
     const QPageSize custom(QSizeF(180, 260), QPageSize::Millimeter,
                            QStringLiteral("Custom stock"), QPageSize::ExactMatch);
     QVERIFY(printer.setPageSize(custom));
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
     auto *colour = dialog.findChild<QComboBox *>("printColour");
@@ -865,7 +896,7 @@ void TstPrintDialog::printerPaperAliasesReuseEntries()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
     QVERIFY(printers && paper);
@@ -955,7 +986,7 @@ void TstPrintDialog::nativePaperSwitchAndPdfFallback()
     QPrinter printer;
     configurePrinter(printer);
     QStringList queries;
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
         "coloured", nullptr, [&queries](const QString &name) {
             queries.append(name);
             if (name == QStringLiteral("A4"))
@@ -1025,7 +1056,7 @@ void TstPrintDialog::systemHandoffKeepsSelectedPrinterDefault()
     QPrinter printer;
     configurePrinter(printer);
     QVERIFY(printer.setPageSize(QPageSize(QPageSize::A5)));
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured",
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured",
                        nullptr, {}, std::nullopt, onAnyPrinter);
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
@@ -1078,7 +1109,7 @@ void TstPrintDialog::systemHandoffRestoresPreferences()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 2, "saved",
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 2, "saved",
                        nullptr, {}, std::nullopt, onAnyPrinter);
     Preferences saved = dialog.preferences();
     saved.paperKey = QPageSize(QPageSize::A5).key();
@@ -1138,7 +1169,7 @@ void TstPrintDialog::restoredDuplexReachesPrinter()
     configurePrinter(geometry);
     DuplexPrintEngine properties(geometry.printEngine());
     EnginePrinter printer(&properties, geometry.paintEngine());
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "duplex",
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "duplex",
                        nullptr, {}, std::nullopt, onAnyPrinter);
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     QVERIFY(printers);
@@ -1175,7 +1206,7 @@ void TstPrintDialog::customOrderValidationAndStaleResults()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 2, "coloured");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 2, "coloured");
     dialog.show();
     auto *preview = dialog.findChild<PrintPreviewWidget *>();
     auto *custom = dialog.findChild<QRadioButton *>("printCustomPages");
@@ -1232,7 +1263,7 @@ void TstPrintDialog::sheetAlwaysFitsAfterResizeAndOrientation()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
     dialog.show();
     auto *preview = dialog.findChild<PrintPreviewWidget *>();
     auto *landscape = dialog.findChild<QRadioButton *>("printLandscape");
@@ -1263,7 +1294,7 @@ void TstPrintDialog::sheetAlwaysFitsAfterResizeAndOrientation()
     // becomes 160 × 75 after a quarter turn, independently of paper orientation.
     QPrinter rotatedPrinter;
     configurePrinter(rotatedPrinter);
-    PrintDialog rotatedDialog(&rotatedPrinter, &engine, document.get(), 90,
+    TestPrintDialog rotatedDialog(&rotatedPrinter, &engine, document.get(), 90,
                               QPageLayout::Landscape, 1, "rotated");
     rotatedDialog.show();
     auto *rotatedPreview = rotatedDialog.findChild<PrintPreviewWidget *>();
@@ -1283,7 +1314,7 @@ void TstPrintDialog::settingsChangesRenderAtOnceAndCoalesceBursts()
     // A screen-resolution printer would cap the black-and-white preview below 150 dpi.
     QPrinter printer(QPrinter::HighResolution);
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
     dialog.show();
     auto *preview = dialog.findChild<PrintPreviewWidget *>();
     auto *colour = dialog.findChild<QComboBox *>("printColour");
@@ -1353,7 +1384,7 @@ void TstPrintDialog::typedPageSelectionsWaitForAPause()
 
     // Typing in the custom field selects Custom, and still waits.
     {
-        PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
+        TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
         dialog.show();
         auto *preview = dialog.findChild<PrintPreviewWidget *>();
         auto *customRadio = dialog.findChild<QRadioButton *>("printCustomPages");
@@ -1372,7 +1403,7 @@ void TstPrintDialog::typedPageSelectionsWaitForAPause()
     }
 
     // Typing in a page range box waits. An arrow step after the pause renders at once.
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
     auto *preview = dialog.findChild<PrintPreviewWidget *>();
     auto *range = dialog.findChild<QRadioButton *>("printPageRange");
     auto *from = dialog.findChild<QSpinBox *>("printFromPage");
@@ -1408,7 +1439,7 @@ void TstPrintDialog::blackAndWhitePreviewConvertsOnce()
     // A screen-resolution printer would cap the black-and-white preview below 300 dpi.
     QPrinter printer(QPrinter::HighResolution);
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
     dialog.show();
     auto *preview = dialog.findChild<PrintPreviewWidget *>();
     auto *colour = dialog.findChild<QComboBox *>("printColour");
@@ -1514,7 +1545,7 @@ void TstPrintDialog::previewReportsAnUnrenderablePage()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "huge");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "huge");
     dialog.show();
     auto *preview = dialog.findChild<PrintPreviewWidget *>();
     auto *scale = dialog.findChild<QComboBox *>("printScale");
@@ -1568,7 +1599,7 @@ void TstPrintDialog::previewPredictsAPrintRefusal()
     QVERIFY(document);
     QPrinter printer(QPrinter::HighResolution);
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "long");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "long");
     dialog.show();
     auto *preview = dialog.findChild<PrintPreviewWidget *>();
     auto *scale = dialog.findChild<QComboBox *>("printScale");
@@ -1603,7 +1634,7 @@ void TstPrintDialog::previewShowsTheVisiblePartOfALargePage()
     // A screen-resolution printer would cap the black-and-white preview below 300 dpi.
     QPrinter printer(QPrinter::HighResolution);
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "large");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "large");
     dialog.show();
     auto *preview = dialog.findChild<PrintPreviewWidget *>();
     auto *scale = dialog.findChild<QComboBox *>("printScale");
@@ -1661,7 +1692,7 @@ void TstPrintDialog::cancellingSaveKeepsDialogOpen()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "coloured");
     dialog.show();
     auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
     auto *print = dialog.findChild<QPushButton *>("printConfirm");
@@ -1692,7 +1723,7 @@ void TstPrintDialog::foundPrintersJoinAndLeaveWithoutChangingTheSelection()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(),
                        listOf({"Office", "Home", "Lab"}));
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
@@ -1743,7 +1774,7 @@ void TstPrintDialog::removedSelectedPrinterSwitchesLikeAManualChoice()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(),
                        listOf({"Office", "Home", "Lab"}));
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
@@ -1806,7 +1837,7 @@ void TstPrintDialog::foundPrintersKeepTheDialogSize()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office"}));
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *settings = dialog.findChild<QScrollArea *>("printSettingsScroll");
@@ -1869,7 +1900,7 @@ void TstPrintDialog::firstInputEndsTheFirstSearchExceptions()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office"}, "Office"));
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *copies = dialog.findChild<QSpinBox *>("printCopies");
@@ -1925,7 +1956,7 @@ void TstPrintDialog::firstSearchRestoresAMissingSavedPrinter()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office"}));
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
@@ -1940,7 +1971,7 @@ void TstPrintDialog::firstSearchRestoresAMissingSavedPrinter()
 
     QPrinter freshPrinter;
     configurePrinter(freshPrinter);
-    PrintDialog fresh(&freshPrinter, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog fresh(&freshPrinter, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                       "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}));
     fresh.restorePreferences(saved);
     auto *freshPaper = fresh.findChild<QComboBox *>("printPaperSize");
@@ -1961,7 +1992,7 @@ void TstPrintDialog::changedChoicesKeepTheirPrinterWhenTheSavedOneReturns()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office"}));
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *copies = dialog.findChild<QSpinBox *>("printCopies");
@@ -1982,7 +2013,7 @@ void TstPrintDialog::laterSearchesKeepTheSelectionWhenTheSavedPrinterReturns()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office"}));
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *copies = dialog.findChild<QSpinBox *>("printCopies");
@@ -2005,7 +2036,7 @@ void TstPrintDialog::savedPrintToFileReturnsWithItsPrinter()
     QVERIFY(document);
     const auto open = [&](QPrinter &printer, const QStringList &names) {
         configurePrinter(printer);
-        return std::make_unique<PrintDialog>(&printer, &engine, document.get(), 0,
+        return std::make_unique<TestPrintDialog>(&printer, &engine, document.get(), 0,
             QPageLayout::Portrait, 1, "coloured", nullptr, onePaperEach(), listOf(names, "Office"));
     };
     QPrinter printer;
@@ -2037,7 +2068,7 @@ void TstPrintDialog::changedDefaultPrinterKeepsTheSelection()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"));
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     QVERIFY(printers);
@@ -2058,7 +2089,7 @@ void TstPrintDialog::firstSearchReplacesARemovedPrinterWithItsPaper()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"));
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
@@ -2090,7 +2121,7 @@ void TstPrintDialog::identicalSearchChangesNothing()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"));
     auto *percent = dialog.findChild<QSpinBox *>("printScalePercent");
     auto *colour = dialog.findChild<QComboBox *>("printColour");
@@ -2130,7 +2161,7 @@ void TstPrintDialog::dialogOpensOnTheListDefault()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Home"));
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     QVERIFY(printers);
@@ -2149,7 +2180,7 @@ void TstPrintDialog::printRefusesAPrinterTheQPrinterIsNotOn()
     // CUPS printer names cannot contain spaces, so no print server has these.
     const QString office = QStringLiteral("Office test printer");
     const QString home = QStringLiteral("Home test printer");
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({office, home}, office));
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
@@ -2191,7 +2222,7 @@ void TstPrintDialog::printSkipsEveryGonePrinter()
     QPrinter printer;
     configurePrinter(printer);
     // Only Office exists. Lab is the default printer.
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Home", "Lab", "Office"}, "Lab"),
                        [](const QPrinter &, const QString &name) { return name == "Office"; });
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
@@ -2226,7 +2257,7 @@ void TstPrintDialog::printerQtCannotSwitchToIsAskedAboutOnce()
     QHash<QString, int> switches;
     bool homeBack = false;
     QString on; // the printer the QPrinter is on
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"),
                        [&on](const QPrinter &, const QString &name) { return on == name; },
                        [&](QPrinter &switched, const QString &name) {
@@ -2305,7 +2336,7 @@ void TstPrintDialog::secondPrintRightAfterASwitchIsIgnored()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"),
                        [](const QPrinter &, const QString &name) { return name == "Office"; });
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
@@ -2343,7 +2374,7 @@ void TstPrintDialog::searchesWaitWhilePrintersAreChosen()
         PrintDialog *self = nullptr;
         bool pressed = false;
         bool delivered = false;
-        PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+        TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
             "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"),
             [&self, &pressed, &delivered](const QPrinter &, const QString &name) {
                 if (self && pressed && !std::exchange(delivered, true))
@@ -2381,7 +2412,7 @@ void TstPrintDialog::systemDialogueOpensOnTheReplacementPrinter()
         QPrinter printer;
         configurePrinter(printer);
         // Only Office exists.
-        PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+        TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                            "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"),
                            [](const QPrinter &, const QString &name) { return name == "Office"; });
         auto *printers = dialog.findChild<QComboBox *>("printPrinter");
@@ -2407,7 +2438,7 @@ void TstPrintDialog::systemDialogueWithNoPrinterLeftSaysSo()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"),
                        [](const QPrinter &, const QString &) { return false; });
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
@@ -2463,7 +2494,7 @@ void TstPrintDialog::firstSearchAppliesPrinterDefaultsAtOnce()
         configurePrinter(printer);
         printer.setPageSize(opened);
         on.clear();
-        PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+        TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                            "coloured", nullptr, paper, listOf({}), onPrinter, switchTo, lookup);
         auto *printers = dialog.findChild<QComboBox *>("printPrinter");
         auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
@@ -2509,7 +2540,7 @@ void TstPrintDialog::firstSearchShowsWhatAFreshListWouldShow()
     QVERIFY(document);
     const auto open = [&](QPrinter &printer) {
         configurePrinter(printer);
-        return std::make_unique<PrintDialog>(&printer, &engine, document.get(), 0,
+        return std::make_unique<TestPrintDialog>(&printer, &engine, document.get(), 0,
             QPageLayout::Portrait, 1, "coloured", nullptr, onePaperEach(), listOf({}));
     };
     {
@@ -2601,7 +2632,7 @@ void TstPrintDialog::searchesWaitWhilePrintIsCarriedOut()
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"));
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
@@ -2651,7 +2682,7 @@ void TstPrintDialog::listsWithoutDetailsKeepTheSelectedPaperSizes()
         ++lookups[name];
         return QPrinterInfo();
     };
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, paper, listOf({"Office", "Home"}, "Office"), {}, {},
                        lookup);
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
@@ -2688,7 +2719,7 @@ void TstPrintDialog::newPrinterDetailsRefreshPaperSizes()
     configurePrinter(printer);
     // Home's first details lack its paper sizes, as when Qt cannot read them.
     int homeQueries = 0;
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
         "coloured", nullptr, [&homeQueries](const QString &name) {
             if (name == QStringLiteral("Home") && ++homeQueries == 1)
                 return PrintDialog::PaperCapabilities{};
@@ -2730,7 +2761,7 @@ void TstPrintDialog::savedChoicesUseTheListsDetails()
     QStringList lookups;
     auto list = listOf({"Office", "Home"}, "Office");
     list.printers.append({QStringLiteral("Lab"), QString(), std::nullopt, true});
-    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, {}, list, onAnyPrinter, {},
                        [&lookups](const QString &name) {
                            lookups.append(name);
