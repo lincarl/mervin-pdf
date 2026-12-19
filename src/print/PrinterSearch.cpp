@@ -467,8 +467,10 @@ PrinterSearch::Prepared PrinterSearch::buildPrinter(const QString &name)
     std::optional<Printer> use;
     if (const Printer *found = findPrinter(list_->printers, name)) {
         use = *found;
+        // Null rather than none when unreadable, so building the QPrinter does not read
+        // them again.
         if (!use->info)
-            use->info = backend_.details(name);
+            use->info = backend_.details(name).value_or(QPrinterInfo());
     }
     auto printer = backend_.printer(use ? &*use : nullptr);
     return {std::move(printer), use ? use->info.value_or(QPrinterInfo()) : QPrinterInfo()};
