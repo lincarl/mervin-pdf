@@ -99,8 +99,10 @@ A first-run main window starts at up to 1100 by 820 logical pixels, bounded to
 Qt restores saved geometry when creating a window. On Windows, opening a file
 in a minimized window uses `SW_RESTORE` to restore the previous position and
 maximized state. `WindowPlacement` fits new and growing windows to the work
-area. It ignores spontaneous show events and any native resize that arrives
-while Qt still considers the window minimized.
+area. An X11 window manager can report a new window's frame only with a later move,
+after those fits, so a window whose frame changed is fitted again then. Other moves
+keep the window where it is. It ignores spontaneous show events and any native
+resize that arrives while Qt still considers the window minimized.
 
 The permanent document tab row follows its layout's minimum height, so a larger
 application font does not squeeze its text into the old fixed-height row.
