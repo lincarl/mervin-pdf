@@ -71,12 +71,11 @@ public:
         enum class Kind {
             Nearest, // the first match from the current page on, scrolled to
             Index,   // match `index`, clamped to the matches found
-            Place,   // the match at `place` when `current`, else none, with Next going on from there
+            Place,   // the match at exactly `place` if there is one, else none, with Next going on from there
         };
         Kind kind = Kind::Nearest;
         int index = -1;
         TextMatch place{-1, 0, 0};
-        bool current = false;
         bool scroll = false; // Place: a scroll to the match still waits for its page's text
     };
     struct FindResume {
@@ -197,7 +196,9 @@ public:
     // record the query and target; resumeAfterOperation() searches.
     void startFind(const QString &query, bool caseSensitive, bool wholeWord);
     // Search again for a query this view already had, choosing the current match by
-    // `target`, without moving the view. For reopened or resumed documents.
+    // `target`, for reopened or resumed documents. An index or a place keeps the view
+    // where it is; a nearest target, a query whose matches had not arrived, still goes
+    // to its first match from the current page.
     void restoreFind(const FindResume &find);
     // The search to run again for the same document: the target still waiting for
     // matches, else the place of the current match or of the one an edit removed.

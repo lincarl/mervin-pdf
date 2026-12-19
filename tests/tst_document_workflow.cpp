@@ -2434,6 +2434,35 @@ private slots:
         viewer.setDocument(nullptr);
     }
 
+    // Editing the current match away and then typing it back without a step in between
+    // makes the match at that place current again.
+    void findMakesAMatchBackAtItsPlaceCurrent()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(0.25);
+        viewer.setFormMode(true);
+        viewer.startFind(QStringLiteral("value"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 4);
+        QVERIFY(goToMatch(viewer, 2));
+        QLineEdit *field = fieldEditor(viewer, QStringLiteral("value-1"));
+        QVERIFY(field);
+        field->setText(QStringLiteral("Done"));
+        viewer.commitActiveFormEditor();
+        QTRY_COMPARE(viewer.matchCount(), 3);
+        QCOMPARE(viewer.currentMatchNumber(), 0);
+        field->setText(QStringLiteral("value-1"));
+        viewer.commitActiveFormEditor();
+        QTRY_COMPARE(viewer.matchCount(), 4);
+        QCOMPARE(viewer.currentMatchNumber(), 2);
+        viewer.setDocument(nullptr);
+    }
+
     // An edit that ends while a new search still waits for its matches does not take
     // that search's place: it still goes to the first match from the current page on.
     void findStillGoesToTheNearestMatchAfterAnEditDuringIt()

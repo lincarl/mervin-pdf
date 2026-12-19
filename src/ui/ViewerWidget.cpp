@@ -422,9 +422,9 @@ ViewerWidget::FindResume ViewerWidget::captureFind() const
     if (find.target || findQuery_.isEmpty())
         return find;
     if (currentMatch_ >= 0 && currentMatch_ < static_cast<int>(matches_.size()))
-        find.target = FindTarget{FindTarget::Kind::Place, -1, matches_[currentMatch_], true};
+        find.target = FindTarget{FindTarget::Kind::Place, -1, matches_[currentMatch_]};
     else if (findPlace_.page >= 0)
-        find.target = FindTarget{FindTarget::Kind::Place, -1, findPlace_, false};
+        find.target = FindTarget{FindTarget::Kind::Place, -1, findPlace_};
     return find;
 }
 
@@ -436,10 +436,10 @@ void ViewerWidget::refreshFind()
         FindTarget target{FindTarget::Kind::Place};
         if (currentMatch_ >= 0 && currentMatch_ < static_cast<int>(matches_.size())) {
             target.place = matches_[currentMatch_];
-            target.current = true;
             target.scroll = pendingMatchScroll_ == currentMatch_;
         } else {
-            target.place = findPlace_.page >= 0 ? findPlace_ : TextMatch{currentPage_, 0, 0};
+            // Start -1: before the page's first match, which so does not become current.
+            target.place = findPlace_.page >= 0 ? findPlace_ : TextMatch{currentPage_, -1, 0};
         }
         findTarget_ = target;
     }
@@ -481,7 +481,7 @@ void ViewerWidget::applyFindResults(std::vector<TextMatch> matches)
         break;
     case FindTarget::Kind::Place: {
         const int at = firstMatchFrom(target.place);
-        const bool kept = target.current && at < n && matches_[at].page == target.place.page
+        const bool kept = at < n && matches_[at].page == target.place.page
             && matches_[at].start == target.place.start;
         currentMatch_ = kept ? at : -1;
         findPlace_ = target.place;
@@ -2312,7 +2312,7 @@ void ViewerWidget::stepToMatch(int index)
     currentMatch_ = index;
     scrollToMatch(currentMatch_);
     if (findTarget_)
-        findTarget_ = FindTarget{FindTarget::Kind::Place, -1, matches_[currentMatch_], true,
+        findTarget_ = FindTarget{FindTarget::Kind::Place, -1, matches_[currentMatch_],
                                  pendingMatchScroll_ == currentMatch_};
     emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
     viewport()->update();

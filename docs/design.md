@@ -965,23 +965,25 @@ runs again without moving the view.
 
 The viewer starts every in-document search through one function, and each request
 leaves one target that stays until a search delivers matches for it: the first match
-from the current page on, scrolled to (a new query); a match index (a document reopened
-from a recovery file); or a place, given as page and text offset. Edits, Next and
-Previous while a search runs, restoring and resuming only replace the target and start
-that function, so a later request never undoes an earlier one. A place target keeps
-the match at that page and offset current. Without one there, no match is current, the
-counter shows 0 of the new total, and Next or Previous goes to the first match after
-that place or the last one before it. An edit made while no target waits sets the place
-of the current match (or of the one an edit removed). An edit that ends while a new
-search still waits keeps that search's target, so it still goes to the first match from
-the current page on and shows it. Next or Previous while an edit's search runs makes
-the stepped-to match the target, so the step stands. While the tab runs an operation
-(see `TabPage::startOperation`), requests from the find card, edits and restores only
-record the query and target; the viewer runs one search with the newest query once
-the operation ends. Unloading a tab keeps the target in memory, so the current match,
-or the place of a removed one, comes back with the document. Recovery files store only
-the current match's index, as before. Save reopens the document with the find card's
-newest query and target, so the same match stays current without moving the view.
+from the current page on, scrolled to (a new query, also one whose matches had not
+arrived when the tab was saved or unloaded); a match index (a document reopened from a
+recovery file or another document opened in the tab); or a place, given as page and text
+offset. Edits, restoring and resuming replace the target and start that function. Next
+and Previous while a search runs replace the target and start nothing, so the step
+stands when the matches arrive. A later request never undoes an earlier one. A match at
+exactly the place of a place target is current, also one that an edit removed and a
+later edit put back. Without one there, no match is current, the counter shows 0 of the
+new total, and Next or Previous goes to the first match after that place or the last one
+before it. An edit made while no target waits sets the place of the current match (or of
+the one an edit removed). An edit that ends while a new search still waits keeps that
+search's target, so it still goes to the first match from the current page on and shows
+it. While the tab runs an operation (see `TabPage::startOperation`), requests from the
+find card, edits and restores only record the query and target; the viewer runs one
+search with the newest query once the operation ends. Unloading a tab keeps the target
+in memory, so the current match, or the place of a removed one, comes back with the
+document. Recovery files store only the current match's index, as before. Save reopens
+the document with the find card's newest query and target, so the same match stays
+current without moving the view.
 
 In Fill Forms mode the opaque editors over editable text and choice fields cover the
 page's find highlights. So the viewer tints the editor of each field that holds a match,
