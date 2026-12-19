@@ -112,7 +112,7 @@ private:
     void growToFitSettings();
     void accept() override;
     QList<int> resolvePages(QString *error) const;
-    QPrinterInfo printerInfo(const QString &name) const;
+    QPrinterInfo printerInfo(const QString &name);
     static QString printerLabel(const mervin::printing::Printer &printer);
     void applyPrinters(const mervin::printing::PrinterList &list);
     void replaceSelectedPrinter(const QString &removed);

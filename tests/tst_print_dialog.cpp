@@ -302,6 +302,7 @@ private slots:
     void firstSearchShowsWhatAFreshListWouldShow();
     void searchesWaitWhilePrintIsCarriedOut();
     void newPrinterDetailsRefreshPaperSizes();
+    void listsWithoutDetailsKeepTheSelectedPaperSizes();
 
 private:
     QTemporaryDir files_;
@@ -2573,6 +2574,44 @@ void TstPrintDialog::searchesWaitWhilePrintIsCarriedOut()
     // Cancelled, so the search applies now, as any later one does.
     QCOMPARE(listedPrinters(*printers), QStringList{"Home"});
     QVERIFY(toFile->isChecked());
+}
+
+// A search lists printers without their details, which only a print device gives. The
+// selected printer keeps the paper sizes read for it, and another printer has its
+// details read again when it is chosen.
+void TstPrintDialog::listsWithoutDetailsKeepTheSelectedPaperSizes()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    QHash<QString, int> queries;
+    const auto paper = [&queries](const QString &name) {
+        ++queries[name];
+        return PrintDialog::PaperCapabilities{
+            {QPageSize(QPageSize::A4), QPageSize(QPageSize::Letter)}, false, {}, {}};
+    };
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, paper, listOf({"Office", "Home"}, "Office"));
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    QVERIFY(printers && toFile);
+    toFile->setChecked(false);
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Office")));
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    QCOMPARE(queries.value(QStringLiteral("Office")), 1);
+    QCOMPARE(queries.value(QStringLiteral("Home")), 1);
+
+    mervin::printing::PrinterList list;
+    for (const QString &name : {QStringLiteral("Office"), QStringLiteral("Home")})
+        list.printers.append({name, QString(), std::nullopt});
+    list.defaultName = QStringLiteral("Office");
+    dialog.updatePrinters(list);
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
+    QCOMPARE(queries.value(QStringLiteral("Home")), 1);
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Office")));
+    QCOMPARE(queries.value(QStringLiteral("Office")), 2);
 }
 
 void TstPrintDialog::newPrinterDetailsRefreshPaperSizes()

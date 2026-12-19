@@ -71,8 +71,13 @@ struct PrinterSearch::Job
     bool takenOver = false;          // guarded by mutex: the GUI thread searched instead
     std::optional<PrinterList> list; // guarded by mutex
     bool listTaken = false;          // guarded by mutex
+    // The printer a QPrinter prepared earlier is for, which is kept when the list
+    // still wants it.
+    std::optional<QString> keep;
     std::unique_ptr<QPrinter> printer; // guarded by mutex
+    QPrinterInfo details;            // guarded by mutex
     QString printerFor;              // guarded by mutex
+    bool kept = false;               // guarded by mutex
     bool passwordNeeded = false;     // guarded by mutex: the list was refused a password
     bool done = false;               // guarded by mutex
     std::atomic<bool> abandoned{false};
@@ -82,14 +87,12 @@ PrinterSearch::Backend PrinterSearch::system()
 {
     Backend backend;
     backend.loadSupport = loadPrintSupport;
-    backend.search = [] {
-        PrinterList list;
-        list.defaultName = QPrinterInfo::defaultPrinterName();
-        list.printers = printersFrom(QPrinterInfo::availablePrinters());
-        return list;
-    };
+    backend.search = listPrinters;
+    backend.details = [](const QString &name) { return QPrinterInfo::printerInfo(name); };
     backend.printer = [](const Printer *use) {
-        return std::make_unique<QPrinter>(use ? use->info : QPrinterInfo(), QPrinter::HighResolution);
+        const QPrinterInfo info = !use ? QPrinterInfo()
+            : use->info ? *use->info : QPrinterInfo::printerInfo(use->name);
+        return std::make_unique<QPrinter>(info, QPrinter::HighResolution);
     };
     backend.now = [] {
 #ifdef Q_OS_LINUX
@@ -174,7 +177,8 @@ void PrinterSearch::schedule()
     timer_->start(int(wait));
 }
 
-void PrinterSearch::start()
+// A search Print starts prepares the next dialog's QPrinter, as Print takes this one.
+void PrinterSearch::start(bool keepPrepared)
 {
     if (job_)
         return;
@@ -184,10 +188,12 @@ void PrinterSearch::start()
     }
     lastStart_ = backend_.now();
     auto job = std::make_shared<Job>();
+    if (ready_ && keepPrepared)
+        job->keep = readyFor_;
     job_ = job;
     const QPointer<QObject> self(this);
-    backend_.run([job, self, search = backend_.search, printer = backend_.printer,
-                  refusing = backend_.refusingPasswords] {
+    backend_.run([job, self, search = backend_.search, details = backend_.details,
+                  printer = backend_.printer, refusing = backend_.refusingPasswords] {
         {
             const std::lock_guard<std::mutex> lock(job->mutex);
             if (job->takenOver || job->abandoned)
@@ -223,14 +229,33 @@ void PrinterSearch::start()
         background::post(self, take);
         if (job->abandoned)
             return;
+        if (job->keep == wanted) {
+            {
+                const std::lock_guard<std::mutex> lock(job->mutex);
+                job->kept = true;
+                job->done = true;
+            }
+            background::post(self, take);
+            return;
+        }
         std::unique_ptr<QPrinter> prepared;
+        QPrinterInfo read;
         // A QPrinter made while a password was refused may lack the printer's details,
         // so the GUI thread builds that one, where Qt's dialog can answer.
-        if (refusing([&prepared, &printer, &use] { prepared = printer(use ? &*use : nullptr); }))
+        if (refusing([&] {
+                if (use) {
+                    read = details(use->name);
+                    use->info = read;
+                }
+                prepared = printer(use ? &*use : nullptr);
+            })) {
             prepared.reset();
+            read = QPrinterInfo();
+        }
         {
             const std::lock_guard<std::mutex> lock(job->mutex);
             job->printer = std::move(prepared);
+            job->details = read;
             job->printerFor = wanted;
             job->done = true;
         }
@@ -250,8 +275,10 @@ void PrinterSearch::take()
         return;
     std::optional<PrinterList> list;
     std::unique_ptr<QPrinter> printer;
+    QPrinterInfo details;
     QString printerFor;
     bool done = false;
+    bool kept = false;
     bool passwordNeeded = false;
     {
         const std::lock_guard<std::mutex> lock(job_->mutex);
@@ -261,18 +288,23 @@ void PrinterSearch::take()
         }
         if (job_->done) {
             printer = std::move(job_->printer);
+            details = job_->details;
             printerFor = job_->printerFor;
+            kept = job_->kept;
             passwordNeeded = job_->passwordNeeded;
             done = true;
         }
     }
     if (done) {
         // A refused list leaves the last one, and the QPrinter prepared for it, current.
+        // A kept QPrinter may have gone to a dialog meanwhile, and the next search
+        // prepares another.
         if (passwordNeeded) {
             passwordNeeded_ = true;
-        } else {
+        } else if (!kept) {
             ready_ = std::move(printer);
             readyFor_ = printerFor;
+            readyDetails_ = details;
         }
         job_.reset();
         schedule();
@@ -293,11 +325,11 @@ PrinterSearch::Ready PrinterSearch::forDialog()
         lastStart_ = backend_.now();
         schedule();
         setList(backend_.search());
-        auto printer = printerForList();
-        return {*list_, std::move(printer)};
+        auto prepared = printerForList();
+        return {*list_, std::move(prepared.printer), prepared.details};
     }
     const bool running = job_ != nullptr;
-    start();
+    start(false);
     if (running)
         lastStart_ = backend_.now();
     schedule();
@@ -329,37 +361,41 @@ PrinterSearch::Ready PrinterSearch::forDialog()
                     setList(backend_.search());
             }
         }
-        return {*list_, std::move(printer)};
+        return {*list_, std::move(printer), QPrinterInfo()};
     }
     // The list can change while the QPrinter is built, so read it after.
-    auto printer = printerForList();
-    return {*list_, std::move(printer)};
+    auto prepared = printerForList();
+    return {*list_, std::move(prepared.printer), prepared.details};
 }
 
 // A QPrinter for the printer the list wants, which may change while it is built.
-std::unique_ptr<QPrinter> PrinterSearch::printerForList()
+PrinterSearch::Prepared PrinterSearch::printerForList()
 {
     const QString wanted = wantedPrinter(list_->defaultName, list_->printers);
     if (ready_ && readyFor_ == wanted)
-        return std::move(ready_);
+        return {std::move(ready_), readyDetails_};
     ready_.reset();
-    auto printer = buildPrinter(wanted);
+    auto prepared = buildPrinter(wanted);
     // Building can show Qt's password dialog for the print server, whose event loop can
     // take a newer list and a QPrinter prepared for it meanwhile.
     const QString newest = wantedPrinter(list_->defaultName, list_->printers);
     if (newest == wanted)
-        return printer;
+        return prepared;
     if (ready_ && readyFor_ == newest)
-        return std::move(ready_);
+        return {std::move(ready_), readyDetails_};
     return buildPrinter(newest);
 }
 
-std::unique_ptr<QPrinter> PrinterSearch::buildPrinter(const QString &name)
+PrinterSearch::Prepared PrinterSearch::buildPrinter(const QString &name)
 {
     std::optional<Printer> use;
-    if (const Printer *found = findPrinter(list_->printers, name))
+    if (const Printer *found = findPrinter(list_->printers, name)) {
         use = *found;
-    return backend_.printer(use ? &*use : nullptr);
+        if (!use->info)
+            use->info = backend_.details(name);
+    }
+    auto printer = backend_.printer(use ? &*use : nullptr);
+    return {std::move(printer), use ? use->info.value_or(QPrinterInfo()) : QPrinterInfo()};
 }
 
 } // namespace mervin::printing

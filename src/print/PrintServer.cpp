@@ -56,6 +56,60 @@ bool refusingPasswords(const std::function<void()> &work)
 #endif
 }
 
+PrinterList listPrinters()
+{
+    PrinterList list;
+#ifdef Q_OS_LINUX
+    struct Option
+    {
+        char *name;
+        char *value;
+    };
+    struct Destination
+    {
+        char *name;
+        char *instance;
+        int isDefault;
+        int optionCount;
+        Option *options;
+    };
+    using GetDestinations = int (*)(Destination **destinations);
+    using FreeDestinations = void (*)(int count, Destination *destinations);
+    static const auto getDestinations =
+        reinterpret_cast<GetDestinations>(cupsSymbol("cupsGetDests"));
+    static const auto freeDestinations =
+        reinterpret_cast<FreeDestinations>(cupsSymbol("cupsFreeDests"));
+    if (getDestinations && freeDestinations) {
+        Destination *destinations = nullptr;
+        const int count = getDestinations(&destinations);
+        for (int i = 0; i < count; ++i) {
+            const Destination &destination = destinations[i];
+            // Qt names a destination and its instance as QCupsPrinterSupport does.
+            QString name = QString::fromLocal8Bit(destination.name);
+            if (destination.instance)
+                name += QLatin1Char('/') + QString::fromLocal8Bit(destination.instance);
+            QString description;
+            for (int j = 0; j < destination.optionCount; ++j) {
+                if (qstrcmp(destination.options[j].name, "printer-info") == 0)
+                    description = QString::fromLocal8Bit(destination.options[j].value);
+            }
+            if (destination.isDefault)
+                list.defaultName = name;
+            list.printers.append({name, description, std::nullopt});
+        }
+        freeDestinations(count, destinations);
+        return list;
+    }
+    for (const QString &name : QPrinterInfo::availablePrinterNames())
+        list.printers.append({name, QString(), std::nullopt});
+    list.defaultName = QPrinterInfo::defaultPrinterName();
+#else
+    list.defaultName = QPrinterInfo::defaultPrinterName();
+    list.printers = printersFrom(QPrinterInfo::availablePrinters());
+#endif
+    return list;
+}
+
 QueueState queueStateFrom(std::optional<int> ippStatus, bool passwordRequested,
                           bool printerFound)
 {

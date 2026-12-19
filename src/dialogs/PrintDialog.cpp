@@ -198,8 +198,10 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     printerCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     const mervin::printing::Printers printers = available
         ? available->printers : mervin::printing::printersFrom(QPrinterInfo::availablePrinters());
-    for (const mervin::printing::Printer &found : printers)
-        printers_.insert(found.name, found.info);
+    for (const mervin::printing::Printer &found : printers) {
+        if (found.info)
+            printers_.insert(found.name, *found.info);
+    }
     // Supplied printers come with the default printer they were found with.
     const QString currentName = !printer_->printerName().isEmpty() ? printer_->printerName()
         : available ? available->defaultName : QPrinterInfo::defaultPrinterName();
@@ -799,13 +801,19 @@ void PrintDialog::showOpenedWithPrinters(const std::optional<mervin::printing::P
         refreshPreview();
 }
 
-// A printer's details come with each search. Paper sizes read from older details are
-// read again, and the selected printer's paper list changes only when they differ.
+// A list can bring a printer's details. Paper sizes read from older details are read
+// again, and the selected printer's paper list changes only when they differ. A printer
+// not selected whose details the list lacks has them read again when it is chosen.
 void PrintDialog::refreshCapabilities(const mervin::printing::Printers &printers)
 {
     const QString selected = printerCombo_->currentData().toString();
     for (const mervin::printing::Printer &found : printers) {
-        printers_.insert(found.name, found.info);
+        if (found.info)
+            printers_.insert(found.name, *found.info);
+        else if (found.name != selected)
+            printers_.remove(found.name);
+        if (!found.info && found.name == selected)
+            continue;
         if (found.name != selected) {
             paperCapabilities_.remove(found.name);
             if (const int index = printerCombo_->findData(found.name); index >= 0)
@@ -871,7 +879,8 @@ void PrintDialog::applyPrinters(const mervin::printing::PrinterList &list)
             } else if (printerCombo_->itemText(index) != printerLabel(found)) {
                 printerCombo_->setItemText(index, printerLabel(found));
             }
-            printers_.insert(found.name, found.info);
+            if (found.info)
+                printers_.insert(found.name, *found.info);
             previous = index;
         }
     }
@@ -1278,10 +1287,13 @@ std::future<QList<QPrinterInfo>> PrintDialog::findPrinters()
     return std::async(std::launch::deferred, search);
 }
 
-QPrinterInfo PrintDialog::printerInfo(const QString &name) const
+// Details a list lacks are read once, when needed, which asks the print server.
+QPrinterInfo PrintDialog::printerInfo(const QString &name)
 {
-    const auto found = printers_.constFind(name);
-    return found != printers_.cend() ? found.value() : QPrinterInfo::printerInfo(name);
+    auto found = printers_.constFind(name);
+    if (found == printers_.cend())
+        found = printers_.insert(name, QPrinterInfo::printerInfo(name));
+    return found.value();
 }
 
 // Query only the selected device and cache even an unavailable default for this dialog.

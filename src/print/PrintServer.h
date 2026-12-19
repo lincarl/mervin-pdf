@@ -1,5 +1,7 @@
 #pragma once
 
+#include "print/PrinterSearch.h"
+
 #include <QString>
 
 #include <functional>
@@ -14,6 +16,14 @@ namespace mervin::printing {
 // terminal, which can stop a process started in the background, or fail. Elsewhere
 // than Linux it only runs work.
 bool refusingPasswords(const std::function<void()> &work);
+
+// The printers and the default printer, with their names and descriptions as Qt gives
+// them, but without their details, which only a print device gives. Building one per
+// printer, as QPrinterInfo::availablePrinters() does, makes the print server create a
+// temporary queue for each printer it discovered on the network, which asks that
+// printer. On Linux the list comes from libcups's destinations, which ask only the print
+// server and the local DNS-SD service.
+PrinterList listPrinters();
 
 enum class QueueState {
     Exists,

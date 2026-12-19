@@ -1750,13 +1750,25 @@ starts again. One search runs at a time, so a search that never returns holds on
 thread and stops later ones.
 
 QPrinter, constructed without a printer, searches again itself when there is no
-default printer, so a list alone would not spare Print that wait. After its list,
-each search therefore builds on its thread the QPrinter for the next dialog: for the
-default printer it found, else the first printer found, else Print to file. Print and
-its dialog take the default printer from the last list and do not ask the print
-server, which may be a remote one that does not answer. Each prepared QPrinter serves
-one dialog. A second Print before the next search ends builds one for the printer the
-list gives, which reads that printer's details from the server. Before the first list
+default printer, so a list alone would not spare Print that wait. After its list, a
+search therefore builds on its thread the QPrinter for the next dialog, with that
+printer's details: for the default printer it found, else the first printer found, else
+Print to file. Print and its dialog take the default printer from the last list and do
+not ask the print server, which may be a remote one that does not answer. Each prepared
+QPrinter serves one dialog. A search started on its own keeps a prepared QPrinter while
+its list wants the same printer, and builds nothing then; the search Print starts, or a
+changed default printer, builds the next one. A second Print before the next search ends
+builds one for the printer the list gives, which reads that printer's details from the
+server.
+
+A search lists the printers without their details, from libcups's destinations: their
+names, descriptions and the default printer, which ask only the print server and the
+local DNS-SD service (`printing::listPrinters()`). Reading a printer's details builds a
+print device, and for a printer CUPS discovered on the network without a queue, as a
+driverless printer on a desktop without cups-browsed, that makes the print server create
+a temporary queue and ask the printer, so `QPrinterInfo::availablePrinters()`, which
+builds one for every printer, would ask every such printer at every search. Before this
+search existed, that happened each time the Print dialog opened. Before the first list
 exists, Print builds its QPrinter while the search runs, as it did before searches ran
 ahead, then waits for the search if it has begun. A search whose thread has not begun
 by then may never begin, so Print searches itself instead, and the thread does nothing
@@ -1790,9 +1802,10 @@ milliseconds, so the first automatic search waits 2.5 s, like the update check. 
 search never shares state with the open dialog, a print job's QPrinter on its tab
 worker or the native print dialog. Qt's Windows print devices share an unlocked list,
 so on Windows, and when the worker cannot start, Print searches on the GUI thread
-after the QPrinter exists, as before. The dialog reuses the found printers' details
-for paper sizes instead of querying each selected printer again. Records Qt could not
-resolve have no name and are left out.
+after the QPrinter exists, as before. The dialog uses the details read with the
+prepared QPrinter for the printer it opens on, and reads another printer's details,
+which give its paper sizes and default paper, when that printer is chosen, once while
+the dialog is open. Records Qt could not resolve have no name and are left out.
 
 Exit tells a running search to stop at its next step and gives it 200 ms, or 3 s on
 X11 while the application owns the clipboard. A search still inside Qt then would use
@@ -1815,9 +1828,11 @@ selection. When the selected printer leaves, the dialog selects the default prin
 else the first one left, as choosing it by hand would, with its paper sizes and
 preview, or Print to file when none is left. While Print to file is selected, it stays
 selected. As with a choice by hand, the new selection is remembered only when the user
-then prints. A search brings new details for each printer, so paper sizes read from
-older details are read again. The selected printer's paper list changes only when
-they differ, and its paper stays when the printer still takes it.
+then prints. A search brings no details, so details read earlier for printers that are
+not selected are read again when one is chosen, while the selected printer keeps its
+paper list. A list that brings new details, as the one Print starts with, has the paper
+sizes read from older details read again; the selected printer's paper list changes
+only when they differ, and its paper stays when the printer still takes it.
 
 In two cases the first search after opening does more, as long as the user has not
 given the dialog any input yet, every choice is still as the dialog opened, and
@@ -1863,7 +1878,8 @@ and Print treats the printer as gone without asking again.
 
 The GUI thread can still ask the print server in these places, and a server that does
 not answer then holds the dialog: when a printer is chosen, as Qt looks it up to switch
-the QPrinter to it, once for a printer it cannot switch to; when the first search shows
+the QPrinter to it, once for a printer it cannot switch to, and the dialog reads its
+details if it has not yet; when the first search shows
 what a dialog opened with its printers would show, as that reads the new printer's
 defaults; when Print finds no prepared QPrinter for the list's default printer or no
 list yet; and when Print searches on the GUI thread after a search was refused a

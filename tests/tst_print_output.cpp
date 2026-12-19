@@ -795,6 +795,7 @@ void TstPrintOutput::printerSwitchSavesOnlyWithPrint()
             list.printers.append({name, QString(), QPrinterInfo()});
         return list;
     };
+    backend.details = [](const QString &) { return QPrinterInfo(); };
     backend.printer = [](const printing::Printer *) {
         return std::make_unique<QPrinter>(QPrinter::HighResolution);
     };

@@ -2436,10 +2436,12 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     mervin::printing::PrinterSearch *search = wm_ ? wm_->printerSearch() : nullptr;
     std::unique_ptr<QPrinter> printer;
     mervin::printing::PrinterList list;
+    QPrinterInfo details;
     if (search) {
         auto ready = search->forDialog();
         printer = std::move(ready.printer);
         list = std::move(ready.list);
+        details = ready.details;
     } else {
         auto found = PrintDialog::findPrinters();
         printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
@@ -2452,7 +2454,12 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     if (printer->outputFormat() == QPrinter::NativeFormat) {
         const auto info = std::ranges::find(printers, printer->printerName(),
                                             &mervin::printing::Printer::name);
-        QPrinterInfo selected = info != printers.cend() ? info->info : QPrinterInfo(*printer);
+        // A search reads the details of the printer it prepares the QPrinter for only.
+        QPrinterInfo selected = info != printers.cend() && info->info ? *info->info
+            : details.printerName() == printer->printerName() ? details
+                                                              : QPrinterInfo(*printer);
+        if (info != printers.end())
+            info->info = selected;
         // A default printer added since the last search joins the list it opens with.
         if (search && info == printers.cend() && !selected.isNull())
             printers.append({selected.printerName(), selected.description(), selected});
