@@ -743,7 +743,7 @@ void PrintDialog::updatePrinters(const mervin::printing::PrinterList &list)
     const bool untouched = opening && preferences() == opening->shown;
     const bool hadPrinters = !printerCombo_->itemData(0).toString().isEmpty();
     defaultName_ = list.defaultName;
-    refreshCapabilities(list.printers);
+    dropUnselectedDetails(list.printers);
     applyPrinters(list);
     if (!untouched || list.printers.isEmpty())
         return;
@@ -801,44 +801,18 @@ void PrintDialog::showOpenedWithPrinters(const std::optional<mervin::printing::P
         refreshPreview();
 }
 
-// A list can bring a printer's details. Paper sizes read from older details are read
-// again, and the selected printer's paper list changes only when they differ. A printer
-// not selected whose details the list lacks has them read again when it is chosen.
-void PrintDialog::refreshCapabilities(const mervin::printing::Printers &printers)
+// Details and paper sizes read earlier for printers that are not selected are read
+// again when one is chosen. The selected printer keeps its own.
+void PrintDialog::dropUnselectedDetails(const mervin::printing::Printers &printers)
 {
     const QString selected = printerCombo_->currentData().toString();
     for (const mervin::printing::Printer &found : printers) {
-        if (found.info)
-            printers_.insert(found.name, *found.info);
-        else if (found.name != selected)
-            printers_.remove(found.name);
-        if (!found.info && found.name == selected)
+        if (found.name == selected)
             continue;
-        if (found.name != selected) {
-            paperCapabilities_.remove(found.name);
-            if (const int index = printerCombo_->findData(found.name); index >= 0)
-                printerCombo_->setItemData(index, QVariant(), kDefaultPaperSizeRole);
-            continue;
-        }
-        const auto cached = paperCapabilities_.constFind(found.name);
-        if (cached == paperCapabilities_.cend())
-            continue;
-        const PaperCapabilities old = cached.value();
+        printers_.remove(found.name);
         paperCapabilities_.remove(found.name);
-        const PaperCapabilities &current = selectedPaperCapabilities();
-        if (current == old || printToFile_->isChecked())
-            continue;
-        const QPageSize chosen = paperSizeCombo_->currentData().value<QPageSize>();
-        QPageSize paper = current.acceptedPaper(chosen);
-        if (!paper.isValid())
-            paper = current.acceptedPaper(selectedPrinterDefaultPageSize());
-        if (!paper.isValid() && !current.supported.isEmpty())
-            paper = current.supported.first();
-        if (!paper.isValid())
-            paper = chosen;
-        refreshPaperSizes(paper);
-        if (!(paper == chosen))
-            schedulePreview();
+        if (const int index = printerCombo_->findData(found.name); index >= 0)
+            printerCombo_->setItemData(index, QVariant(), kDefaultPaperSizeRole);
     }
 }
 
@@ -879,8 +853,6 @@ void PrintDialog::applyPrinters(const mervin::printing::PrinterList &list)
             } else if (printerCombo_->itemText(index) != printerLabel(found)) {
                 printerCombo_->setItemText(index, printerLabel(found));
             }
-            if (found.info)
-                printers_.insert(found.name, *found.info);
             previous = index;
         }
     }

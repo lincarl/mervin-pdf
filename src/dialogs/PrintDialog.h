@@ -55,8 +55,6 @@ public:
         // An empty list without custom support means metadata is unavailable. In that
         // case QPrinter::setPageSize remains the final best-effort validation.
         QPageSize acceptedPaper(const QPageSize &paper) const;
-
-        bool operator==(const PaperCapabilities &) const = default;
     };
     using PaperQuery = std::function<PaperCapabilities(const QString &)>;
     // Whether `printer` prints on the printer named `printerName`. Tests replace it, as
@@ -78,12 +76,13 @@ public:
     // Applies a newer search to the open dialog without resizing it. Added printers
     // join the list and removed ones leave it, and when the selected printer is gone,
     // the dialog switches to the default printer, the first one left, or Print to file,
-    // as choosing it by hand would. Printers whose details changed have their paper
-    // sizes read again. A list with no changes changes nothing. Until the user's first
-    // input in the dialog, and while every choice is still as the dialog opened, the
-    // first search also shows what the dialog would have opened with when it opened
-    // without printers, and restores the saved choices when it opened without their
-    // printer. While Print or the system dialogue button is
+    // as choosing it by hand would. The list's details are not used: details read for
+    // the other listed printers are read again when one is chosen, and the selected
+    // printer keeps its details and paper list. A list with no changes changes nothing
+    // shown. Until the user's first input in the dialog, and while every choice is still
+    // as the dialog opened, the first search also shows what the dialog would have
+    // opened with when it opened without printers, and restores the saved choices when
+    // it opened without their printer. While Print or the system dialogue button is
     // handled, the newest search waits and applies only if the dialog stays open.
     void updatePrinters(const mervin::printing::PrinterList &list);
 
@@ -118,7 +117,7 @@ private:
     void replaceSelectedPrinter(const QString &removed);
     void takePrinterDefaults(const QPrinter &printer);
     void showOpenedWithPrinters(const std::optional<mervin::printing::Preferences> &saved);
-    void refreshCapabilities(const mervin::printing::Printers &printers);
+    void dropUnselectedDetails(const mervin::printing::Printers &printers);
     bool onPrinter(const QString &name) const;
     bool useSelectedPrinter(QString *gone);
     bool switchPrinter(const QString &name);
