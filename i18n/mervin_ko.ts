@@ -935,6 +935,11 @@ Button: starts printing.</extracomment>
         <translation>취소</translation>
     </message>
     <message>
+        <source>Waiting for the print server to give the settings of %1.</source>
+        <extracomment>Shown in the print preview area after the user chose a printer, while the print server has not yet given that printer&apos;s settings, such as its paper sizes, which can take a while for a printer on the network or a print server that does not answer. %1 is the printer&apos;s name. Print waits until then.</extracomment>
+        <translation>인쇄 서버가 %1의 설정을 보내기를 기다리는 중입니다.</translation>
+    </message>
+    <message>
         <source>This document has no pages to print.</source>
         <translation>이 문서에는 인쇄할 페이지가 없습니다.</translation>
     </message>

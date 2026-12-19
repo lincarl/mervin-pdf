@@ -1872,7 +1872,8 @@ after the QPrinter exists, as before. The dialog uses the details the lists brin
 which give a printer's paper sizes and default paper. It reads a printer's details
 itself only for a printer the latest list has none for, as a discovered printer, when
 that printer is chosen or named by the saved choices it restores, and not again while it
-stays selected. Records Qt could not resolve have no name and are left out.
+stays selected; on Linux it reads them on the thread that prepares that printer's
+QPrinter, as described below. Records Qt could not resolve have no name and are left out.
 
 Exit tells a running search to stop at its next step and gives it 200 ms, or 3 s on
 X11 while the application owns the clipboard. A search still inside Qt then would use
@@ -1937,10 +1938,10 @@ Print available. Pressing Print again within the system's double-click interval 
 nothing, so a double-click or a second Enter does not print on the replacement before
 the notice can be read. The system dialogue opens on the printer that replaces the gone
 one, or, when none is left, names the gone printer in the same way. While either button
-is handled, including the file picker and Qt's password dialog for the print server,
-which choosing a printer can open, a search that finishes waits and applies only if the
-dialog stays open. The native print dialog opens after the dialog has closed, so no
-search reaches it.
+is handled, including the file picker, Qt's password dialog for the print server, which
+choosing a printer can open, and the wait for an answer about a printer below, a search
+that finishes waits and applies only if the dialog stays open. The native print dialog
+opens after the dialog has closed, so no search reaches it.
 
 The QPrinter changes printer only by name. Leaving PDF output in any other way makes Qt
 look for a printer itself, which without a default printer is a full search, so the
@@ -1954,16 +1955,54 @@ gone, as it may be back, which matters most on Windows, where no search delivers
 Print applies the dialog's options after that switch, as Qt maps some of them to the
 new printer.
 
+Switching the QPrinter to a printer asks the print server for that printer's device,
+and its details when the dialog has none, which for a printer discovered on the network
+also asks the printer, about a second, and a server that does not answer holds the
+thread until it does. On Linux, where a search runs ahead, the dialog therefore does not
+switch the QPrinter it was given. Whenever the selected printer changes, by hand, by
+restored saved choices, by the first search or by a replacement for a printer that left
+or is gone, and the dialog has no QPrinter on that printer, it prepares a new QPrinter
+for it on a background thread, with the details the dialog has or reads there, as a
+search prepares the next dialog's QPrinter (`PrintDialog::backgroundPreparer()`). The
+dialog keeps the QPrinter it was given, on the printer it opened with, and the latest one
+it prepared, and uses whichever is on the selected printer; the caller takes the
+prepared one at Print (`PrintDialog::takePrinter()`). Opening the dialog prepares nothing
+when the given QPrinter is on the printer it opens on, as the search's prepared QPrinter
+is. A printer chosen again while its QPrinter is still prepared shares that preparation,
+so a printer whose server does not answer holds one thread, which exit does not wait for,
+as with a search. A printer chosen again uses the QPrinter the dialog has for it, unless
+a list dropped its details meanwhile, as above; then a new QPrinter is prepared, which
+reads them again.
+
+The rules above keep their outcomes; only when a choice takes effect changes. What
+needs the printer's QPrinter or details waits for them, in the order it would have run:
+the paper sizes, the printer's default paper, the saved paper of restored choices with
+the preview and the system dialogue's saved layout, and what the first search shows for a
+dialog that opened without printers. Everything else applies at once. Meanwhile the
+paper list, the system dialogue button and Print are disabled, and the preview keeps
+what it showed. When the answer takes longer than 300 ms, the preview says "Waiting for
+the print server to give the settings of %1." with the printer's name. The printer list,
+Print to file, Cancel and the other choices stay usable. A QPrinter that arrives for a
+printer that is no longer selected, or while Print to file is selected, changes nothing
+and is destroyed, and choosing that printer again prepares another; so is one that
+arrives after the dialog closed. What the first search shows waits only while the user
+gives no input, as before. A printer whose QPrinter could not be prepared counts as one Qt
+cannot switch to, as above: the preview stays on the previous QPrinter, Print is
+available, and Print or the system dialogue button asks once more by preparing it again,
+waits for that answer with Print disabled, and goes on as above once it arrives. A choice
+of printer or of Print to file meanwhile ends that Print. A new list prepares again for a
+selected printer that could not be prepared. Preparing refuses the print server's
+password requests; after a refused one, the GUI thread builds that printer's QPrinter
+itself when the result arrives, where Qt's password dialog answers, as Print searches on
+the GUI thread after a search was refused a password. Windows, where no search runs,
+switches the QPrinter on the GUI thread as before.
+
 The GUI thread can still ask the print server in these places, and a server that does
-not answer then holds the dialog: when a printer is chosen, as Qt looks it up to switch
-the QPrinter to it, once for a printer it cannot switch to and once more at Print or
-the system dialogue button, and the dialog reads its details if it has not yet; when the
-file's saved choices name a printer the dialog opens without details for, a discovered
-printer other than the one it opens on, as restoring them reads its paper sizes; when the first search shows
-what a dialog opened with its printers would show, as that reads the new printer's
-defaults; when Print finds no prepared QPrinter for the list's default printer or no
-list yet; and when Print searches on the GUI thread after a search was refused a
-password.
+not answer then holds the dialog: on Windows, wherever a printer is chosen or Print or
+the system dialogue button asks again; on Linux, when preparing a printer's QPrinter was
+refused a password, as above; when Print finds no prepared QPrinter for the list's
+default printer or no list yet; and when Print searches on the GUI thread after a search
+was refused a password.
 
 A queue removed after the dialog switched to it is found by the print job. On Linux the
 job asks the print server about the queue before it submits anything, on its worker

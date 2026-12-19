@@ -938,6 +938,11 @@ Button: starts printing.</extracomment>
         <translation>रद्द करें</translation>
     </message>
     <message>
+        <source>Waiting for the print server to give the settings of %1.</source>
+        <extracomment>Shown in the print preview area after the user chose a printer, while the print server has not yet given that printer&apos;s settings, such as its paper sizes, which can take a while for a printer on the network or a print server that does not answer. %1 is the printer&apos;s name. Print waits until then.</extracomment>
+        <translation>प्रिंट सर्वर से %1 की सेटिंग्स मिलने की प्रतीक्षा की जा रही है।</translation>
+    </message>
+    <message>
         <source>This document has no pages to print.</source>
         <translation>इस दस्तावेज़ में मुद्रित करने के लिए कोई पृष्ठ नहीं है।</translation>
     </message>

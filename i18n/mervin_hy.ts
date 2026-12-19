@@ -938,6 +938,11 @@ Button: starts printing.</extracomment>
         <translation>Չեղարկել</translation>
     </message>
     <message>
+        <source>Waiting for the print server to give the settings of %1.</source>
+        <extracomment>Shown in the print preview area after the user chose a printer, while the print server has not yet given that printer&apos;s settings, such as its paper sizes, which can take a while for a printer on the network or a print server that does not answer. %1 is the printer&apos;s name. Print waits until then.</extracomment>
+        <translation>Սպասում ենք, որ տպման սերվերը տրամադրի %1-ի կարգավորումները։</translation>
+    </message>
+    <message>
         <source>This document has no pages to print.</source>
         <translation>Այս փաստաթուղթը տպելու էջեր չունի:</translation>
     </message>

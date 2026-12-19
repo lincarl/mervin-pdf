@@ -2474,9 +2474,12 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             printer->setPageSize(defaultSize);
     }
     printer->setPageOrientation(request->orientation);
+    // Where a search runs ahead, a chosen printer's QPrinter is prepared on another thread
+    // too, as Qt asks the print server for it.
     const QPointer<PrintDialog> dialog(new PrintDialog(
         printer.get(), engine_, document, request->rotation, request->orientation,
-        request->currentPage + 1, request->baseName, this, {}, std::move(list)));
+        request->currentPage + 1, request->baseName, this, {}, std::move(list), {}, {}, {},
+        search ? PrintDialog::backgroundPreparer() : PrintDialog::PrinterPreparer()));
     if (search) {
         connect(search, &mervin::printing::PrinterSearch::found, dialog.data(),
                 &PrintDialog::updatePrinters);
@@ -2496,6 +2499,8 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         pages = dialog->selectedPages();
         settings = dialog->printSettings();
         preferences = dialog->preferences();
+        if (auto chosen = dialog->takePrinter())
+            printer = std::move(chosen);
     }
     delete dialog.data();
     if (!accepted || !owner || !page || !page->isUsable())

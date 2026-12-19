@@ -399,7 +399,8 @@ pixel font size in the stylesheet retains that size.
 The scenarios include both calibration modes, all Settings pages, long filenames,
 populated lists, document security states, Split's replacement question and kept-file
 warning, print range validation and selected input, native print submission warnings,
-the print server's password request and its refusal,
+the print server's password request and its refusal, the Print dialog waiting for a
+printer's settings,
 failed-page recovery, file and network errors. Toolbar checks scroll every command
 into view at compact widths while keeping the main menu visible. The slow
 load notice and the wait bar are checked at the main window's narrowest width, with a

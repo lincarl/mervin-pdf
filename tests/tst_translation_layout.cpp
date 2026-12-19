@@ -1847,6 +1847,40 @@ void TstTranslationLayout::print()
     QVERIFY2(messageArea.contains(messageNeeds),
              "The printer notice does not fit the print preview");
 
+    // The chosen printer's settings have not arrived yet, and the preview says so. The
+    // preparation never answers here.
+    QPrinter waitingPrinter;
+    waitingPrinter.setOutputFormat(QPrinter::PdfFormat);
+    waitingPrinter.setPageSize(QPageSize(QPageSize::A4));
+    PrintDialog::PrinterPreparer neverAnswers;
+    neverAnswers.start = [](const QString &, std::optional<QPrinterInfo>, QPointer<QObject>,
+                            std::function<void(std::shared_ptr<PrintDialog::Preparation>)>) {};
+    neverAnswers.buildHere = [](const QPrinterInfo &) { return std::unique_ptr<QPrinter>(); };
+    const QString office = QStringLiteral("Office test printer");
+    PrintDialog waitingDialog(&waitingPrinter, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+        QStringLiteral("structural-engineering-report"), nullptr, {},
+        mervin::printing::PrinterList{{{office, QString(), QPrinterInfo()},
+                                       {gone, QString(), QPrinterInfo()}},
+                                      office},
+        [office](const QPrinter &printer, const QString &name) {
+            return printer.outputFormat() == QPrinter::PdfFormat && name == office;
+        },
+        {}, [](const QString &) { return QPrinterInfo(); }, neverAnswers);
+    auto *waitingToFile = waitingDialog.findChild<QCheckBox *>(QStringLiteral("printToFile"));
+    auto *waitingPrinters = waitingDialog.findChild<QComboBox *>(QStringLiteral("printPrinter"));
+    auto *waitingPreview = waitingDialog.findChild<mervin::PrintPreviewWidget *>();
+    QVERIFY(waitingToFile && waitingPrinters && waitingPreview);
+    waitingDialog.setAttribute(Qt::WA_DontShowOnScreen);
+    waitingDialog.show();
+    waitingToFile->setChecked(false);
+    waitingPrinters->setCurrentIndex(waitingPrinters->findData(gone));
+    QTRY_VERIFY(waitingPreview->message().contains(gone.left(10)));
+    inspect(waitingDialog, QStringLiteral("Print waiting for the printer's settings"));
+    const QRect waitingArea = waitingPreview->rect().adjusted(20, 20, -20, -20);
+    QVERIFY2(waitingArea.contains(waitingPreview->fontMetrics().boundingRect(
+                 waitingArea, Qt::AlignCenter | Qt::TextWordWrap, waitingPreview->message())),
+             "The waiting notice does not fit the print preview");
+
     // The print job found the queue gone. Its message box shows the name as this does.
     QMessageBox printerGone(QMessageBox::Warning, MainWindow::tr("Print"), QString(),
                             QMessageBox::Ok);

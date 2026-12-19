@@ -935,6 +935,11 @@ Button: starts printing.</extracomment>
         <translation>Batal</translation>
     </message>
     <message>
+        <source>Waiting for the print server to give the settings of %1.</source>
+        <extracomment>Shown in the print preview area after the user chose a printer, while the print server has not yet given that printer&apos;s settings, such as its paper sizes, which can take a while for a printer on the network or a print server that does not answer. %1 is the printer&apos;s name. Print waits until then.</extracomment>
+        <translation>Menunggu server cetak memberikan pengaturan %1.</translation>
+    </message>
+    <message>
         <source>This document has no pages to print.</source>
         <translation>Dokumen ini tidak memiliki halaman untuk dicetak.</translation>
     </message>
