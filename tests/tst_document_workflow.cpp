@@ -45,6 +45,7 @@
 #include <QStyleOptionToolButton>
 #include <QSignalSpy>
 #include <QSignalBlocker>
+#include <QScrollBar>
 #include <QSemaphore>
 #include <QTabBar>
 #include <QTabWidget>
@@ -138,6 +139,18 @@ QByteArray fieldAppearance(const QByteArray &text, int width)
     return "<< /Type /XObject /Subtype /Form /BBox [0 0 " + QByteArray::number(width)
            + " 20] /Resources << /Font << /F1 3 0 R >> >> /Length " + QByteArray::number(data.size())
            + " >>\nstream\n" + data + "\nendstream";
+}
+
+// What the viewer paints itself, without its form editors.
+QImage ownPaint(ViewerWidget &viewer)
+{
+    QWidget *viewport = viewer.viewport();
+    const qreal ratio = viewport->devicePixelRatioF();
+    QImage image(viewport->size() * ratio, QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(ratio);
+    image.fill(Qt::black);
+    viewport->render(&image, QPoint(), QRegion(), QWidget::DrawWindowBackground);
+    return image;
 }
 
 // Steps with Next until match `number` (1-based) is current.
@@ -2890,6 +2903,120 @@ private slots:
         viewer.startFind(QStringLiteral("Juniper"), false, false);
         QTRY_COMPARE(viewer.matchCount(), 1);
         QTRY_COMPARE(field->property("mervinFindMatch").toByteArray(), QByteArray("current"));
+        viewer.setDocument(nullptr);
+    }
+
+    // At 300% a field shows the start of a long value, and the match lies past the field's
+    // end in the unclipped text. Find and Next bring the field's editor, which shows the
+    // match by its tint, into view instead of where the clipped text would be.
+    void findBringsTheEditorOfAFieldMatchIntoView()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setZoomEaseMs(0);
+        viewer.setScale(1.0);
+        viewer.setFormMode(true);
+        QLineEdit *field = fieldEditor(viewer, QStringLiteral("value-0"));
+        QVERIFY(field);
+        QSignalSpy edits(&viewer, &ViewerWidget::formEditsChanged);
+        const QString value = QString(42, QLatin1Char('W')) + QStringLiteral(" Cedar");
+        field->setText(value);
+        viewer.commitActiveFormEditor();
+        QTRY_COMPARE(edits.size(), 2); // accepted, then in the document
+        viewer.setScale(3.0);
+        const auto inView = [&] {
+            QLineEdit *editor = fieldEditor(viewer, value);
+            return editor && editor->isVisible() && viewer.viewport()->rect().intersects(editor->geometry())
+                   && editor->property("mervinFindMatch").toByteArray() == QByteArray("current");
+        };
+        viewer.startFind(QStringLiteral("Cedar"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        QTRY_VERIFY(inView());
+        viewer.verticalScrollBar()->setValue(viewer.verticalScrollBar()->maximum());
+        viewer.horizontalScrollBar()->setValue(viewer.horizontalScrollBar()->maximum());
+        QTRY_VERIFY(!inView());
+        viewer.findNext();
+        QTRY_VERIFY(inView());
+        viewer.setDocument(nullptr);
+    }
+
+    // A match whose text two fields drew, as MuPDF joins adjacent fields on one line, tints
+    // both editors and paints no page highlight. A match that also takes in printed text
+    // tints the field's editor and keeps the page highlight. Printed text under a field, such
+    // as a date pattern, tints that field's editor and keeps its page highlight.
+    void formEditorTintFollowsEachPartOfAMatch_data()
+    {
+        QTest::addColumn<QString>("query");
+        QTest::addColumn<QStringList>("tinted"); // the editors' values
+        QTest::addColumn<bool>("highlighted");
+        QTest::newRow("two fields") << QStringLiteral("555 1234")
+                                    << QStringList{QStringLiteral("555"), QStringLiteral(" 1234")} << false;
+        QTest::newRow("printed text and a field") << QStringLiteral("Tel 555")
+                                                  << QStringList{QStringLiteral("555")} << true;
+        QTest::newRow("printed text under a field") << QStringLiteral("YYYY")
+                                                    << QStringList{QStringLiteral("date")} << true;
+    }
+
+    void formEditorTintFollowsEachPartOfAMatch()
+    {
+        QFETCH(QString, query);
+        QFETCH(QStringList, tinted);
+        QFETCH(bool, highlighted);
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("parts.pdf"));
+        // "Tel ", printed last, ends where the first field's text starts, which ends where the
+        // second field's starts. The date pattern lies inside the third field.
+        QVERIFY(writeFormPdf(path,
+                             "BT /F1 12 Tf 30 105 Td (DD.MM.YYYY) Tj ET BT /F1 12 Tf 1.996 205 Td (Tel ) Tj ET",
+                             "6 0 R 8 0 R 10 0 R", "6 0 R 8 0 R 10 0 R",
+                             {"<< /Type /Annot /Subtype /Widget /FT /Tx /T (area) /V (555) /F 4 "
+                              "/Rect [20 200 42.016 220] /AP << /N 7 0 R >> >>",
+                              fieldAppearance("555", 22),
+                              "<< /Type /Annot /Subtype /Widget /FT /Tx /T (number) /V ( 1234) /F 4 "
+                              "/Rect [40.016 200 140 220] /AP << /N 9 0 R >> >>",
+                              fieldAppearance(" 1234", 100),
+                              "<< /Type /Annot /Subtype /Widget /FT /Tx /T (when) /V (date) /F 4 "
+                              "/Rect [20 100 220 120] /AP << /N 11 0 R >> >>",
+                              fieldAppearance("", 200)}));
+        RenderEngine engine;
+        auto doc = engine.openDocument(path);
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(1.0);
+        viewer.setFormMode(true);
+        QVERIFY(fieldEditor(viewer, QStringLiteral("date")));
+        viewer.startFind(query, false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        const auto states = [&] {
+            QStringList current;
+            for (auto *line : viewer.viewport()->findChildren<QLineEdit *>(Qt::FindDirectChildrenOnly)) {
+                if (line->property("mervinFindMatch").toByteArray() == QByteArray("current"))
+                    current << line->text();
+            }
+            current.sort();
+            return current;
+        };
+        std::sort(tinted.begin(), tinted.end());
+        QTRY_COMPARE(states(), tinted);
+        // The page highlight is what the viewer's own paint loses when the search ends.
+        const QImage found = ownPaint(viewer);
+        viewer.clearFind();
+        const QImage cleared = ownPaint(viewer);
+        QCOMPARE(found.size(), cleared.size());
+        int highlight = 0;
+        for (int y = 0; y < found.height(); ++y) {
+            for (int x = 0; x < found.width(); ++x)
+                highlight += found.pixel(x, y) != cleared.pixel(x, y);
+        }
+        QVERIFY2((highlight > 0) == highlighted, qPrintable(QStringLiteral("%1 highlight pixels").arg(highlight)));
         viewer.setDocument(nullptr);
     }
 

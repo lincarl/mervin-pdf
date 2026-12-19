@@ -2363,9 +2363,31 @@ void ViewerWidget::scrollToMatch(int matchIndex)
         return;
     }
     QRectF canvasRect;
-    for (const QRectF &pr : rects) {
-        const QRectF c = pageRectToCanvas(m.page, pr);
+    const auto unite = [&](const QRectF &pageRect) {
+        const QRectF c = pageRectToCanvas(m.page, pageRect);
         canvasRect = canvasRect.isNull() ? c : canvasRect.united(c);
+    };
+    if (toolMode_ == ToolMode::FillForms && formModel_ && formModel_->pageReady(m.page)) {
+        // An editor shows its widget's text clipped to the field, so the field is what brings
+        // such a match into view.
+        const std::vector<FormField> &fields = formModel_->pageFields(m.page);
+        for (const TextIndex::WidgetSpan &span : textIndex_->widgetSpans(m.page, m.start, m.length)) {
+            const auto field = std::find_if(fields.begin(), fields.end(),
+                [&](const FormField &f) { return span.widget >= 0 && f.widget == span.widget; });
+            if (field != fields.end()) {
+                unite(field->rect);
+            } else {
+                for (const QRectF &pr : textIndex_->rangeRects(m.page, span.start, span.length))
+                    unite(pr);
+            }
+        }
+    } else {
+        if (toolMode_ == ToolMode::FillForms && formModel_) {
+            pendingMatchScroll_ = matchIndex;
+            requestPageData(m.page);
+        }
+        for (const QRectF &pr : rects)
+            unite(pr);
     }
     ensureCanvasRectVisible(canvasRect);
     keepClearOfFindCard(canvasRect);

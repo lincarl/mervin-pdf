@@ -730,36 +730,64 @@ void ViewerWidget::syncFormEditorMatches()
     formMatchesStale_ = false;
     if (matches_.empty() && !formMatchTinted_ && matchInEditor_.empty())
         return;
-    // The editor of each widget, by page and the widget's position in the page's widget list.
-    std::map<std::pair<int, int>, std::size_t> editorOf;
+    // The editors of each page, with their widget's position in the page's widget list and their
+    // field's rectangle.
+    struct PageEditor
+    {
+        std::size_t editor;
+        int widget;
+        QRectF rect;
+    };
+    std::map<int, std::vector<PageEditor>> editorsOf;
     for (std::size_t e = 0; e < formEditors_.size(); ++e) {
         const FormEditor &editor = formEditors_[e];
         if (!editor.widget || !formModel_)
             continue;
         const std::vector<FormField> &fields = formModel_->pageFields(editor.page);
-        if (editor.fieldIndex < static_cast<int>(fields.size()) && fields[editor.fieldIndex].widget >= 0)
-            editorOf[{editor.page, fields[editor.fieldIndex].widget}] = e;
+        if (editor.fieldIndex < static_cast<int>(fields.size()))
+            editorsOf[editor.page].push_back(
+                {e, fields[editor.fieldIndex].widget, fields[editor.fieldIndex].rect});
     }
     std::vector<QByteArray> states(formEditors_.size());
     std::vector<bool> inEditor(matches_.size(), false);
     if (textIndex_) {
-        for (auto page = editorOf.begin(); page != editorOf.end();) {
-            const int pageNo = page->first.first;
+        for (const auto &[pageNo, editors] : editorsOf) {
             auto m = std::partition_point(matches_.begin(), matches_.end(),
                 [pageNo](const TextMatch &match) { return match.page < pageNo; });
             for (; m != matches_.end() && m->page == pageNo; ++m) {
-                const auto owner = editorOf.find({pageNo, textIndex_->widgetAt(pageNo, m->start)});
-                if (owner == editorOf.end())
-                    continue;
                 const int index = static_cast<int>(m - matches_.begin());
-                inEditor[index] = true;
-                QByteArray &state = states[owner->second];
-                if (index == currentMatch_)
-                    state = "current";
-                else if (state.isEmpty())
-                    state = "match";
+                const auto tint = [&](std::size_t editor) {
+                    QByteArray &state = states[editor];
+                    if (index == currentMatch_)
+                        state = "current";
+                    else if (state.isEmpty())
+                        state = "match";
+                };
+                // A widget's text tints that widget's editor. Other text tints the editor its
+                // highlight lies in, such as a date pattern printed under a field, and keeps its
+                // page highlight.
+                const auto spans = textIndex_->widgetSpans(pageNo, m->start, m->length);
+                bool shown = !spans.empty();
+                for (const TextIndex::WidgetSpan &span : spans) {
+                    if (span.widget >= 0) {
+                        const auto owner = std::find_if(editors.begin(), editors.end(),
+                            [&](const PageEditor &editor) { return editor.widget == span.widget; });
+                        if (owner != editors.end())
+                            tint(owner->editor);
+                        else
+                            shown = false;
+                        continue;
+                    }
+                    shown = false;
+                    for (const QRectF &box : textIndex_->rangeRects(pageNo, span.start, span.length)) {
+                        const auto under = std::find_if(editors.begin(), editors.end(),
+                            [&](const PageEditor &editor) { return editor.rect.contains(box.center()); });
+                        if (under != editors.end())
+                            tint(under->editor);
+                    }
+                }
+                inEditor[index] = shown;
             }
-            page = editorOf.lower_bound({pageNo + 1, std::numeric_limits<int>::min()});
         }
     }
     bool tinted = false;

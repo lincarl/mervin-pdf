@@ -398,6 +398,27 @@ int TextIndex::widgetAt(int pageNo, int offset)
     return after == pt.widgets.begin() ? -1 : std::prev(after)->second;
 }
 
+std::vector<TextIndex::WidgetSpan> TextIndex::widgetSpans(int pageNo, int start, int length)
+{
+    const PageText &pt = ensure(pageNo);
+    std::vector<WidgetSpan> spans;
+    const int end = start + length;
+    auto run = std::upper_bound(pt.widgets.begin(), pt.widgets.end(), start,
+        [](int value, const std::pair<int, int> &span) { return value < span.first; });
+    int widget = run == pt.widgets.begin() ? -1 : std::prev(run)->second;
+    for (int at = start; at < end;) {
+        const int next = run == pt.widgets.end() ? end : std::min(end, run->first);
+        if (!spans.empty() && spans.back().widget == widget)
+            spans.back().length += next - at;
+        else
+            spans.push_back({at, next - at, widget});
+        at = next;
+        if (run != pt.widgets.end() && run->first <= at)
+            widget = (run++)->second;
+    }
+    return spans;
+}
+
 std::vector<QRectF> TextIndex::rangeRects(int pageNo, int start, int length)
 {
     if (!geometry_)

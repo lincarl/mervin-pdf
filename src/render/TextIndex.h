@@ -77,6 +77,14 @@ public:
     // character at `offset` of page `pageNo`, or -1 when the page's content or another
     // annotation does.
     int widgetAt(int pageNo, int offset);
+    struct WidgetSpan
+    {
+        int start = 0;
+        int length = 0;
+        int widget = -1; // widgetAt() of each character of the span
+    };
+    // [start, start+length) of page `pageNo` split where widgetAt() changes, in order.
+    std::vector<WidgetSpan> widgetSpans(int pageNo, int start, int length);
 
     // URL-shaped text under a page-space point, if any.
     std::optional<TextLink> linkAt(int pageNo, QPointF pagePoint);
