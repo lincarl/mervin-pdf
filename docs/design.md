@@ -1864,9 +1864,10 @@ selected printer leaves, the dialog selects the default printer, else the first 
 left, as choosing it by hand would, with its paper sizes and preview, or Print to file
 when none is left. While Print to file is selected, it stays selected. As with a choice
 by hand, the new selection is remembered only when the user then prints. Every list a
-search brings from its thread has the details of each printer with a permanent queue; a
-list Print makes on the GUI thread, after a password request or when the search's thread
-does not begin, has none. On Windows, where no search runs, the list the dialog opens
+search brings from its thread has the details of each printer with a permanent queue,
+except details refused a password or not given by the print server; a list Print makes
+on the GUI thread, after a password request or when the search's thread does not begin,
+has none. On Windows, where no search runs, the list the dialog opens
 with has every printer's. Those details replace the ones the dialog had, and when they
 give the selected printer other paper sizes, its paper list changes, keeping the chosen
 paper when the printer still offers it, else its default or first paper. A discovered
