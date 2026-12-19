@@ -18,9 +18,8 @@ struct Printer
 {
     QString name;
     QString description;
-    // Its details, when read, which builds a print device. Of the lists a Print dialog
-    // gets, only the one it opens with uses them. Null for a printer a test supplies by
-    // name only.
+    // Its details, when read, which builds a print device. Null for a printer a test
+    // supplies by name only.
     std::optional<QPrinterInfo> info;
     // The print server discovered it on the network and has no permanent queue for it,
     // so reading its details makes the server create a temporary queue that asks the

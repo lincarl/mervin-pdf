@@ -301,6 +301,7 @@ private slots:
     void firstSearchAppliesPrinterDefaultsAtOnce();
     void firstSearchShowsWhatAFreshListWouldShow();
     void searchesWaitWhilePrintIsCarriedOut();
+    void newPrinterDetailsRefreshPaperSizes();
     void listsWithoutDetailsKeepTheSelectedPaperSizes();
 
 private:
@@ -2613,6 +2614,44 @@ void TstPrintDialog::listsWithoutDetailsKeepTheSelectedPaperSizes()
     QCOMPARE(queries.value(QStringLiteral("Home")), 1);
     printers->setCurrentIndex(printers->findData(QStringLiteral("Office")));
     QCOMPARE(queries.value(QStringLiteral("Office")), 2);
+}
+
+void TstPrintDialog::newPrinterDetailsRefreshPaperSizes()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    // Home's first details lack its paper sizes, as when Qt cannot read them.
+    int homeQueries = 0;
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+        "coloured", nullptr, [&homeQueries](const QString &name) {
+            if (name == QStringLiteral("Home") && ++homeQueries == 1)
+                return PrintDialog::PaperCapabilities{};
+            return PrintDialog::PaperCapabilities{
+                {QPageSize(QPageSize::A4), QPageSize(QPageSize::Letter)}, false, {}, {}};
+        }, listOf({"Office", "Home"}, "Office"));
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    auto *preview = dialog.findChild<PrintPreviewWidget *>();
+    QVERIFY(printers && paper && toFile && preview);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    toFile->setChecked(false);
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    QVERIFY(paper->count() >= 9);
+    QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::A4);
+    QTRY_VERIFY(preview->isReady());
+    QCoreApplication::processEvents();
+    PaintCounter previewPaints(preview);
+
+    dialog.updatePrinters({namedPrinters({"Office", "Home"}), "Office"});
+    QCOMPARE(paperIds(*paper), (QList<QPageSize::PageSizeId>{QPageSize::Letter, QPageSize::A4}));
+    QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::A4);
+    QCoreApplication::processEvents();
+    QCOMPARE(previewPaints.paints, 0);
 }
 
 QTEST_MAIN(TstPrintDialog)
