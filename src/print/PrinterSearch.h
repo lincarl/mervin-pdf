@@ -88,8 +88,9 @@ public:
         std::function<std::optional<PrinterList>()> search;
         // Any thread. Reads a printer's details, which builds a print device, and for a
         // printer the print server discovered on the network makes it create a temporary
-        // queue that asks the printer.
-        std::function<QPrinterInfo(const QString &name)> details;
+        // queue that asks the printer. None when they could not be read, as while the
+        // print server restarts.
+        std::function<std::optional<QPrinterInfo>(const QString &name)> details;
         // Any thread. Without a printer to use, QPrinter chooses one itself, which
         // searches when there is no default printer.
         std::function<std::unique_ptr<QPrinter>(const Printer *use)> printer;
@@ -160,6 +161,7 @@ private:
         QPrinterInfo details;
     };
     Prepared printerForList();
+    bool readyFor(const QString &name) const;
     Prepared buildPrinter(const QString &name);
     Prepared printerQtChooses();
 

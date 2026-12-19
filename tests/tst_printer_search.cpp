@@ -61,6 +61,7 @@ struct FakeSystem
     bool holdPrinters = false; // QPrinters built on a search's thread wait for releasePrinters()
     bool holdDetails = false; // details read on a search's thread wait for releaseDetails()
     bool printersUsable = true; // the QPrinters it builds print on their printer
+    QStringList unreadable; // printers whose details cannot be read
     QString chosen; // the printer QPrinter chooses when given none, none when empty
     int chosenReads = 0; // times the GUI thread asked for that printer
     int guiPrinters = 0; // QPrinters built on the GUI thread
@@ -134,13 +135,15 @@ struct FakeSystem
                 return fake->next.takeFirst();
             return fake->found;
         };
-        backend.details = [fake, gui](const QString &) {
+        backend.details = [fake, gui](const QString &name) -> std::optional<QPrinterInfo> {
             ++fake->detailReads;
+            std::unique_lock<std::mutex> lock(fake->mutex);
             if (QThread::currentThread() != gui) {
-                std::unique_lock<std::mutex> lock(fake->mutex);
                 fake->changed.notify_all();
                 fake->changed.wait(lock, [&fake] { return !fake->holdDetails; });
             }
+            if (fake->unreadable.contains(name))
+                return std::nullopt;
             return QPrinterInfo();
         };
         backend.printer = [fake, gui](const printing::Printer *use) {
@@ -235,6 +238,8 @@ private slots:
     void intervalSearchesKeepTheQPrinterForADiscoveredPrinter();
     void intervalSearchesRebuildTheQPrinterForAQueue();
     void intervalSearchesRebuildAQPrinterNotOnItsPrinter();
+    void unreadDetailsPrepareNoQPrinter();
+    void printBuildsAQPrinterForThePrinterWhenThePreparedOneIsNotOnIt();
     void takingAKeptQPrinterDuringASearchPreparesTheNext();
     void printDuringAListingIsFollowedByOneSearch();
     void firstSearchWaitsForItsDelay();
@@ -699,6 +704,58 @@ void TstPrinterSearch::intervalSearchesRebuildAQPrinterNotOnItsPrinter()
     QTRY_VERIFY(!search.searching());
     QCOMPARE(fake->workerPrinters.load(), 2);
     QCOMPARE(fake->detailReads.load(), 2);
+}
+
+// Details the print server did not give, as while it restarts, are not taken as read, so
+// no QPrinter is prepared from them, which would be on another printer or on PDF output.
+void TstPrinterSearch::unreadDetailsPrepareNoQPrinter()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    fake->found = printerList({"Office", "Home"}, "Office");
+    fake->unreadable = {QStringLiteral("Office")};
+    PrinterSearch search(FakeSystem::backend(fake));
+    QSignalSpy found(&search, &PrinterSearch::found);
+    search.setShown(true);
+    QTRY_VERIFY(!search.searching());
+    const auto list = found.last().first().value<PrinterList>();
+    QVERIFY(!list.printers.at(0).info);
+    QVERIFY(list.printers.at(1).info);
+    QCOMPARE(fake->workerPrinters.load(), 0);
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->hold = true;
+    }
+    QCOMPARE(search.forDialog().printer->docName(), QStringLiteral("gui:Office"));
+    QVERIFY(finishSearch(*fake, search));
+}
+
+// A prepared QPrinter that does not print on its printer is not handed to a dialog. One
+// prepared for Print to file, as without printers, is.
+void TstPrinterSearch::printBuildsAQPrinterForThePrinterWhenThePreparedOneIsNotOnIt()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    fake->found = printerList({"Office"}, "Office");
+    PrinterSearch search(FakeSystem::backend(fake));
+    search.setShown(true);
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->workerPrinters.load(), 1);
+    fake->printersUsable = false;
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->hold = true;
+    }
+    QCOMPARE(search.forDialog().printer->docName(), QStringLiteral("gui:Office"));
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->found = printerList({}, QString());
+    }
+    QVERIFY(finishSearch(*fake, search));
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->hold = true;
+    }
+    QCOMPARE(search.forDialog().printer->docName(), QStringLiteral("worker:"));
+    QVERIFY(finishSearch(*fake, search));
 }
 
 void TstPrinterSearch::takingAKeptQPrinterDuringASearchPreparesTheNext()

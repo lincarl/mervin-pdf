@@ -89,7 +89,12 @@ PrinterSearch::Backend PrinterSearch::system()
     Backend backend;
     backend.loadSupport = loadPrintSupport;
     backend.search = listPrinters;
-    backend.details = [](const QString &name) { return QPrinterInfo::printerInfo(name); };
+    backend.details = [](const QString &name) -> std::optional<QPrinterInfo> {
+        QPrinterInfo info = QPrinterInfo::printerInfo(name);
+        if (info.isNull())
+            return std::nullopt;
+        return info;
+    };
     backend.printer = [](const Printer *use) {
         const QPrinterInfo info = !use ? QPrinterInfo()
             : use->info ? *use->info : QPrinterInfo::printerInfo(use->name);
@@ -243,14 +248,14 @@ void PrinterSearch::start(bool keepPrepared)
         const bool keep = chosen && chosen->discovered && job->keep == wanted;
         // Reading a discovered printer's details makes the print server ask that printer,
         // so of those only the printer a QPrinter is prepared for is read. Details refused
-        // a password stay unread, and the GUI thread, where Qt's dialog can answer, reads
-        // them when it needs them.
+        // a password or not read, as while the print server restarts, stay unread, and the
+        // GUI thread, where Qt's dialog can answer, reads them when it needs them.
         for (Printer &each : list.printers) {
             if (each.discovered && (keep || each.name != wanted))
                 continue;
             if (job->abandoned)
                 return;
-            QPrinterInfo read;
+            std::optional<QPrinterInfo> read;
             if (!refusing([&read, &details, &each] { read = details(each.name); }))
                 each.info = read;
         }
@@ -442,7 +447,7 @@ PrinterSearch::Ready PrinterSearch::forDialog()
 PrinterSearch::Prepared PrinterSearch::printerForList()
 {
     const QString wanted = wantedPrinter(list_->defaultName, list_->printers);
-    if (ready_ && readyFor_ == wanted)
+    if (readyFor(wanted))
         return {std::move(ready_), readyDetails_};
     ready_.reset();
     auto prepared = buildPrinter(wanted);
@@ -451,9 +456,18 @@ PrinterSearch::Prepared PrinterSearch::printerForList()
     const QString newest = wantedPrinter(list_->defaultName, list_->printers);
     if (newest == wanted)
         return prepared;
-    if (ready_ && readyFor_ == newest)
+    if (readyFor(newest))
         return {std::move(ready_), readyDetails_};
     return buildPrinter(newest);
+}
+
+// Whether the prepared QPrinter is for `name` and prints on it. One for a printer the list
+// lacks is on PDF output or on the printer QPrinter chose itself, as intended.
+bool PrinterSearch::readyFor(const QString &name) const
+{
+    return ready_ && readyFor_ == name
+           && (!findPrinter(list_->printers, name)
+               || backend_.usable(*ready_, readyFor_, readyDetails_));
 }
 
 // A QPrinter on the printer it would choose itself, with that printer's details, so the

@@ -1767,7 +1767,10 @@ a prepared QPrinter while its list wants the same printer and builds nothing, so
 search does not ask that printer; the search Print starts, or a changed default printer,
 builds the next one. It keeps only a QPrinter that prints on that printer and was built
 with its details: one built when they could not be read is on another printer or on PDF
-output, and the next search builds it again. When Print takes the kept QPrinter while
+output, and the next search builds it again. Print likewise takes a prepared QPrinter
+only when it prints on the printer the list gives, and otherwise builds one; one prepared
+for Print to file without printers, or for a default printer the list lacks, which
+QPrinter finds itself, it takes as it is. When Print takes the kept QPrinter while
 such a search runs, that search may end with nothing prepared. When it had begun, the
 search that follows it, as above, builds the next one; when it had not, it builds one
 itself rather than keep the QPrinter Print took. A second Print before the next search
@@ -1792,7 +1795,8 @@ list, a search therefore reads the details of every printer with a permanent que
 which asks only the print server, and of a discovered printer only when it is the one
 the search prepares a QPrinter for and does not keep one; it never reads the details of
 any other discovered printer. The list carries the details read. Details refused a
-password stay unread. Before the first list exists, Print builds its QPrinter
+password, or not given, as while the print server restarts, stay unread, and the search
+prepares no QPrinter from them. Before the first list exists, Print builds its QPrinter
 while the search runs, as it did before searches ran ahead, then waits for the search's
 list, details included, if it has begun. It reads the details of the printer QPrinter
 would choose itself, the default printer, else the first one, builds the QPrinter from
