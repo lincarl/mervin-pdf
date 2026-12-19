@@ -158,6 +158,7 @@ void ViewerWidget::setFormMode(bool on)
         emit formModeChanged(false);
         viewport()->update();
     }
+    scheduleFindCardPlace(true);
 }
 
 void ViewerWidget::setHighlightFormFields(bool on)

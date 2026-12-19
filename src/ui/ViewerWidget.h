@@ -53,6 +53,7 @@ class FormModel;
 class AnnotModel;
 class AnnotPopup;
 class PdfPropertiesPopup;
+class PanelStack;
 
 // The page canvas: a continuous-scroll viewer that renders pages on demand via
 // the RenderEngine and paints cached pixmaps. Also owns the per-document text
@@ -261,8 +262,10 @@ public:
     // place an annotation). Non-owning.
     void setAnnotPanel(QWidget *panel) { annotPanel_ = panel; }
     // The floating find card. Presses over it never reach the page tools, and
-    // scrolling to a match keeps the match out from under it. Non-owning.
-    void setFindCard(QWidget *card) { findCard_ = card; }
+    // scrolling to a match keeps the match out from under it. With the `stack` that
+    // places the card, a match that scrolling cannot uncover moves the card aside
+    // instead. Non-owning.
+    void setFindCard(QWidget *card, PanelStack *stack = nullptr);
 
     // --- form filling (AcroForm) ---
     // The form-fill tool is active (Ctrl+Shift+F): fillable fields are highlighted
@@ -739,6 +742,14 @@ private:
     void scrollToMatch(int matchIndex);
     void ensureCanvasRectVisible(const QRectF &canvasRect);
     void keepClearOfFindCard(const QRectF &canvasRect); // after scrolling to a match
+    std::optional<QRectF> matchCanvasRect(int matchIndex) const;
+    // Shows the find card aside while the current match lies under its usual place, and
+    // puts it back otherwise. Without `mayMove` it only puts back a card that is aside, as
+    // after a scroll or a drag of the panels, so the card does not hop while the user
+    // scrolls or drags. The scheduled form runs once the current event is done, after a
+    // zoom or resize has also scrolled.
+    void placeFindCard(bool mayMove);
+    void scheduleFindCardPlace(bool mayMove);
 
     // Selection drag autoscroll.
     void maybeAutoScroll(QPoint viewportPos);
@@ -903,6 +914,9 @@ private:
     QPointer<QWidget> measurePanel_;        // non-owning; the page-overlapping panel
     QPointer<QWidget> annotPanel_;          // non-owning; the Comment panel (press guard)
     QPointer<QWidget> findCard_;            // non-owning; the find card (press guard, match scroll)
+    QPointer<PanelStack> findStack_;        // non-owning; places findCard_
+    bool findCardPlaceQueued_ = false;
+    bool findCardMayMove_ = false;
     QElapsedTimer sincePanelPopupClosed_;   // started when the unit dropdown closes
 
     // Form-fill (AcroForm) state. formModel_ is null for non-form documents.

@@ -17,6 +17,7 @@
 #include "session/SessionStore.h"
 #include "ui/DetachableTabBar.h"
 #include "ui/MainWindow.h"
+#include "ui/MeasurePanel.h"
 #include "ui/TabPage.h"
 #include "ui/FindCard.h"
 #include "ui/ThemeTokens.h"
@@ -37,6 +38,7 @@
 #include <QMap>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPointer>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -152,6 +154,47 @@ QImage ownPaint(ViewerWidget &viewer)
     image.fill(Qt::black);
     viewport->render(&image, QPoint(), QRegion(), QWidget::DrawWindowBackground);
     return image;
+}
+
+// A Letter page with "Cedar" printed at its bottom left and a 20-point high field at its
+// top right, whose top edge is `fieldTop` points up the page and whose value is "Cedar":
+// match 1 is the printed word, match 2 the field's.
+bool writeCornersPdf(const QString &path, int fieldTop = 760)
+{
+    const QByteArray rect = "/Rect [470 " + QByteArray::number(fieldTop - 20) + " 590 "
+                            + QByteArray::number(fieldTop) + "]";
+    return writeFormPdf(path, "BT /F1 12 Tf 40 40 Td (Cedar) Tj ET", "6 0 R", "6 0 R",
+                        {"<< /Type /Annot /Subtype /Widget /FT /Tx /T (corner) /V (Cedar) /F 4 "
+                         + rect + " /AP << /N 7 0 R >> >>",
+                         fieldAppearance("Cedar", 120)},
+                        "[0 0 612 792]");
+}
+
+// The bounds of what `step` changes in the viewer's own paint within `area`, such as a
+// highlight that Next turns from the current match's colour to the others'.
+QRect paintChange(ViewerWidget &viewer, const QRect &area, const std::function<void()> &step)
+{
+    const QImage before = ownPaint(viewer);
+    step();
+    const QImage after = ownPaint(viewer);
+    const qreal ratio = before.devicePixelRatio();
+    QRect bounds;
+    for (int y = 0; y < before.height(); ++y) {
+        for (int x = 0; x < before.width(); ++x) {
+            const QPoint at(static_cast<int>(x / ratio), static_cast<int>(y / ratio));
+            if (area.contains(at) && before.pixel(x, y) != after.pixel(x, y))
+                bounds |= QRect(at, QSize(1, 1));
+        }
+    }
+    return bounds;
+}
+
+// The find card sits in the viewport's bottom-right corner, with the insets of `usual`.
+bool cardInTheCorner(const QWidget *card, const QRect &usual)
+{
+    const QRect at = card->geometry();
+    return at.right() == usual.right()
+           && card->parentWidget()->height() - 1 - at.bottom() == usual.top();
 }
 
 // Steps with Next until match `number` (1-based) is current.
@@ -3020,6 +3063,346 @@ private slots:
                    && editor->property("mervinFindMatch").toByteArray() == QByteArray("current");
         }());
         viewer.setDocument(nullptr);
+    }
+
+    void findMovesTheCardOffAMatchThatScrollingCannotUncover_data()
+    {
+        QTest::addColumn<bool>("fillForms");
+        QTest::newRow("page highlight") << false;
+        QTest::newRow("tinted field") << true;
+    }
+
+    // At Fit Page nothing scrolls, so a match under the find card stays hidden unless the
+    // card moves: it goes to the bottom right, keeps the typing and the focus, and the page
+    // stays where it is. Closing Find puts it back.
+    void findMovesTheCardOffAMatchThatScrollingCannotUncover()
+    {
+        QFETCH(bool, fillForms);
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("corners.pdf"));
+        QVERIFY(writeCornersPdf(path));
+        SearchDeliveries deliveries;
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.resize(900, 700);
+        tab.show();
+        QVERIFY(QTest::qWaitForWindowActive(&tab));
+        QVERIFY(tab.open(path));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setZoomEaseMs(0);
+        viewer->setZoomMode(ViewerWidget::ZoomMode::FitPage);
+        viewer->setFormMode(fillForms); // a document with fields opens in Fill Forms mode
+        FindCard *card = tab.findCard();
+        card->open(QStringLiteral("absent"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        const QRect usual = card->geometry();
+        card->open(QStringLiteral("Cedar"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        QCOMPARE(viewer->matchCount(), 2);
+        card->next(); // as Enter does
+        QCOMPARE(viewer->currentMatchNumber(), 2);
+
+        QTRY_VERIFY(cardInTheCorner(card, usual));
+        QCOMPARE(viewer->verticalScrollBar()->maximum(), 0);
+        QCOMPARE(viewer->horizontalScrollBar()->maximum(), 0);
+        const QRect moved = card->geometry();
+        auto *field = card->findChild<QLineEdit *>(QStringLiteral("findField"));
+        QVERIFY(field->hasFocus());
+        QCOMPARE(field->text(), QStringLiteral("Cedar"));
+        QRect match;
+        if (fillForms) {
+            QLineEdit *editor = fieldEditor(*viewer, QStringLiteral("Cedar"));
+            QVERIFY(editor);
+            QCOMPARE(editor->property("mervinFindMatch").toByteArray(), QByteArray("current"));
+            match = editor->geometry();
+        } else {
+            // The upper half holds only the field's match, which Next stops showing as current.
+            const QRect upper(0, 0, viewer->viewport()->width(), viewer->viewport()->height() / 2);
+            match = paintChange(*viewer, upper, [card] { card->next(); });
+            card->prev();
+            QCOMPARE(viewer->currentMatchNumber(), 2);
+            QTRY_VERIFY(cardInTheCorner(card, usual));
+        }
+        const QString where = QStringLiteral("match %1,%2 %3x%4, card %5,%6 %7x%8 before, %9,%10 after")
+                                  .arg(match.x()).arg(match.y()).arg(match.width()).arg(match.height())
+                                  .arg(usual.x()).arg(usual.y()).arg(usual.width()).arg(usual.height())
+                                  .arg(moved.x()).arg(moved.y());
+        QVERIFY2(usual.intersects(match), qPrintable(where));
+        QVERIFY2(!moved.intersects(match), qPrintable(where));
+        if (fillForms) {
+            QWidget *top = viewer->viewport()->childAt(moved.center());
+            QVERIFY(top == card || card->isAncestorOf(top));
+        }
+        card->dismiss();
+        QTRY_COMPARE(card->geometry(), usual);
+        viewer->setDocument(nullptr);
+    }
+
+    // The card moved aside returns once the current match is clear of its usual place: when
+    // Next goes to a match elsewhere, when the query is deleted and when a new query finds
+    // nothing.
+    void theCardReturnsOnceTheMatchIsClearOfItsPlace()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("corners.pdf"));
+        QVERIFY(writeCornersPdf(path));
+        SearchDeliveries deliveries;
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 700);
+        tab.show();
+        QVERIFY(tab.open(path));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setZoomEaseMs(0);
+        viewer->setZoomMode(ViewerWidget::ZoomMode::FitPage);
+        FindCard *card = tab.findCard();
+        card->open(QStringLiteral("absent"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        const QRect usual = card->geometry();
+        card->open(QStringLiteral("Cedar"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        QCOMPARE(viewer->currentMatchNumber(), 1);
+        QCOMPARE(card->geometry(), usual);
+        card->next();
+        QCOMPARE(viewer->currentMatchNumber(), 2);
+        QTRY_VERIFY(cardInTheCorner(card, usual));
+
+        card->next();
+        QCOMPARE(viewer->currentMatchNumber(), 1);
+        QTRY_COMPARE(card->geometry(), usual);
+        card->prev();
+        QCOMPARE(viewer->currentMatchNumber(), 2);
+        QTRY_VERIFY(cardInTheCorner(card, usual));
+
+        card->findChild<QLineEdit *>(QStringLiteral("findField"))->clear();
+        QTRY_COMPARE(card->geometry(), usual);
+        QCOMPARE(viewer->matchCount(), 0);
+
+        card->open(QStringLiteral("Cedar"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        card->next();
+        QCOMPARE(viewer->currentMatchNumber(), 2);
+        QTRY_VERIFY(cardInTheCorner(card, usual));
+
+        card->open(QStringLiteral("absent"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        QCOMPARE(viewer->matchCount(), 0);
+        QTRY_COMPARE(card->geometry(), usual);
+        viewer->setDocument(nullptr);
+    }
+
+    // A zoom that brings the current match under the card moves the card aside without
+    // scrolling, as Find does. A scroll that brings it there leaves the card in place, so the
+    // card does not hop while the user scrolls.
+    void aZoomMovesTheCardOffTheCurrentMatchAndAScrollDoesNot()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("corners.pdf"));
+        QVERIFY(writeCornersPdf(path));
+        SearchDeliveries deliveries;
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 700);
+        tab.show();
+        QVERIFY(tab.open(path));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setZoomEaseMs(0);
+        viewer->setZoomMode(ViewerWidget::ZoomMode::FitWidth);
+        viewer->setFormMode(true);
+        FindCard *card = tab.findCard();
+        card->open(QStringLiteral("absent"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        const QRect usual = card->geometry();
+        const int fitWidthView = viewer->viewport()->width();
+        card->open(QStringLiteral("Cedar"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        card->next();
+        QCOMPARE(viewer->currentMatchNumber(), 2);
+        QLineEdit *editor = fieldEditor(*viewer, QStringLiteral("Cedar"));
+        QVERIFY(editor);
+        QTRY_VERIFY(editor->property("mervinFindMatch").toByteArray() == QByteArray("current")
+                    && viewer->viewport()->rect().contains(editor->geometry())
+                    && !usual.intersects(editor->geometry()));
+        QCoreApplication::sendPostedEvents();
+        QCOMPARE(card->geometry(), usual);
+
+        QScrollBar *bar = viewer->verticalScrollBar();
+        bar->setValue(bar->value() + editor->geometry().center().y() - usual.center().y());
+        QVERIFY(usual.intersects(editor->geometry()));
+        QCoreApplication::sendPostedEvents();
+        QCOMPARE(card->geometry(), usual);
+
+        viewer->setZoomMode(ViewerWidget::ZoomMode::FitPage);
+        // Fit Page has no vertical scroll bar, so the viewport and the card's usual place
+        // reach further right.
+        const auto home = [&] {
+            return usual.translated(viewer->viewport()->width() - fitWidthView, 0);
+        };
+        QTRY_VERIFY(cardInTheCorner(card, home()));
+        QCOMPARE(bar->maximum(), 0);
+        QVERIFY(home().intersects(editor->geometry()));
+        QVERIFY(!card->geometry().intersects(editor->geometry()));
+        viewer->setDocument(nullptr);
+    }
+
+    // Dragging the Measure panel drags the card's usual place with it. Once that place is
+    // clear of the match, the card leaves the corner and takes it.
+    void draggingAnotherPanelBringsTheCardBack()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("corners.pdf"));
+        QVERIFY(writeCornersPdf(path));
+        SearchDeliveries deliveries;
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 700);
+        tab.show();
+        QVERIFY(tab.open(path));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setZoomEaseMs(0);
+        viewer->setZoomMode(ViewerWidget::ZoomMode::FitPage);
+        viewer->setMeasureMode(true);
+        QWidget *panel = tab.measurePanel();
+        QTRY_VERIFY(panel->isVisible());
+        FindCard *card = tab.findCard();
+        card->open(QStringLiteral("absent"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        const QRect usual = card->geometry();
+        card->open(QStringLiteral("Cedar"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        card->next();
+        QCOMPARE(viewer->currentMatchNumber(), 2);
+        QTRY_VERIFY(cardInTheCorner(card, usual));
+        QCoreApplication::sendPostedEvents();
+        QVERIFY(cardInTheCorner(card, usual));
+        const QRect corner = card->geometry();
+
+        const QPoint body(2, 2);
+        QVERIFY(!panel->childAt(body));
+        const QPoint global(400, 300);
+        const QPoint delta(0, 300);
+        QMouseEvent press(QEvent::MouseButtonPress, body, global, Qt::LeftButton, Qt::LeftButton, {});
+        QCoreApplication::sendEvent(panel, &press);
+        QMouseEvent move(QEvent::MouseMove, body + delta, global + delta, Qt::NoButton, Qt::LeftButton, {});
+        QCoreApplication::sendEvent(panel, &move);
+        QMouseEvent release(QEvent::MouseButtonRelease, body + delta, global + delta, Qt::LeftButton,
+                            Qt::NoButton, {});
+        QCoreApplication::sendEvent(panel, &release);
+
+        QVERIFY(panel->geometry().top() > usual.bottom() + 200);
+        QVERIFY(!panel->geometry().intersects(corner));
+        // No wait: a later view update would also bring the card back.
+        QCoreApplication::sendPostedEvents();
+        QVERIFY(!cardInTheCorner(card, usual));
+        QCOMPARE(card->geometry().right(), panel->geometry().right());
+        QVERIFY(card->geometry().bottom() < panel->geometry().top());
+        QVERIFY(card->geometry().top() > usual.bottom());
+        viewer->setDocument(nullptr);
+    }
+
+    // A page that can scroll, but not far enough to uncover the match under the card, goes
+    // back to where it was, and the card moves aside instead. The field touches the page's top
+    // edge, so the page cannot scroll it below the card, and the page is a little wider than
+    // the view, so a scroll to the right moves it a little but cannot clear the wide card.
+    void aScrollThatCannotUncoverTheMatchIsUndone()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("corners.pdf"));
+        QVERIFY(writeCornersPdf(path, 790));
+        SearchDeliveries deliveries;
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(650, 700);
+        tab.show();
+        QVERIFY(tab.open(path));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setZoomEaseMs(0);
+        viewer->setScale(1.0);
+        viewer->setFormMode(true);
+        FindCard *card = tab.findCard();
+        card->open(QStringLiteral("absent"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        const QRect usual = card->geometry();
+        card->open(QStringLiteral("Cedar"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        QCOMPARE(viewer->currentMatchNumber(), 1);
+        QScrollBar *across = viewer->horizontalScrollBar();
+        QScrollBar *down = viewer->verticalScrollBar();
+        across->setValue(0);
+        down->setValue(0);
+        QLineEdit *editor = fieldEditor(*viewer, QStringLiteral("Cedar"));
+        QVERIFY(editor);
+        QVERIFY(across->maximum() > 0);
+        QVERIFY(viewer->viewport()->rect().contains(editor->geometry()));
+        QVERIFY(usual.intersects(editor->geometry()));
+
+        card->next();
+        QCOMPARE(viewer->currentMatchNumber(), 2);
+        QTRY_VERIFY(cardInTheCorner(card, usual));
+        QCOMPARE(across->value(), 0);
+        QCOMPARE(down->value(), 0);
+        QVERIFY(!card->geometry().intersects(editor->geometry()));
+        viewer->setDocument(nullptr);
+    }
+
+    // Where scrolling can uncover a match under the card, Find scrolls and the card stays.
+    void findScrollsAMatchClearOfTheCardWhereItCan()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("corners.pdf"));
+        QVERIFY(writeCornersPdf(path));
+        SearchDeliveries deliveries;
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 700);
+        tab.show();
+        QVERIFY(tab.open(path));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setZoomEaseMs(0);
+        viewer->setScale(2.0);
+        viewer->setFormMode(true);
+        FindCard *card = tab.findCard();
+        card->open(QStringLiteral("absent"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        const QRect usual = card->geometry();
+        card->open(QStringLiteral("Cedar"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        QCOMPARE(viewer->currentMatchNumber(), 1);
+        viewer->horizontalScrollBar()->setValue(viewer->horizontalScrollBar()->maximum());
+        viewer->verticalScrollBar()->setValue(0);
+        QLineEdit *editor = fieldEditor(*viewer, QStringLiteral("Cedar"));
+        QVERIFY(editor);
+        viewer->verticalScrollBar()->setValue(editor->geometry().center().y() - usual.center().y());
+        QVERIFY(usual.intersects(editor->geometry()));
+        const int scrolled = viewer->verticalScrollBar()->value();
+        card->next();
+        QCOMPARE(viewer->currentMatchNumber(), 2);
+
+        QTRY_VERIFY(viewer->verticalScrollBar()->value() != scrolled);
+        QCOMPARE(card->geometry(), usual);
+        QCOMPARE(editor->property("mervinFindMatch").toByteArray(), QByteArray("current"));
+        QVERIFY(viewer->viewport()->rect().contains(editor->geometry()));
+        QVERIFY(!usual.intersects(editor->geometry()));
+        viewer->setDocument(nullptr);
     }
 
     // A read-only field has no editor, so the page highlight shows its match, also where the

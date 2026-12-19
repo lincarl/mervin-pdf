@@ -1033,6 +1033,32 @@ at all while there are no matches and nothing is tinted. The tint follows the co
 field text, and editors made later start with it. Fields without an editor, such as
 read-only ones, keep the page highlight, and with Fill Forms off nothing changes.
 
+Find, Next and Previous first scroll a match that lies under the find card just clear
+of it (`ViewerWidget::keepClearOfFindCard`): below the card while it sits in the top
+half of the view, its usual place, above it otherwise, and left of it when no vertical
+room is left. Where scrolling cannot uncover the match, as at Fit Page where neither
+scroll bar has a range, `PanelStack` shows the card in the viewport's bottom-right
+corner with the stack's 12-pixel insets, and the page stays where it is. The other
+panels keep their places, and the card keeps its focus and typing. The card stays in
+its usual place when the match would lie under it in the corner too, or when another
+panel takes up the corner. A match can also come under the card without Find, as when a
+zoom, a resize, Fill Forms or a reload moves it. So after each zoom, resize, page change,
+search result and Fill Forms change, once the change is done (`placeFindCard`), the
+viewer moves the card aside under the same conditions while the current match lies under
+its usual place, without scrolling, and puts it back once the match is clear of that
+place or no match is current. A scroll only puts back a card that is aside and never
+moves it there, so the card does not hop while the user scrolls. Ending the search or
+closing Find puts the card back. Dragging another panel of the stack moves the card's
+usual place too, and the card comes back once that place is clear of the match (the
+stack's `stackDragged` signal). Dragging the card from the corner moves the stack from
+there.
+The stack always lays its panels out downward from the card, so with the Measure or
+Comment panel open the whole stack does not fit below the corner. The first drag step
+then clamps the stack into the view, the other panel lands at the bottom right and the
+card jumps up by that panel's height and the gap, away from the pointer.
+The stack also raises its panels above widgets the viewport gains later, such as form
+field editors.
+
 Recent-file content search runs on its own worker and opens files independently. It
 returns the first matching page and a short snippet for each file. The Recent page's
 All scope lists file-name matches at once and scans only the remaining files. Generation tokens are checked when queued results reach the UI.

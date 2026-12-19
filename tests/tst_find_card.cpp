@@ -7,6 +7,7 @@
 #include <QLabel>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QSignalSpy>
 #include <QTest>
 #include <QToolButton>
@@ -32,6 +33,10 @@ private slots:
     void enterStepsOnlyAfterTheQueryIsSearched();
     void steppingSearchesPendingTextFirst();
     void openingTheCardKeepsOtherPanelsInPlace();
+    void aCardOverAMatchMovesToTheBottomRight_data();
+    void aCardOverAMatchMovesToTheBottomRight();
+    void aCardAsideStaysAboveWidgetsAddedLater();
+    void draggingACardAsideMovesItFromWhereItIs();
     void clickingAnOptionKeepsTheCaretInTheField();
     void countShowsMatchesOrNoResults();
     void pasteTrimsOuterWhitespace();
@@ -199,6 +204,101 @@ void TstFindCard::openingTheCardKeepsOtherPanelsInPlace()
     QCOMPARE(panel->geometry().right(), rightEdge);
     QCOMPARE(card_->geometry().right(), rightEdge);
     QVERIFY(panel->geometry().top() > card_->geometry().bottom());
+}
+
+void TstFindCard::aCardOverAMatchMovesToTheBottomRight_data()
+{
+    QTest::addColumn<QString>("match");
+    QTest::addColumn<bool>("panelInTheCorner");
+    QTest::addColumn<bool>("aside");
+    QTest::newRow("under the card") << QStringLiteral("card") << false << true;
+    QTest::newRow("under the card and the corner") << QStringLiteral("right edge") << false << false;
+    QTest::newRow("clear of the card") << QStringLiteral("left") << false << false;
+    QTest::newRow("another panel in the corner") << QStringLiteral("card") << true << false;
+}
+
+// A match under the card that the viewer cannot scroll clear moves the card to the bottom
+// right, with the same insets, and the typing stays. It stays where it is when the match
+// would be under it there too, or another panel is there. A clear match puts it back.
+void TstFindCard::aCardOverAMatchMovesToTheBottomRight()
+{
+    QFETCH(QString, match);
+    QFETCH(bool, panelInTheCorner);
+    QFETCH(bool, aside);
+    QWidget *panel = nullptr;
+    if (panelInTheCorner) {
+        panel = new QWidget(viewport_);
+        panel->setFixedSize(300, 400);
+        stack_->addPanel(panel);
+        panel->show();
+    }
+    viewport_->activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(viewport_));
+    card_->open(QStringLiteral("term"));
+    QVERIFY(field()->hasFocus());
+    const QRect usual = card_->geometry();
+    const QRect panelPlace = panel ? panel->geometry() : QRect();
+    const QRectF cover = match == QStringLiteral("card") ? QRectF(usual.center(), QSizeF(40, 10))
+        : match == QStringLiteral("right edge") ? QRectF(usual.right() - 20, 0, 10, viewport_->height())
+        : QRectF(10, usual.top(), 40, 10);
+
+    stack_->keepClearOf(card_, cover);
+
+    QCOMPARE(stack_->isAside(card_), aside);
+    if (aside) {
+        QCOMPARE(card_->geometry().right(), usual.right());
+        QCOMPARE(viewport_->height() - 1 - card_->geometry().bottom(), usual.top());
+        QVERIFY(!QRectF(card_->geometry()).intersects(cover));
+    } else {
+        QCOMPARE(card_->geometry(), usual);
+    }
+    QCOMPARE(stack_->stackGeometry(card_), usual);
+    if (panel)
+        QCOMPARE(panel->geometry(), panelPlace);
+    QVERIFY(field()->hasFocus());
+    QCOMPARE(field()->text(), QStringLiteral("term"));
+
+    stack_->keepClearOf(card_, QRectF(10, usual.top(), 40, 10));
+    QVERIFY(!stack_->isAside(card_));
+    QCOMPARE(card_->geometry(), usual);
+    QVERIFY(field()->hasFocus());
+}
+
+// A form field editor made after the card moved aside, as when a page scrolls into view,
+// must not cover the card.
+void TstFindCard::aCardAsideStaysAboveWidgetsAddedLater()
+{
+    card_->open(QStringLiteral("term"));
+    stack_->keepClearOf(card_, QRectF(card_->geometry().center(), QSizeF(40, 10)));
+    QVERIFY(stack_->isAside(card_));
+    auto *editor = new QLineEdit(viewport_);
+    editor->setGeometry(card_->geometry());
+    editor->show();
+    QWidget *top = viewport_->childAt(card_->geometry().center());
+    QVERIFY(top == card_ || card_->isAncestorOf(top));
+}
+
+// Dragging the card from the corner moves it from there, with the rest of the stack.
+void TstFindCard::draggingACardAsideMovesItFromWhereItIs()
+{
+    card_->open(QStringLiteral("term"));
+    stack_->keepClearOf(card_, QRectF(card_->geometry().center(), QSizeF(40, 10)));
+    QVERIFY(stack_->isAside(card_));
+    const QRect corner = card_->geometry();
+    const QPoint body(2, 2);
+    QVERIFY(!card_->childAt(body));
+    const QPoint global(500, 500);
+    const QPoint delta(-60, -40);
+    QMouseEvent press(QEvent::MouseButtonPress, body, global, Qt::LeftButton, Qt::LeftButton, {});
+    QCoreApplication::sendEvent(card_, &press);
+    QMouseEvent move(QEvent::MouseMove, body + delta, global + delta, Qt::NoButton, Qt::LeftButton, {});
+    QCoreApplication::sendEvent(card_, &move);
+    QMouseEvent release(QEvent::MouseButtonRelease, body + delta, global + delta, Qt::LeftButton,
+                        Qt::NoButton, {});
+    QCoreApplication::sendEvent(card_, &release);
+
+    QVERIFY(!stack_->isAside(card_));
+    QCOMPARE(card_->geometry(), corner.translated(delta));
 }
 
 void TstFindCard::clickingAnOptionKeepsTheCaretInTheField()

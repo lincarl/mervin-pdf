@@ -72,23 +72,92 @@ void PanelStack::relayout()
     for (const QPointer<QWidget> &p : panels_) {
         if (!p || !p->isVisible())
             continue;
-        p->move(x - p->width(), cy);
+        if (p == aside_)
+            asideHome_ = QRect(QPoint(x - p->width(), cy), p->size());
+        else
+            p->move(x - p->width(), cy);
         p->raise();
         cy += p->height() + kGap;
     }
+    if (aside_ && (aside_->isHidden() || overlapsOthers(cornerGeometry(aside_), aside_))) {
+        QWidget *back = aside_;
+        aside_ = nullptr;
+        back->move(asideHome_.topLeft());
+    } else if (aside_) {
+        aside_->move(cornerGeometry(aside_).topLeft());
+    }
 }
 
-void PanelStack::nudge(const QPoint &delta)
+QRect PanelStack::cornerGeometry(const QWidget *panel) const
+{
+    const QPoint at(std::max(kMargin, viewport_->width() - kMargin - panel->width()),
+                    std::max(kMargin, viewport_->height() - kMargin - panel->height()));
+    return QRect(at, panel->size());
+}
+
+bool PanelStack::overlapsOthers(const QRect &rect, const QWidget *panel) const
+{
+    return std::any_of(panels_.begin(), panels_.end(), [&](const QPointer<QWidget> &p) {
+        return p && p != panel && p->isVisible() && p->geometry().intersects(rect);
+    });
+}
+
+QRect PanelStack::stackGeometry(const QWidget *panel) const
+{
+    if (!panel)
+        return {};
+    return isAside(panel) ? asideHome_ : panel->geometry();
+}
+
+bool PanelStack::fitsAside(const QWidget *panel, const QRectF &cover) const
+{
+    if (!viewport_ || !panel || !panels_.contains(panel) || panel->isHidden() || cover.isEmpty())
+        return false;
+    const QRect corner = cornerGeometry(panel);
+    return cover.intersects(QRectF(stackGeometry(panel))) && !cover.intersects(QRectF(corner))
+           && !overlapsOthers(corner, panel);
+}
+
+void PanelStack::keepClearOf(QWidget *panel, const QRectF &cover)
+{
+    if (!viewport_ || !panel || !panels_.contains(panel))
+        return;
+    const QRect home = stackGeometry(panel);
+    const bool aside = fitsAside(panel, cover);
+    if (aside == isAside(panel))
+        return;
+    if (aside) {
+        aside_ = panel;
+        asideHome_ = home;
+    } else {
+        aside_ = nullptr;
+    }
+    relayout();
+}
+
+void PanelStack::nudge(const QWidget *dragged, const QPoint &delta)
 {
     userMoved_ = true;
+    if (isAside(dragged)) {
+        anchor_ += aside_->pos() - asideHome_.topLeft();
+        aside_ = nullptr;
+    }
     anchor_ += delta;
     relayout();
+    emit stackDragged();
 }
 
 bool PanelStack::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == viewport_ && event->type() == QEvent::Resize)
         relayout();
+    // A widget the viewport gains later, such as a form field editor, starts above its
+    // siblings and would cover the panels.
+    if (watched == viewport_ && event->type() == QEvent::ChildAdded) {
+        for (const QPointer<QWidget> &p : panels_)
+            if (p && p->isVisible())
+                p->raise();
+    }
     return QObject::eventFilter(watched, event);
 }
 
