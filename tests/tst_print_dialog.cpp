@@ -1269,23 +1269,28 @@ void TstPrintDialog::sheetAlwaysFitsAfterResizeAndOrientation()
     auto *landscape = dialog.findChild<QRadioButton *>("printLandscape");
     QVERIFY(preview && landscape);
     QTRY_VERIFY(preview->isReady());
-    const QRect portrait = matchingBounds(preview->grab().toImage(), true);
+    // The grab and the bounds found in it are in device pixels. A sheet the preview
+    // clipped would reach the grab's edge, where the preview otherwise shows its well.
+    const auto wholeSheet = [preview] {
+        const QImage image = preview->grab().toImage();
+        const QRect sheet = matchingBounds(image, true);
+        return image.rect().adjusted(1, 1, -1, -1).contains(sheet) ? sheet : QRect();
+    };
+    const QRect portrait = wholeSheet();
     QVERIFY(!portrait.isEmpty());
     QVERIFY(portrait.height() > portrait.width());
-    QVERIFY(preview->rect().contains(portrait));
     QVERIFY(std::abs(double(portrait.width()) / portrait.height() - 210.0 / 297.0) < 0.01);
 
     dialog.resize(dialog.width() + 240, dialog.height() + 160);
     QCoreApplication::processEvents();
-    const QRect enlarged = matchingBounds(preview->grab().toImage(), true);
+    const QRect enlarged = wholeSheet();
     QVERIFY(enlarged.width() > portrait.width());
     QVERIFY(enlarged.height() > portrait.height());
-    QVERIFY(preview->rect().contains(enlarged));
     landscape->setChecked(true);
     // Wait for the whole landscape sheet, not only a sheet wider than it is tall.
-    const auto landscapeSheet = [preview] {
-        const QRect sheet = matchingBounds(preview->grab().toImage(), true);
-        return !sheet.isEmpty() && preview->rect().contains(sheet)
+    const auto landscapeSheet = [&wholeSheet] {
+        const QRect sheet = wholeSheet();
+        return !sheet.isEmpty()
                && std::abs(double(sheet.width()) / sheet.height() - 297.0 / 210.0) < 0.01;
     };
     QTRY_VERIFY(landscapeSheet());
