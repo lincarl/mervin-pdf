@@ -2317,6 +2317,10 @@ void ViewerWidget::startFind(const QString &query, bool caseSensitive, bool whol
     emit findStatusChanged(0, 0);
     if (highlighted)
         viewport()->update();
+    // An empty query searches nothing, so no result puts the card back. Other queries keep
+    // it where it is until their results arrive, so it does not move under the typing.
+    if (query.isEmpty())
+        placeFindCard(false);
     runFind();
 }
 

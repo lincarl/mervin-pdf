@@ -3139,7 +3139,8 @@ private slots:
     }
 
     // The card moved aside returns once the current match is clear of its usual place: when
-    // Next goes to a match elsewhere and when a new query finds nothing.
+    // Next goes to a match elsewhere, when the query is deleted and when a new query finds
+    // nothing.
     void theCardReturnsOnceTheMatchIsClearOfItsPlace()
     {
         QTemporaryDir files;
@@ -3173,6 +3174,17 @@ private slots:
         QCOMPARE(viewer->currentMatchNumber(), 1);
         QTRY_COMPARE(card->geometry(), usual);
         card->prev();
+        QCOMPARE(viewer->currentMatchNumber(), 2);
+        QTRY_VERIFY(cardInTheCorner(card, usual));
+
+        card->findChild<QLineEdit *>(QStringLiteral("findField"))->clear();
+        QTRY_COMPARE(card->geometry(), usual);
+        QCOMPARE(viewer->matchCount(), 0);
+
+        card->open(QStringLiteral("Cedar"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        card->next();
         QCOMPARE(viewer->currentMatchNumber(), 2);
         QTRY_VERIFY(cardInTheCorner(card, usual));
 
