@@ -65,6 +65,9 @@ public:
     // Asks Qt to put `printer` on the printer named `printerName`, which asks the print
     // server. Tests replace it to count these requests.
     using PrinterSwitch = std::function<void(QPrinter &printer, const QString &printerName)>;
+    // Reads the details of the printer named `printerName`, which asks the print server.
+    // Tests replace it, as their printers do not exist, and to count these reads.
+    using PrinterLookup = std::function<QPrinterInfo(const QString &printerName)>;
 
     // Supplied printers, and the default printer among them, replace the dialog's own
     // search.
@@ -73,7 +76,8 @@ public:
                 const QString &suggestedFileName, QWidget *parent = nullptr,
                 PaperQuery paperQuery = {},
                 std::optional<mervin::printing::PrinterList> printers = std::nullopt,
-                PrinterCheck printerCheck = {}, PrinterSwitch printerSwitch = {});
+                PrinterCheck printerCheck = {}, PrinterSwitch printerSwitch = {},
+                PrinterLookup printerLookup = {});
 
     // Applies a newer search to the open dialog without resizing it. Added printers
     // join the list and removed ones leave it, and when the selected printer is gone,
@@ -171,6 +175,7 @@ private:
     QHash<QString, QPrinterInfo> printers_;
     PrinterCheck printerCheck_;
     PrinterSwitch printerSwitch_;
+    PrinterLookup printerLookup_;
     QString defaultName_; // the default printer of the newest search
     QString unswitchable_; // the printer Qt last could not switch the QPrinter to
     // The choices the dialog opened with, and the saved choices restored then, until

@@ -157,7 +157,8 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                          QPageLayout::Orientation initialOrientation, int currentPage,
                          const QString &suggestedFileName, QWidget *parent, PaperQuery paperQuery,
                          std::optional<mervin::printing::PrinterList> available,
-                         PrinterCheck printerCheck, PrinterSwitch printerSwitch)
+                         PrinterCheck printerCheck, PrinterSwitch printerSwitch,
+                         PrinterLookup printerLookup)
     : QDialog(parent)
     , printer_(printer)
     , pageCount_(document ? document->pageCount() : 0)
@@ -167,6 +168,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     , paperQuery_(std::move(paperQuery))
     , printerCheck_(std::move(printerCheck))
     , printerSwitch_(std::move(printerSwitch))
+    , printerLookup_(std::move(printerLookup))
 {
     //: Dialog title.
     setWindowTitle(tr("Print"));
@@ -1296,8 +1298,10 @@ std::future<QList<QPrinterInfo>> PrintDialog::findPrinters()
 QPrinterInfo PrintDialog::printerInfo(const QString &name)
 {
     auto found = printers_.constFind(name);
-    if (found == printers_.cend())
-        found = printers_.insert(name, QPrinterInfo::printerInfo(name));
+    if (found == printers_.cend()) {
+        found = printers_.insert(name, printerLookup_ ? printerLookup_(name)
+                                                      : QPrinterInfo::printerInfo(name));
+    }
     return found.value();
 }
 

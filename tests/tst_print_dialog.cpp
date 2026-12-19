@@ -303,6 +303,7 @@ private slots:
     void searchesWaitWhilePrintIsCarriedOut();
     void newPrinterDetailsRefreshPaperSizes();
     void listsWithoutDetailsKeepTheSelectedPaperSizes();
+    void savedChoicesUseTheListsDetails();
 
 private:
     QTemporaryDir files_;
@@ -2437,12 +2438,22 @@ void TstPrintDialog::firstSearchAppliesPrinterDefaultsAtOnce()
         ++queries;
         return PrintDialog::PaperCapabilities{{hostPaper}, false, {}, {}};
     };
+    // Switches without asking the host's print server, which may have a printer named Lab.
+    QString on;
+    const auto onPrinter = [&on](const QPrinter &, const QString &name) { return on == name; };
+    const auto switchTo = [&on](QPrinter &, const QString &name) { on = name; };
+    int lookups = 0;
+    const auto lookup = [&lookups](const QString &) {
+        ++lookups;
+        return QPrinterInfo();
+    };
     for (const bool savedToFile : {false, true}) {
         QPrinter printer;
         configurePrinter(printer);
         printer.setPageSize(opened);
+        on.clear();
         PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
-                           "coloured", nullptr, paper, listOf({}));
+                           "coloured", nullptr, paper, listOf({}), onPrinter, switchTo, lookup);
         auto *printers = dialog.findChild<QComboBox *>("printPrinter");
         auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
         auto *print = dialog.findChild<QPushButton *>("printConfirm");
@@ -2471,6 +2482,8 @@ void TstPrintDialog::firstSearchAppliesPrinterDefaultsAtOnce()
         // print to a file never leave Print to file, so Lab's paper is not asked for.
         QCOMPARE(toggled.size(), 0);
         QCOMPARE(queries == 0, savedToFile);
+        // Lab's details came with the list.
+        QCOMPARE(lookups, 0);
         QVERIFY(print->isEnabled());
         QVERIFY(preview->message()
                 != QStringLiteral("This printer does not support the selected paper size."));
@@ -2610,8 +2623,14 @@ void TstPrintDialog::listsWithoutDetailsKeepTheSelectedPaperSizes()
         return PrintDialog::PaperCapabilities{
             {QPageSize(QPageSize::A4), QPageSize(QPageSize::Letter)}, false, {}, {}};
     };
+    QHash<QString, int> lookups;
+    const auto lookup = [&lookups](const QString &name) {
+        ++lookups[name];
+        return QPrinterInfo();
+    };
     PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
-                       "coloured", nullptr, paper, listOf({"Office", "Home"}, "Office"));
+                       "coloured", nullptr, paper, listOf({"Office", "Home"}, "Office"), {}, {},
+                       lookup);
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
     QVERIFY(printers && toFile);
@@ -2620,6 +2639,7 @@ void TstPrintDialog::listsWithoutDetailsKeepTheSelectedPaperSizes()
     printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
     QCOMPARE(queries.value(QStringLiteral("Office")), 1);
     QCOMPARE(queries.value(QStringLiteral("Home")), 1);
+    QVERIFY(lookups.isEmpty());
 
     mervin::printing::PrinterList list;
     for (const QString &name : {QStringLiteral("Office"), QStringLiteral("Home")})
@@ -2630,8 +2650,10 @@ void TstPrintDialog::listsWithoutDetailsKeepTheSelectedPaperSizes()
     toFile->setChecked(true);
     toFile->setChecked(false);
     QCOMPARE(queries.value(QStringLiteral("Home")), 1);
+    QCOMPARE(lookups.value(QStringLiteral("Home")), 0);
     printers->setCurrentIndex(printers->findData(QStringLiteral("Office")));
     QCOMPARE(queries.value(QStringLiteral("Office")), 2);
+    QCOMPARE(lookups.value(QStringLiteral("Office")), 1);
 }
 
 void TstPrintDialog::newPrinterDetailsRefreshPaperSizes()
@@ -2670,6 +2692,40 @@ void TstPrintDialog::newPrinterDetailsRefreshPaperSizes()
     QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::A4);
     QCoreApplication::processEvents();
     QCOMPARE(previewPaints.paints, 0);
+}
+
+// Saved choices for a printer other than the one the dialog opens on take its paper sizes
+// from the details the list brings, so restoring them before the dialog shows asks the
+// print server nothing. Only a printer the list has no details for is looked up.
+void TstPrintDialog::savedChoicesUseTheListsDetails()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    QStringList lookups;
+    auto list = listOf({"Office", "Home"}, "Office");
+    list.printers.append({QStringLiteral("Lab"), QString(), std::nullopt, true});
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                       "coloured", nullptr, {}, list, onAnyPrinter, {},
+                       [&lookups](const QString &name) {
+                           lookups.append(name);
+                           return QPrinterInfo();
+                       });
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    QVERIFY(printers);
+    auto saved = dialog.preferences();
+    saved.printToFile = false;
+    saved.printerName = QStringLiteral("Home");
+    dialog.restorePreferences(saved);
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
+    QVERIFY(lookups.isEmpty());
+
+    saved.printerName = QStringLiteral("Lab");
+    dialog.restorePreferences(saved);
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Lab"));
+    QCOMPARE(lookups, QStringList{"Lab"});
 }
 
 QTEST_MAIN(TstPrintDialog)
