@@ -109,14 +109,21 @@ QRect PanelStack::stackGeometry(const QWidget *panel) const
     return isAside(panel) ? asideHome_ : panel->geometry();
 }
 
+bool PanelStack::fitsAside(const QWidget *panel, const QRectF &cover) const
+{
+    if (!viewport_ || !panel || !panels_.contains(panel) || panel->isHidden() || cover.isEmpty())
+        return false;
+    const QRect corner = cornerGeometry(panel);
+    return cover.intersects(QRectF(stackGeometry(panel))) && !cover.intersects(QRectF(corner))
+           && !overlapsOthers(corner, panel);
+}
+
 void PanelStack::keepClearOf(QWidget *panel, const QRectF &cover)
 {
     if (!viewport_ || !panel || !panels_.contains(panel))
         return;
     const QRect home = stackGeometry(panel);
-    const QRect corner = cornerGeometry(panel);
-    const bool aside = !panel->isHidden() && !cover.isEmpty() && cover.intersects(QRectF(home))
-        && !cover.intersects(QRectF(corner)) && !overlapsOthers(corner, panel);
+    const bool aside = fitsAside(panel, cover);
     if (aside == isAside(panel))
         return;
     if (aside) {

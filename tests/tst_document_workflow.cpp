@@ -154,13 +154,16 @@ QImage ownPaint(ViewerWidget &viewer)
     return image;
 }
 
-// A Letter page with "Cedar" printed at its bottom left and a field at its top right whose
-// value is "Cedar": match 1 is the printed word, match 2 the field's.
-bool writeCornersPdf(const QString &path)
+// A Letter page with "Cedar" printed at its bottom left and a 20-point high field at its
+// top right, whose top edge is `fieldTop` points up the page and whose value is "Cedar":
+// match 1 is the printed word, match 2 the field's.
+bool writeCornersPdf(const QString &path, int fieldTop = 760)
 {
+    const QByteArray rect = "/Rect [470 " + QByteArray::number(fieldTop - 20) + " 590 "
+                            + QByteArray::number(fieldTop) + "]";
     return writeFormPdf(path, "BT /F1 12 Tf 40 40 Td (Cedar) Tj ET", "6 0 R", "6 0 R",
                         {"<< /Type /Annot /Subtype /Widget /FT /Tx /T (corner) /V (Cedar) /F 4 "
-                         "/Rect [470 740 590 760] /AP << /N 7 0 R >> >>",
+                         + rect + " /AP << /N 7 0 R >> >>",
                          fieldAppearance("Cedar", 120)},
                         "[0 0 612 792]");
 }
@@ -3234,6 +3237,54 @@ private slots:
         QTRY_VERIFY(cardInTheCorner(card, home()));
         QCOMPARE(bar->maximum(), 0);
         QVERIFY(home().intersects(editor->geometry()));
+        QVERIFY(!card->geometry().intersects(editor->geometry()));
+        viewer->setDocument(nullptr);
+    }
+
+    // A page that can scroll, but not far enough to uncover the match under the card, goes
+    // back to where it was, and the card moves aside instead. The field touches the page's top
+    // edge, so the page cannot scroll it below the card, and the page is a little wider than
+    // the view, so a scroll to the right moves it a little but cannot clear the wide card.
+    void aScrollThatCannotUncoverTheMatchIsUndone()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("corners.pdf"));
+        QVERIFY(writeCornersPdf(path, 790));
+        SearchDeliveries deliveries;
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(650, 700);
+        tab.show();
+        QVERIFY(tab.open(path));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setZoomEaseMs(0);
+        viewer->setScale(1.0);
+        viewer->setFormMode(true);
+        FindCard *card = tab.findCard();
+        card->open(QStringLiteral("absent"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        const QRect usual = card->geometry();
+        card->open(QStringLiteral("Cedar"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        QCOMPARE(viewer->currentMatchNumber(), 1);
+        QScrollBar *across = viewer->horizontalScrollBar();
+        QScrollBar *down = viewer->verticalScrollBar();
+        across->setValue(0);
+        down->setValue(0);
+        QLineEdit *editor = fieldEditor(*viewer, QStringLiteral("Cedar"));
+        QVERIFY(editor);
+        QVERIFY(across->maximum() > 0);
+        QVERIFY(viewer->viewport()->rect().contains(editor->geometry()));
+        QVERIFY(usual.intersects(editor->geometry()));
+
+        card->next();
+        QCOMPARE(viewer->currentMatchNumber(), 2);
+        QTRY_VERIFY(cardInTheCorner(card, usual));
+        QCOMPARE(across->value(), 0);
+        QCOMPARE(down->value(), 0);
         QVERIFY(!card->geometry().intersects(editor->geometry()));
         viewer->setDocument(nullptr);
     }

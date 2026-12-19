@@ -2459,33 +2459,42 @@ void ViewerWidget::keepClearOfFindCard(const QRectF &canvasRect)
     // the view (its usual place), above it otherwise. With no vertical room left,
     // as at the top of a page in single-page mode, move it left of the card.
     // What scrolling cannot uncover, such as a match at Fit Page, moves the card
-    // aside instead, so the page stays where it is.
+    // aside instead, and a scroll that did not help is undone, so the page stays
+    // where it was. Where the card cannot go aside, the scroll stays.
     if (!findCard_ || !findCard_->isVisible()) {
         placeFindCard(false);
         return;
     }
     constexpr int kClear = 8;
     const QRectF card(findStack_ ? findStack_->stackGeometry(findCard_) : findCard_->geometry());
-    QRectF onScreen = canvasRect.translated(-contentOffset());
+    const QRectF unscrolled = canvasRect.translated(-contentOffset());
     const auto placeCard = [&] {
         if (findStack_)
             findStack_->keepClearOf(findCard_, canvasRect.translated(-contentOffset()));
     };
-    if (!onScreen.intersects(card))
+    if (!unscrolled.intersects(card))
         return placeCard();
     QScrollBar *vb = verticalScrollBar();
-    const bool cardHigh = card.center().y() < viewport()->height() / 2.0;
-    const double wantTop = cardHigh ? card.bottom() + kClear : card.top() - kClear - onScreen.height();
-    vb->setValue(std::clamp(vb->value() + static_cast<int>(std::lround(onScreen.top() - wantTop)),
-                            vb->minimum(), vb->maximum()));
-    onScreen = canvasRect.translated(-contentOffset());
-    if (!onScreen.intersects(card))
-        return placeCard();
     QScrollBar *hb = horizontalScrollBar();
-    const double overlap = onScreen.right() - (card.left() - kClear);
-    if (overlap > 0)
-        hb->setValue(std::clamp(hb->value() + static_cast<int>(std::lround(overlap)),
-                                hb->minimum(), hb->maximum()));
+    const int vertical = vb->value();
+    const int horizontal = hb->value();
+    const bool cardHigh = card.center().y() < viewport()->height() / 2.0;
+    const double wantTop = cardHigh ? card.bottom() + kClear : card.top() - kClear - unscrolled.height();
+    vb->setValue(std::clamp(vb->value() + static_cast<int>(std::lround(unscrolled.top() - wantTop)),
+                            vb->minimum(), vb->maximum()));
+    QRectF onScreen = canvasRect.translated(-contentOffset());
+    if (onScreen.intersects(card)) {
+        const double overlap = onScreen.right() - (card.left() - kClear);
+        if (overlap > 0)
+            hb->setValue(std::clamp(hb->value() + static_cast<int>(std::lround(overlap)),
+                                    hb->minimum(), hb->maximum()));
+        onScreen = canvasRect.translated(-contentOffset());
+    }
+    const bool uncovered = !onScreen.intersects(card) && QRectF(viewport()->rect()).contains(onScreen);
+    if (!uncovered && findStack_ && findStack_->fitsAside(findCard_, unscrolled)) {
+        vb->setValue(vertical);
+        hb->setValue(horizontal);
+    }
     placeCard();
 }
 

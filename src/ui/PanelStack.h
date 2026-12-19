@@ -37,6 +37,8 @@ public:
     // and the corner is clear of the other panels. Otherwise, and for an empty `cover`, put
     // it back. The other panels keep their places either way.
     void keepClearOf(QWidget *panel, const QRectF &cover);
+    // Whether keepClearOf() would show `panel` aside for `cover`.
+    bool fitsAside(const QWidget *panel, const QRectF &cover) const;
     bool isAside(const QWidget *panel) const { return panel && aside_ == panel; }
     // Where the stack places `panel`, also while it is aside.
     QRect stackGeometry(const QWidget *panel) const;
