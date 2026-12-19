@@ -2386,28 +2386,36 @@ void ViewerWidget::scrollToMatch(int matchIndex)
     // counts, and the field when none of the text is inside it, as for a long value.
     const std::vector<FormField> *fields = toolMode_ == ToolMode::FillForms && formModel_
             && formModel_->pageReady(m.page) ? &formModel_->pageFields(m.page) : nullptr;
-    for (const TextIndex::WidgetSpan &span : textIndex_->widgetSpans(m.page, m.start, m.length)) {
-        const FormField *field = nullptr;
-        if (fields && span.widget >= 0) {
-            const auto found = std::find_if(fields->begin(), fields->end(),
-                [&](const FormField &f) { return f.widget == span.widget; });
-            if (found != fields->end() && found->hasEditor())
-                field = &*found;
-        }
-        bool inside = false;
-        for (const QRectF &pr : textIndex_->rangeRects(m.page, span.start, span.length)) {
-            if (!field) {
-                unite(pr);
-                continue;
+    if (fields && std::none_of(fields->begin(), fields->end(),
+                               [](const FormField &f) { return f.hasEditor(); }))
+        fields = nullptr;
+    if (!fields) {
+        for (const QRectF &pr : rects)
+            unite(pr);
+    } else {
+        for (const TextIndex::WidgetSpan &span : textIndex_->widgetSpans(m.page, m.start, m.length)) {
+            const FormField *field = nullptr;
+            if (span.widget >= 0) {
+                const auto found = std::find_if(fields->begin(), fields->end(),
+                    [&](const FormField &f) { return f.widget == span.widget; });
+                if (found != fields->end() && found->hasEditor())
+                    field = &*found;
             }
-            const QRectF clipped = pr.intersected(field->rect);
-            if (!clipped.isEmpty()) {
-                unite(clipped);
-                inside = true;
+            bool inside = false;
+            for (const QRectF &pr : textIndex_->rangeRects(m.page, span.start, span.length)) {
+                if (!field) {
+                    unite(pr);
+                    continue;
+                }
+                const QRectF clipped = pr.intersected(field->rect);
+                if (!clipped.isEmpty()) {
+                    unite(clipped);
+                    inside = true;
+                }
             }
+            if (field && !inside)
+                unite(field->rect);
         }
-        if (field && !inside)
-            unite(field->rect);
     }
     ensureCanvasRectVisible(canvasRect);
     keepClearOfFindCard(canvasRect);
