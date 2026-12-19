@@ -22,17 +22,18 @@ enum class QueueState {
     Unavailable, // no answer, as when the print service is stopped or out of reach
 };
 
-// The state the answers mean: whether CUPS found the printer, and when it did not, the
-// IPP status of the print server's answer about its queue, or none when none came.
-QueueState queueStateFrom(bool printerFound, std::optional<int> ippStatus,
-                          bool passwordRequested);
+// The state the answers mean: the IPP status of the print server's answer about the
+// queue, or none when none came, and when it has no such queue, whether CUPS still found
+// the printer.
+QueueState queueStateFrom(std::optional<int> ippStatus, bool passwordRequested,
+                          bool printerFound);
 
-// Asks CUPS about the printer a QPrinter names, on the calling thread with password
-// requests refused. CUPS finds a printer it discovered on the network even when the
-// print server has no queue for it, as after it removed the temporary queue it made for
-// one, and Qt's lookup makes that queue again. Only when CUPS cannot find the printer
-// does one request about its queue tell a printer that is gone from a server that does
-// not answer, which Qt's lookup alone cannot.
+// Asks the print server about the queue a QPrinter names, on the calling thread with
+// password requests refused. One request tells a queue that exists from one that is gone,
+// a server that does not answer and a password request, which Qt's lookup cannot. A
+// printer CUPS discovered on the network has no queue while the print server has not made
+// or has removed its temporary one, so when the server has no such queue, Qt's lookup
+// decides: it finds such a printer, and makes that queue again.
 QueueState queueState(const QString &printerName);
 
 } // namespace mervin::printing

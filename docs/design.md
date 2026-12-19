@@ -1874,17 +1874,17 @@ job asks the print server about the queue before it submits anything, on its wor
 thread, so a server that does not answer leaves the windows responsive and shows the
 job's waiting notice with Stop waiting. Qt's CUPS engine ignores a refusal of the job
 by the server, so without this check the job would be lost without a word. The job
-first looks the printer up as Qt does, with password requests refused. That finds a
-printer CUPS discovered on the network without a queue in the print server, a driverless
-printer on a desktop without cups-browsed, also after the print server removed the
-temporary queue it made for it, about five minutes after its last use. The lookup makes
-that queue again. Only when the lookup finds nothing does the job send one IPP
-Get-Printer-Attributes request about the queue through libcups, found as for password
-requests and with them refused, because Qt's lookup reports every failure, a stopped or
-unreachable server included, as a printer that does not exist. When the server then
-answers that the queue does not exist, the job ends as failed with a message that names
-the printer, and nothing is printed. When it asks for a password, nothing is known and
-the job goes on as it did before this check. When no answer comes, as when the print
+first sends one IPP Get-Printer-Attributes request about the queue through libcups,
+found as for password requests and with them refused, because Qt's lookup reports every
+failure, a stopped or unreachable server included, as a printer that does not exist.
+When the server answers that it has no such queue, the job also looks the printer up as
+Qt does. That finds a printer CUPS discovered on the network without a queue in the
+print server, a driverless printer on a desktop without cups-browsed, also after the
+print server removed the temporary queue it made for it, about five minutes after its
+last use, and the lookup makes that queue again. Only when the lookup finds nothing
+either does the job end as failed with a message that names the printer, and nothing is
+printed. When the server asks for a password, nothing is known and the job goes on as
+it did before this check. When no answer comes, as when the print
 service is stopped, restarting or out of reach, the job ends with "Could not start the
 print job.". Windows does not check, as Qt's Windows printers share an unlocked list
 that only the GUI thread uses.

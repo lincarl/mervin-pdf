@@ -56,29 +56,23 @@ bool refusingPasswords(const std::function<void()> &work)
 #endif
 }
 
-QueueState queueStateFrom(bool printerFound, std::optional<int> ippStatus,
-                          bool passwordRequested)
+QueueState queueStateFrom(std::optional<int> ippStatus, bool passwordRequested,
+                          bool printerFound)
 {
-    if (printerFound)
-        return QueueState::Exists;
     if (passwordRequested)
         return QueueState::Unknown;
     if (!ippStatus)
         return QueueState::Unavailable;
     if (*ippStatus >= 0 && *ippStatus <= 0x00ff) // the successful statuses
         return QueueState::Exists;
-    return *ippStatus == kIppNotFound ? QueueState::Gone : QueueState::Unavailable;
+    if (*ippStatus != kIppNotFound)
+        return QueueState::Unavailable;
+    return printerFound ? QueueState::Exists : QueueState::Gone;
 }
 
 QueueState queueState(const QString &printerName)
 {
 #ifdef Q_OS_LINUX
-    bool found = false;
-    const bool askedToFind = refusingPasswords([&printerName, &found] {
-        found = !QPrinterInfo::printerInfo(printerName).isNull();
-    });
-    if (found || askedToFind)
-        return queueStateFrom(found, std::nullopt, askedToFind);
     using NewRequest = void *(*)(int operation);
     using AddString = void *(*)(void *ipp, int group, int valueTag, const char *name,
                                 const char *language, const char *value);
@@ -101,7 +95,7 @@ QueueState queueState(const QString &printerName)
     const QString queue = printerName.section(QLatin1Char('/'), 0, 0);
     const QByteArray uri = "ipp://localhost/printers/" + QUrl::toPercentEncoding(queue);
     std::optional<int> status;
-    const bool asked = refusingPasswords([&] {
+    bool asked = refusingPasswords([&] {
         void *request = newRequest(kGetPrinterAttributes);
         addString(request, kOperationGroup, kUriTag, "printer-uri", nullptr, uri.constData());
         addString(request, kOperationGroup, kKeywordTag, "requested-attributes", nullptr,
@@ -112,7 +106,13 @@ QueueState queueState(const QString &printerName)
             deleteIpp(response);
         }
     });
-    return queueStateFrom(false, status, asked);
+    bool found = false;
+    if (!asked && status == kIppNotFound) {
+        asked = refusingPasswords([&printerName, &found] {
+            found = !QPrinterInfo::printerInfo(printerName).isNull();
+        });
+    }
+    return queueStateFrom(status, asked, found);
 #else
     return QPrinterInfo::printerInfo(printerName).isNull() ? QueueState::Gone : QueueState::Exists;
 #endif

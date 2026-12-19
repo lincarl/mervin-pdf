@@ -683,22 +683,22 @@ void TstPrinterSearch::unnamedPrintersAreLeftOut()
     QVERIFY(printing::printersFrom({QPrinterInfo()}).isEmpty());
 }
 
-// A print job's printer is gone only when CUPS cannot find it and the print server
-// answers that it has no such queue. CUPS finds a printer it discovered on the network
-// without a queue. A password request tells nothing, and no answer is a failure to start.
+// A print job's printer is gone only when the print server answers that it has no such
+// queue and CUPS cannot find the printer either, as it finds a printer it discovered on
+// the network without a queue. A password request tells nothing, and no answer is a
+// failure to start.
 void TstPrinterSearch::queueAnswersTellGoneFromNoAnswer()
 {
     using printing::QueueState;
-    QCOMPARE(printing::queueStateFrom(true, std::nullopt, false), QueueState::Exists);
-    QCOMPARE(printing::queueStateFrom(true, 0x0406, false), QueueState::Exists);
-    QCOMPARE(printing::queueStateFrom(false, 0x0000, false), QueueState::Exists);
-    QCOMPARE(printing::queueStateFrom(false, 0x0001, false), QueueState::Exists);
-    QCOMPARE(printing::queueStateFrom(false, 0x0406, false), QueueState::Gone);
-    QCOMPARE(printing::queueStateFrom(false, 0x0406, true), QueueState::Unknown);
-    QCOMPARE(printing::queueStateFrom(false, std::nullopt, true), QueueState::Unknown);
-    QCOMPARE(printing::queueStateFrom(false, std::nullopt, false), QueueState::Unavailable);
-    QCOMPARE(printing::queueStateFrom(false, 0x0503, false), QueueState::Unavailable);
-    QCOMPARE(printing::queueStateFrom(false, 0x0401, false), QueueState::Unavailable);
+    QCOMPARE(printing::queueStateFrom(0x0000, false, false), QueueState::Exists);
+    QCOMPARE(printing::queueStateFrom(0x0001, false, false), QueueState::Exists);
+    QCOMPARE(printing::queueStateFrom(0x0406, false, true), QueueState::Exists);
+    QCOMPARE(printing::queueStateFrom(0x0406, false, false), QueueState::Gone);
+    QCOMPARE(printing::queueStateFrom(0x0406, true, false), QueueState::Unknown);
+    QCOMPARE(printing::queueStateFrom(std::nullopt, true, false), QueueState::Unknown);
+    QCOMPARE(printing::queueStateFrom(std::nullopt, false, false), QueueState::Unavailable);
+    QCOMPARE(printing::queueStateFrom(0x0503, false, false), QueueState::Unavailable);
+    QCOMPARE(printing::queueStateFrom(0x0401, false, false), QueueState::Unavailable);
 }
 
 void TstPrinterSearch::exitLeavesARunningSearchBehind()
