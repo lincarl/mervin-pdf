@@ -731,6 +731,29 @@ void TstPrinterSearch::takingAKeptQPrinterDuringASearchPreparesTheNext()
     ready = search.forDialog();
     QCOMPARE(ready.printer->docName(), QStringLiteral("worker:Office"));
     QVERIFY(finishSearch(*fake, search));
+
+    // A search whose thread had not begun when Print took the kept QPrinter prepares a
+    // new one itself, and no other search follows it.
+    fake->run = nullptr;
+    fake->now = 3 * PrinterSearch::kIntervalMs;
+    search.checkDue();
+    QVERIFY(search.searching());
+    const int started = fake->started();
+    const int built = fake->workerPrinters.load();
+    ready = search.forDialog();
+    QCOMPARE(ready.printer->docName(), QStringLiteral("worker:Office"));
+    fake->run = background::startUnawaited;
+    fake->run(std::exchange(fake->parked, nullptr));
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->started(), started + 1);
+    QCOMPARE(fake->workerPrinters.load(), built + 1);
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->hold = true;
+    }
+    ready = search.forDialog();
+    QCOMPARE(ready.printer->docName(), QStringLiteral("worker:Office"));
+    QVERIFY(finishSearch(*fake, search));
 }
 
 // A search that had begun its listing when Print came may miss a printer added just
@@ -772,7 +795,7 @@ void TstPrinterSearch::printDuringAListingIsFollowedByOneSearch()
     QVERIFY(search.searching());
     search.forDialog();
     fake->run = background::startUnawaited;
-    std::exchange(fake->parked, nullptr)();
+    fake->run(std::exchange(fake->parked, nullptr));
     QTRY_VERIFY(!search.searching());
     QCOMPARE(fake->started(), 4);
 }
