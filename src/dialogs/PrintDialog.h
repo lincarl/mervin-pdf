@@ -121,7 +121,7 @@ private:
     void refreshCapabilities(const mervin::printing::Printers &printers);
     bool onPrinter(const QString &name) const;
     bool useSelectedPrinter(QString *gone);
-    bool switchPrinter(const QString &name);
+    bool switchPrinter(const QString &name, bool again = false);
     QString printerGoneNotice(const QString &name) const;
     void showPrinterGone(const QString &name);
     void finishCommitting(bool accepted);

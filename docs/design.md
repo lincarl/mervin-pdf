@@ -1878,13 +1878,14 @@ dialog never does that. Qt asks the print server each time it is asked for a pri
 cannot switch to, which for a queue that is gone takes about 220 ms and longer when the
 server does not answer. The dialog therefore asks Qt about such a printer once, and not
 again until the selection changes, saved choices are restored or a search delivers a
-list. Meanwhile the preview stays on the QPrinter's previous printer or on PDF output,
-and Print treats the printer as gone without asking again.
+list. Meanwhile the preview stays on the QPrinter's previous printer or on PDF output.
+Print and the system dialogue button ask once more before they treat the printer as
+gone, as it may be back, which matters most on Windows, where no search delivers lists.
 
 The GUI thread can still ask the print server in these places, and a server that does
 not answer then holds the dialog: when a printer is chosen, as Qt looks it up to switch
-the QPrinter to it, once for a printer it cannot switch to, and the dialog reads its
-details if it has not yet; when the first search shows
+the QPrinter to it, once for a printer it cannot switch to and once more at Print or
+the system dialogue button, and the dialog reads its details if it has not yet; when the first search shows
 what a dialog opened with its printers would show, as that reads the new printer's
 defaults; when Print finds no prepared QPrinter for the list's default printer or no
 list yet; and when Print searches on the GUI thread after a search was refused a

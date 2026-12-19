@@ -2213,8 +2213,8 @@ void TstPrintDialog::printSkipsEveryGonePrinter()
 
 // Qt asks the print server each time the QPrinter is to go to a printer it cannot
 // switch to, which for a queue that is gone takes a fifth of a second or more. Once is
-// enough until the selection changes or a search delivers a list, and Print then treats
-// the printer as gone without asking again.
+// enough until the selection changes or a search delivers a list. Print asks once more
+// before it treats the printer as gone, as the printer may be back.
 void TstPrintDialog::printerQtCannotSwitchToIsAskedAboutOnce()
 {
     RenderEngine engine;
@@ -2223,10 +2223,16 @@ void TstPrintDialog::printerQtCannotSwitchToIsAskedAboutOnce()
     QPrinter printer;
     configurePrinter(printer);
     QHash<QString, int> switches;
+    bool homeBack = false;
+    QString on; // the printer the QPrinter is on
     PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"),
-                       [](const QPrinter &, const QString &name) { return name == "Office"; },
-                       [&switches](QPrinter &, const QString &name) { ++switches[name]; });
+                       [&on](const QPrinter &, const QString &name) { return on == name; },
+                       [&](QPrinter &, const QString &name) {
+                           ++switches[name];
+                           if (name == QStringLiteral("Office") || homeBack)
+                               on = name;
+                       });
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
     auto *copies = dialog.findChild<QSpinBox *>("printCopies");
@@ -2261,9 +2267,21 @@ void TstPrintDialog::printerQtCannotSwitchToIsAskedAboutOnce()
     QCOMPARE(switches.value(QStringLiteral("Home")), 3);
 
     print->click();
-    QCOMPARE(switches.value(QStringLiteral("Home")), 3);
+    QCOMPARE(switches.value(QStringLiteral("Home")), 4);
     QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
     QVERIFY(preview->message().contains(QStringLiteral("Home")));
+
+    // Home is listed again, and still cannot be switched to when chosen, but is back by
+    // the time Print is pressed.
+    dialog.updatePrinters(listOf({"Office", "Home"}, "Office"));
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    settle();
+    QCOMPARE(switches.value(QStringLiteral("Home")), 5);
+    homeBack = true;
+    QTest::qWait(QApplication::doubleClickInterval());
+    print->click();
+    QCOMPARE(switches.value(QStringLiteral("Home")), 6);
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
 }
 
 // A double-click on Print, or Enter twice, must not print on the replacement before

@@ -946,12 +946,13 @@ bool PrintDialog::onPrinter(const QString &name) const
 
 // Puts the QPrinter on the selected printer, or on the printer that replaces it as when a
 // search no longer finds it, until one takes it or none is left. Returns whether one took
-// it. `gone` receives the first printer that could not be used.
+// it. `gone` receives the first printer that could not be used. A printer Qt could not
+// switch to earlier is asked about again, as it may be back.
 bool PrintDialog::useSelectedPrinter(QString *gone)
 {
     for (;;) {
         const QString name = printerCombo_->currentData().toString();
-        if (switchPrinter(name))
+        if (switchPrinter(name, true))
             return true;
         if (name.isEmpty())
             return false;
@@ -962,19 +963,22 @@ bool PrintDialog::useSelectedPrinter(QString *gone)
 }
 
 // Asks Qt to put the QPrinter on `name`, unless it already could not since the selection
-// last changed or a search last delivered a list. Qt looks up a printer it cannot
-// switch to with the print server each time, which for a queue that is gone can take
-// a fifth of a second and longer when the server does not answer.
-bool PrintDialog::switchPrinter(const QString &name)
+// last changed or a search last delivered a list and `again` is false. Qt looks up a
+// printer it cannot switch to with the print server each time, which for a queue that is
+// gone can take a fifth of a second and longer when the server does not answer.
+bool PrintDialog::switchPrinter(const QString &name, bool again)
 {
-    if (name.isEmpty() || name != unswitchable_) {
+    if (name.isEmpty() || again || name != unswitchable_) {
         if (printerSwitch_)
             printerSwitch_(*printer_, name);
         else
             printer_->setPrinterName(name);
     }
-    if (onPrinter(name))
+    if (onPrinter(name)) {
+        if (name == unswitchable_)
+            unswitchable_.clear();
         return true;
+    }
     unswitchable_ = name;
     return false;
 }
