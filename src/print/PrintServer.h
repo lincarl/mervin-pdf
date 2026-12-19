@@ -17,17 +17,22 @@ bool refusingPasswords(const std::function<void()> &work);
 
 enum class QueueState {
     Exists,
-    Gone,        // the print server answered that it has no such queue
+    Gone,        // CUPS cannot find the printer and the print server has no such queue
     Unknown,     // the print server asked for a password, or could not be asked
     Unavailable, // no answer, as when the print service is stopped or out of reach
 };
 
-// The state an answer means: its IPP status, or none when no answer came.
-QueueState queueStateFrom(std::optional<int> ippStatus, bool passwordRequested);
+// The state the answers mean: whether CUPS found the printer, and when it did not, the
+// IPP status of the print server's answer about its queue, or none when none came.
+QueueState queueStateFrom(bool printerFound, std::optional<int> ippStatus,
+                          bool passwordRequested);
 
-// Asks the print server about the queue a QPrinter names, with one request on the
-// calling thread and password requests refused. Qt's own lookup cannot tell a queue
-// that is gone from a server that does not answer.
+// Asks CUPS about the printer a QPrinter names, on the calling thread with password
+// requests refused. CUPS finds a printer it discovered on the network even when the
+// print server has no queue for it, as after it removed the temporary queue it made for
+// one, and Qt's lookup makes that queue again. Only when CUPS cannot find the printer
+// does one request about its queue tell a printer that is gone from a server that does
+// not answer, which Qt's lookup alone cannot.
 QueueState queueState(const QString &printerName);
 
 } // namespace mervin::printing

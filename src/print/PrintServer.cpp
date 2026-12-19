@@ -1,12 +1,12 @@
 #include "print/PrintServer.h"
 
+#include <QPrinterInfo>
+
 #ifdef Q_OS_LINUX
 #include <QByteArray>
 #include <QScopeGuard>
 #include <QUrl>
 #include <dlfcn.h>
-#else
-#include <QPrinterInfo>
 #endif
 
 namespace mervin::printing {
@@ -56,8 +56,11 @@ bool refusingPasswords(const std::function<void()> &work)
 #endif
 }
 
-QueueState queueStateFrom(std::optional<int> ippStatus, bool passwordRequested)
+QueueState queueStateFrom(bool printerFound, std::optional<int> ippStatus,
+                          bool passwordRequested)
 {
+    if (printerFound)
+        return QueueState::Exists;
     if (passwordRequested)
         return QueueState::Unknown;
     if (!ippStatus)
@@ -70,6 +73,12 @@ QueueState queueStateFrom(std::optional<int> ippStatus, bool passwordRequested)
 QueueState queueState(const QString &printerName)
 {
 #ifdef Q_OS_LINUX
+    bool found = false;
+    const bool askedToFind = refusingPasswords([&printerName, &found] {
+        found = !QPrinterInfo::printerInfo(printerName).isNull();
+    });
+    if (found || askedToFind)
+        return queueStateFrom(found, std::nullopt, askedToFind);
     using NewRequest = void *(*)(int operation);
     using AddString = void *(*)(void *ipp, int group, int valueTag, const char *name,
                                 const char *language, const char *value);
@@ -103,7 +112,7 @@ QueueState queueState(const QString &printerName)
             deleteIpp(response);
         }
     });
-    return queueStateFrom(status, asked);
+    return queueStateFrom(false, status, asked);
 #else
     return QPrinterInfo::printerInfo(printerName).isNull() ? QueueState::Gone : QueueState::Exists;
 #endif
