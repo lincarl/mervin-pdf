@@ -4,6 +4,7 @@
 #include "render/RenderEngine.h"
 
 #include <QAbstractListModel>
+#include <QEvent>
 #include <QHash>
 #include <QIcon>
 #include <QListView>
@@ -107,6 +108,7 @@ void ThumbnailSidebar::setDocument(Document *doc)
 {
     doc_ = doc;
     cache_.clear();
+    failed_.clear();
     pendingPage_ = -1;
     model_->reset(doc_ ? doc_->pageCount() : 0);
     if (doc_)
@@ -151,6 +153,17 @@ void ThumbnailSidebar::showEvent(QShowEvent *event)
     renderTimer_->start();
 }
 
+bool ThumbnailSidebar::event(QEvent *event)
+{
+    if (renderTimer_
+        && (event->type() == QEvent::DevicePixelRatioChange
+            || event->type() == QEvent::ScreenChangeInternal)) {
+        failed_.clear();
+        renderTimer_->start();
+    }
+    return QWidget::event(event);
+}
+
 void ThumbnailSidebar::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
@@ -181,7 +194,7 @@ void ThumbnailSidebar::renderVisible()
         const QRect r = list_->visualRect(model_->index(page));
         if (r.top() > vp.bottom())
             break;
-        if (model_->hasIcon(page) || !r.intersects(vp))
+        if (model_->hasIcon(page) || failed_.contains(page) || !r.intersects(vp))
             continue;
         if (cache_.contains(page)) {
             model_->setIcon(page, cache_.get(page));
@@ -195,7 +208,9 @@ void ThumbnailSidebar::renderVisible()
             renderTimer_->start(kBusyRetryMs);
             return;
         }
-        if (!img.isNull()) {
+        if (img.isNull()) {
+            failed_.insert(page);
+        } else {
             const QPixmap pm = QPixmap::fromImage(img);
             cache_.put(page, pm);
             model_->setIcon(page, pm);

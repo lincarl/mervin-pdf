@@ -185,7 +185,6 @@ ExtractPlan::Metrics ExtractStrip::metrics()
 void ExtractStrip::setContent(const Content &content, int currentFlat)
 {
     settingContent_ = true;
-    failed_.clear();
     model_->reset(content, kItemHeight, metrics().lead);
     int row = int(content.cells.size()) - 1;
     for (int i = 0; i < content.cells.size(); ++i) {

@@ -1257,7 +1257,7 @@ void TstExtractDialog::aPageListedTwiceShowsInBothCells()
 }
 
 // A page whose render fails is tried once, not again for each later page the strip
-// renders, until the content changes.
+// renders, nor when the content or the Save as field changes, until the source changes.
 void TstExtractDialog::aFailedPageIsNotRenderedAgain()
 {
     const QString path = dir_.filePath(QStringLiteral("failing-page.pdf"));
@@ -1306,8 +1306,12 @@ void TstExtractDialog::aFailedPageIsNotRenderedAgain()
 
     clickCell(dialog, 1); // marks page 2 for deletion, which changes the content
     QTRY_COMPARE(dialog.choices().specs, QStringList{QStringLiteral("2")});
+    type(output(dialog), QStringLiteral("other.pdf"));
     QTest::qWait(300);
-    QCOMPARE(mervin::RenderEngine::testing::pageImages(engine), 5); // tried once more
+    QCOMPARE(mervin::RenderEngine::testing::pageImages(engine), 4);
+
+    thumbnails->setSource(document.get(), &engine);
+    QTRY_COMPARE(mervin::RenderEngine::testing::pageImages(engine), 8); // all four again, the failed one included
 }
 
 QTEST_MAIN(TstExtractDialog)

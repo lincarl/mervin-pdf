@@ -1340,6 +1340,55 @@ private slots:
         QCOMPARE(rows->verticalScrollBar()->value(), 0);
     }
 
+    // A page whose render fails is tried once, not again on each resize, scroll, page
+    // change, show or unpause, until the sidebar gets a document again.
+    void thumbnailsDoNotRetryAFailedPage()
+    {
+        RenderEngine engine;
+        auto tries = std::make_shared<std::atomic<int>>(0);
+        RenderEngine::testing::failPageImages(engine, [tries](int page) {
+            if (page != 0)
+                return false;
+            ++*tries;
+            return true;
+        });
+        const auto images = engine.openDocument(QStringLiteral(MERVIN_IMAGES_PDF));
+        QVERIFY(images);
+        QVERIFY(images->pageCount() > 3);
+        ThumbnailSidebar sidebar(&engine);
+        sidebar.resize(220, 700);
+        sidebar.setDocument(images.get());
+        sidebar.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&sidebar));
+        auto *rows = sidebar.findChild<QListView *>();
+        QVERIFY(rows && rows->model());
+        const auto icon = [rows](int row) {
+            return rows->model()->index(row, 0).data(Qt::DecorationRole).value<QIcon>();
+        };
+        QTRY_VERIFY(!icon(1).isNull());
+        QTRY_COMPARE(tries->load(), 1);
+
+        sidebar.resize(220, 650);
+        QTest::qWait(100);
+        sidebar.setCurrentPage(2);
+        QTest::qWait(100);
+        rows->verticalScrollBar()->setValue(rows->verticalScrollBar()->maximum());
+        QTest::qWait(100);
+        rows->verticalScrollBar()->setValue(0);
+        QTest::qWait(100);
+        sidebar.setPaused(true);
+        sidebar.setPaused(false);
+        sidebar.hide();
+        sidebar.show();
+        QTest::qWait(300);
+        QCOMPARE(tries->load(), 1);
+        QVERIFY(icon(0).isNull());
+
+        sidebar.setDocument(images.get());
+        QTRY_COMPARE(tries->load(), 2);
+        RenderEngine::testing::failPageImages(engine, {});
+    }
+
     // A row that comes into view while a job, such as a long find search, holds the
     // document gets its thumbnail once the job is done, without a scroll or a page
     // change.
