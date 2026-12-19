@@ -4,7 +4,6 @@
 #include "render/RenderEngine.h"
 
 #include <QAbstractListModel>
-#include <QEvent>
 #include <QHash>
 #include <QIcon>
 #include <QListView>
@@ -151,17 +150,6 @@ void ThumbnailSidebar::showEvent(QShowEvent *event)
     if (pendingPage_ >= 0)
         setCurrentPage(pendingPage_);
     renderTimer_->start();
-}
-
-bool ThumbnailSidebar::event(QEvent *event)
-{
-    if (renderTimer_
-        && (event->type() == QEvent::DevicePixelRatioChange
-            || event->type() == QEvent::ScreenChangeInternal)) {
-        failed_.clear();
-        renderTimer_->start();
-    }
-    return QWidget::event(event);
 }
 
 void ThumbnailSidebar::resizeEvent(QResizeEvent *event)

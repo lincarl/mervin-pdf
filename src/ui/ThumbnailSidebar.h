@@ -36,7 +36,6 @@ signals:
 protected:
     void showEvent(QShowEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
-    bool event(QEvent *event) override;
 
 private slots:
     void renderVisible(); // render thumbnails for currently-visible rows
@@ -49,8 +48,8 @@ private:
     Model *model_ = nullptr;
     QTimer *renderTimer_ = nullptr;
     ThumbnailCache cache_;
-    // Pages whose render failed, not tried again until the document or the display scale
-    // changes.
+    // Pages whose render failed, not tried again until the document changes. The render
+    // scale does not depend on the display scale.
     QSet<int> failed_;
     bool syncingSelection_ = false;
     bool paused_ = false;

@@ -420,7 +420,9 @@ bool ExtractStrip::event(QEvent *event)
     if (renderTimer_
         && (event->type() == QEvent::DevicePixelRatioChange
             || event->type() == QEvent::ScreenChangeInternal)) {
-        failed_.clear();
+        // A screen with the same scaling renders the same, so it retries nothing.
+        if (devicePixelRatioF() != renderRatio_)
+            failed_.clear();
         renderTimer_->start(kRenderDebounceMs);
     }
     return QListView::event(event);
@@ -564,6 +566,7 @@ void ExtractStrip::pump()
             renderTimer_->start(kBusyRetryMs);
             return;
         }
+        renderRatio_ = dpr;
         if (img.isNull()) {
             failed_.insert(c.page);
         } else {

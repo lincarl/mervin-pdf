@@ -897,8 +897,9 @@ the UI thread through the same guard. While a job holds the document, they try t
 pages in view again every 100 ms until they render or leave the view. These retries
 expect the refusal, so it is counted but not logged; other refused callers log a
 warning. Neither tries a page that failed to render again until its document (for the
-strip, its source) or the display scale changes; an edit that changes pages gives the
-sidebar a new document. A refusal while a job holds the document is not a failure. A page that shows in several
+strip, its source) changes; an edit that changes pages gives the sidebar a new document.
+The strip, whose thumbnails follow the display scale, also tries again when that scale
+changes; a screen with the same scaling changes nothing. A refusal while a job holds the document is not a failure. A page that shows in several
 strip cells fills all of them once rendered.
 `isPdf` and form presence are immutable facts resolved during document opening.
 

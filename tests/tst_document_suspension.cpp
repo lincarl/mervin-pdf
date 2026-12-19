@@ -1341,7 +1341,7 @@ private slots:
     }
 
     // A page whose render fails is tried once, not again on each resize, scroll, page
-    // change, show or unpause, until the sidebar gets a document again.
+    // change, show, unpause or screen change, until the sidebar gets a document again.
     void thumbnailsDoNotRetryAFailedPage()
     {
         RenderEngine engine;
@@ -1380,6 +1380,10 @@ private slots:
         sidebar.setPaused(false);
         sidebar.hide();
         sidebar.show();
+        for (const QEvent::Type type : {QEvent::ScreenChangeInternal, QEvent::DevicePixelRatioChange}) {
+            QEvent screen(type);
+            QCoreApplication::sendEvent(&sidebar, &screen);
+        }
         QTest::qWait(300);
         QCOMPARE(tries->load(), 1);
         QVERIFY(icon(0).isNull());

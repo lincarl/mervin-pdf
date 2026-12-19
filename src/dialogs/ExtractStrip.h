@@ -96,6 +96,7 @@ private:
     // Pages whose render failed, not tried again until the source or the display scale
     // changes.
     QSet<int> failed_;
+    qreal renderRatio_ = 0; // the device pixel ratio of the last render
     QTimer *renderTimer_ = nullptr; // the only trigger for pump(): debounce, then 0 per page
     int innerWidth_ = -1;
     int highlightedRow_ = -1;
