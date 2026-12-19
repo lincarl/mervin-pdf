@@ -684,7 +684,7 @@ void ViewerWidget::syncFormEditors()
         const std::vector<FormField> &fields = formModel_->pageFields(p);
         for (int fi = 0; fi < static_cast<int>(fields.size()); ++fi) {
             const FormField &f = fields[fi];
-            if (!f.editable() || f.isToggle())
+            if (!f.hasEditor())
                 continue;
             int existing = -1;
             for (int k = 0; k < static_cast<int>(formEditors_.size()); ++k)

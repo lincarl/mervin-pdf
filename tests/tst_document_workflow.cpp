@@ -97,11 +97,12 @@ QLineEdit *fieldEditor(ViewerWidget &viewer, const QString &value)
     return shown ? field : nullptr;
 }
 
-// Writes a one-page PDF of 300 x 300 points with Helvetica as /F1, the page content
+// Writes a one-page PDF (300 x 300 points unless `mediaBox` says otherwise) with Helvetica as /F1, the page content
 // `content`, the annotations `annots` written into the page's /Annots array, and the form
 // fields `fields`. `objects` follow as objects 6 on, such as widgets and appearance streams.
 bool writeFormPdf(const QString &path, const QByteArray &content, const QByteArray &annots,
-                  const QByteArray &fields, const QList<QByteArray> &objects)
+                  const QByteArray &fields, const QList<QByteArray> &objects,
+                  const QByteArray &mediaBox = "[0 0 300 300]")
 {
     const auto stream = [](const QByteArray &dictionary, const QByteArray &data) {
         return "<< " + dictionary + " /Length " + QByteArray::number(data.size()) + " >>\nstream\n"
@@ -112,7 +113,7 @@ bool writeFormPdf(const QString &path, const QByteArray &content, const QByteArr
               "/DR << /Font << /F1 3 0 R >> >> >> >>";
     bodies << "<< /Type /Pages /Kids [4 0 R] /Count 1 >>";
     bodies << "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
-    bodies << "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 3 0 R >> >> "
+    bodies << "<< /Type /Page /Parent 2 0 R /MediaBox " + mediaBox + " /Resources << /Font << /F1 3 0 R >> >> "
               "/Contents 5 0 R /Annots [" + annots + "] >>";
     bodies << stream("", content);
     bodies += objects;
@@ -2944,6 +2945,120 @@ private slots:
         QTRY_VERIFY(!inView());
         viewer.findNext();
         QTRY_VERIFY(inView());
+        viewer.setDocument(nullptr);
+    }
+
+    // A field wider than the view holds a match at its start and one at its end. Find leaves
+    // the first, which is in view, where it is; Next and Previous move the view between them.
+    void findMovesBetweenMatchesInAFieldWiderThanTheView()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("wide.pdf"));
+        const QByteArray value = "Juniper" + QByteArray(130, '.') + "Juniper";
+        QVERIFY(writeFormPdf(path, "", "6 0 R", "6 0 R",
+                             {"<< /Type /Annot /Subtype /Widget /FT /Tx /T (wide) /V (" + value + ") /F 4 "
+                              "/Rect [20 200 560 220] /AP << /N 7 0 R >> >>",
+                              fieldAppearance(value, 540)},
+                             "[0 0 612 300]"));
+        RenderEngine engine;
+        auto doc = engine.openDocument(path);
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 700);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setZoomEaseMs(0);
+        viewer.setScale(2.0);
+        viewer.setFormMode(true);
+        QLineEdit *field = fieldEditor(viewer, QString::fromLatin1(value));
+        QVERIFY(field);
+        QVERIFY(field->width() > viewer.viewport()->width());
+        QScrollBar *bar = viewer.horizontalScrollBar();
+        bar->setValue(0);
+        viewer.startFind(QStringLiteral("Juniper"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 2);
+        QTRY_COMPARE(viewer.currentMatchNumber(), 1);
+        QCOMPARE(bar->value(), 0);
+        viewer.findNext();
+        QCOMPARE(viewer.currentMatchNumber(), 2);
+        QVERIFY2(bar->value() > 0, qPrintable(QString::number(bar->value())));
+        viewer.findPrev();
+        QCOMPARE(viewer.currentMatchNumber(), 1);
+        QCOMPARE(bar->value(), 0);
+        viewer.setDocument(nullptr);
+    }
+
+    // A long value runs past its field, which lies far from the page's top-left corner, and
+    // its match lies past the field's end. Find brings the field's editor into view.
+    void findBringsAFieldFarFromThePageCornerIntoView()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("far.pdf"));
+        const QByteArray value = QByteArray(42, 'W') + " Cedar";
+        QVERIFY(writeFormPdf(path, "", "6 0 R", "6 0 R",
+                             {"<< /Type /Annot /Subtype /Widget /FT /Tx /T (far) /V (" + value + ") /F 4 "
+                              "/Rect [300 100 500 120] /AP << /N 7 0 R >> >>",
+                              fieldAppearance(value, 200)},
+                             "[0 0 612 792]"));
+        RenderEngine engine;
+        auto doc = engine.openDocument(path);
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 700);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setZoomEaseMs(0);
+        viewer.setScale(3.0);
+        viewer.setFormMode(true);
+        viewer.horizontalScrollBar()->setValue(0);
+        viewer.verticalScrollBar()->setValue(0);
+        viewer.startFind(QStringLiteral("Cedar"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        QTRY_VERIFY([&] {
+            QLineEdit *editor = fieldEditor(viewer, QString::fromLatin1(value));
+            return editor && viewer.viewport()->rect().intersects(editor->geometry())
+                   && editor->property("mervinFindMatch").toByteArray() == QByteArray("current");
+        }());
+        viewer.setDocument(nullptr);
+    }
+
+    // A read-only field has no editor, so the page highlight shows its match, also where the
+    // text runs past the field: Find scrolls to the text, and the highlight is in view.
+    void findScrollsToTheTextOfAReadOnlyField()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("readonly.pdf"));
+        const QByteArray value = QByteArray(42, 'W') + " Cedar";
+        QVERIFY(writeFormPdf(path, "", "6 0 R", "6 0 R",
+                             {"<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 1 /T (fixed) /V (" + value + ") /F 4 "
+                              "/Rect [20 200 220 220] /AP << /N 7 0 R >> >>",
+                              fieldAppearance(value, 200)},
+                             "[0 0 612 300]"));
+        RenderEngine engine;
+        auto doc = engine.openDocument(path);
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 700);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setZoomEaseMs(0);
+        viewer.setScale(3.0);
+        viewer.setFormMode(true);
+        viewer.horizontalScrollBar()->setValue(0);
+        viewer.startFind(QStringLiteral("Cedar"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        QTRY_COMPARE(viewer.currentMatchNumber(), 1);
+        QVERIFY(viewer.viewport()->findChildren<QLineEdit *>(Qt::FindDirectChildrenOnly).isEmpty());
+        // The highlight is what the viewer's own paint loses when the search ends.
+        const QImage found = ownPaint(viewer);
+        viewer.clearFind();
+        const QImage cleared = ownPaint(viewer);
+        int highlight = 0;
+        for (int y = 0; y < found.height(); ++y) {
+            for (int x = 0; x < found.width(); ++x)
+                highlight += found.pixel(x, y) != cleared.pixel(x, y);
+        }
+        QVERIFY2(highlight > 0, "the match's highlight is out of view");
         viewer.setDocument(nullptr);
     }
 

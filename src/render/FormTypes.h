@@ -73,6 +73,9 @@ struct FormField {
             return false;
         return type != FormFieldType::Signature && type != FormFieldType::PushButton;
     }
+
+    // Whether Fill Forms mode covers the field with an inline text or choice editor.
+    bool hasEditor() const { return editable() && !isToggle(); }
 };
 
 } // namespace mervin

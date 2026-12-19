@@ -2371,27 +2371,33 @@ void ViewerWidget::scrollToMatch(int matchIndex)
         const QRectF c = pageRectToCanvas(m.page, pageRect);
         canvasRect = canvasRect.isNull() ? c : canvasRect.united(c);
     };
-    if (toolMode_ == ToolMode::FillForms && formModel_ && formModel_->pageReady(m.page)) {
-        // An editor shows its widget's text clipped to the field, so the field is what brings
-        // such a match into view.
-        const std::vector<FormField> &fields = formModel_->pageFields(m.page);
-        for (const TextIndex::WidgetSpan &span : textIndex_->widgetSpans(m.page, m.start, m.length)) {
-            const auto field = std::find_if(fields.begin(), fields.end(),
-                [&](const FormField &f) { return span.widget >= 0 && f.widget == span.widget; });
-            if (field != fields.end()) {
-                unite(field->rect);
-            } else {
-                for (const QRectF &pr : textIndex_->rangeRects(m.page, span.start, span.length))
-                    unite(pr);
+    // The text shows a match, except in Fill Forms mode where an editor covers its field and
+    // shows the field's text clipped to it: there the part of the text inside the field
+    // counts, and the field when none of the text is inside it, as for a long value.
+    const std::vector<FormField> *fields = toolMode_ == ToolMode::FillForms && formModel_
+            && formModel_->pageReady(m.page) ? &formModel_->pageFields(m.page) : nullptr;
+    for (const TextIndex::WidgetSpan &span : textIndex_->widgetSpans(m.page, m.start, m.length)) {
+        const FormField *field = nullptr;
+        if (fields && span.widget >= 0) {
+            const auto found = std::find_if(fields->begin(), fields->end(),
+                [&](const FormField &f) { return f.widget == span.widget; });
+            if (found != fields->end() && found->hasEditor())
+                field = &*found;
+        }
+        bool inside = false;
+        for (const QRectF &pr : textIndex_->rangeRects(m.page, span.start, span.length)) {
+            if (!field) {
+                unite(pr);
+                continue;
+            }
+            const QRectF clipped = pr.intersected(field->rect);
+            if (!clipped.isEmpty()) {
+                unite(clipped);
+                inside = true;
             }
         }
-    } else {
-        if (toolMode_ == ToolMode::FillForms && formModel_) {
-            pendingMatchScroll_ = matchIndex;
-            requestPageData(m.page);
-        }
-        for (const QRectF &pr : rects)
-            unite(pr);
+        if (field && !inside)
+            unite(field->rect);
     }
     ensureCanvasRectVisible(canvasRect);
     keepClearOfFindCard(canvasRect);

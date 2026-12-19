@@ -1012,9 +1012,11 @@ runs past the field, and a match whose text several widgets drew tints each of t
 editors. Text no widget drew, such as a date pattern printed under a field, tints the
 editor whose field contains the centre of its highlight. The page does not paint the
 highlight of a match only when editors show all its text; the paint only reads the set
-of such matches the tint update keeps. Find, Next and Previous bring a match in a
-field's text into view by its field, clear of the find card, also when the page's data
-arrives later. The tint is worked out again only when the matches, the
+of such matches the tint update keeps. Find, Next and Previous bring a match into view
+by its text, clear of the find card. For text in a field with an editor, that is the
+part of the text inside the field, or the field when none of it is, as for a long value
+that runs past the field; the editor may place the word elsewhere in the field, since it
+does not follow the field's alignment, comb cells or line breaks. The tint is worked out again only when the matches, the
 current match, the editors or a page's text changed, not on every scroll step, and not
 at all while there are no matches and nothing is tinted. The tint follows the committed
 field text, and editors made later start with it. Fields without an editor, such as
