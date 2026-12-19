@@ -400,7 +400,8 @@ PrinterSearch::Ready PrinterSearch::forDialog()
         // event loop can take the search's result meanwhile, so read the state after it.
         auto prepared = printerQtChooses();
         if (!list_) {
-            // Without a list, the search either still runs or ended needing a password.
+            // Without a list, the search either still runs or ended needing a password or
+            // without reaching the print server.
             const std::shared_ptr<Job> job = job_;
             bool takeOver = !job;
             if (job) {
