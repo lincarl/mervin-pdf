@@ -30,6 +30,7 @@
 #include <QDeadlineTimer>
 #include <QJsonObject>
 #include <QLabel>
+#include <QCheckBox>
 #include <QLineEdit>
 #include <QIcon>
 #include <QListView>
@@ -213,10 +214,11 @@ private slots:
         QVERIFY(tab.open(QStringLiteral(MERVIN_FIXTURE_PDF)));
         ViewerWidget *viewer = tab.viewer();
         viewer->setZoomEaseMs(0);
-        // A search lives in the tab's find card; one restored behind a closed card
-        // is dropped (TabPage::restoreViewer), so open it as a user would.
-        tab.findCard()->open();
-        viewer->startFind(QStringLiteral("STANDARD"), true, true);
+        // A search lives in the tab's find card, which the resumed viewer follows
+        // (TabPage::alignFindWithCard), so search through it as a user would.
+        for (auto *option : tab.findCard()->findChildren<QCheckBox *>())
+            option->setChecked(true);
+        tab.findCard()->open(QStringLiteral("STANDARD"));
         QTRY_COMPARE(viewer->matchCount(), 4);
         viewer->setLayoutMode({ViewLayout::Scroll::Single, true});
         viewer->rotateRight();
@@ -946,6 +948,29 @@ private slots:
         QCOMPARE(viewer->currentMatchNumber(), 0);
         viewer->findNext();
         QCOMPARE(viewer->currentMatchNumber(), 2); // value-2
+    }
+
+    // The find card's text changes right before the tab is unloaded, and its typing delay
+    // passes while the tab is unloaded. Resumed, the viewer searches for what the card shows.
+    void resumeShowsWhatTheFindCardShows()
+    {
+        const QString path = profile_->filePath(QStringLiteral("form.pdf"));
+        QVERIFY(QFile::copy(QStringLiteral(MERVIN_FORM_PDF), path));
+        RenderEngine engine;
+        TabPage tab(&engine);
+        showForLayout(tab);
+        QVERIFY(tab.open(path));
+        ViewerWidget *viewer = tab.viewer();
+        tab.findCard()->open(QStringLiteral("value"));
+        QTRY_COMPARE(viewer->matchCount(), 4);
+        tab.findCard()->findChild<QLineEdit *>()->setText(QStringLiteral("value-2"));
+        QVERIFY(mervin::testing::suspendAndWait(tab));
+        QVERIFY(!tab.isLoaded());
+        QTest::qWait(400); // the card's typing delay passes meanwhile
+        QVERIFY(tab.resume());
+        QTRY_COMPARE(viewer->findQuery(), QStringLiteral("value-2"));
+        QTRY_COMPARE(viewer->matchCount(), 1);
+        QCOMPARE(viewer->currentMatchNumber(), 1);
     }
 
     /// Keeps in-progress measurement points editable across recovery resume.
@@ -1763,7 +1788,8 @@ private slots:
         tab.viewer()->setScale(1.5);
         tab.viewer()->viewport()->repaint();
         QTRY_VERIFY(RenderEngine::testing::activeRequests(engine, requester) > 0);
-        tab.viewer()->startFind(QStringLiteral("STANDARD"), false, false);
+        tab.findCard()->findChild<QLineEdit *>()->setText(QStringLiteral("STANDARD"));
+        tab.findCard()->next(); // as Enter does
         QVERIFY(entered->tryAcquire(1, 5000));
         QVERIFY(tab.suspend());
         QVERIFY(!tab.viewer()->document());

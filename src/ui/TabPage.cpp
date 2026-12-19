@@ -830,12 +830,18 @@ bool TabPage::open(const QString &path, const QString &password, QString *error,
         return false;
     }
     // Opening another document in this tab keeps an open find card
-    // searching for the same query, without moving the view.
+    // searching for its query, without moving the view.
     const ViewerWidget::ResumeState before = saved_->viewer;
     installDocument(result);
-    if (findCard_->isOpen() && !before.find.query.isEmpty())
-        viewer_->restoreFind({before.find.query, before.find.caseSensitive, before.find.wholeWord,
-                              before.find.currentMatch, std::nullopt});
+    if (findCard_->isOpen()) {
+        findCard_->discardPending();
+        const ViewerWidget::FindResume card{findCard_->query(), findCard_->caseSensitive(),
+                                            findCard_->wholeWord(), -1, std::nullopt};
+        const bool same = card.query == before.find.query
+            && card.caseSensitive == before.find.caseSensitive && card.wholeWord == before.find.wholeWord;
+        viewer_->restoreFind({card.query, card.caseSensitive, card.wholeWord,
+                              same ? before.find.currentMatch : -1, std::nullopt});
+    }
     // Copy before setPath/clearRecovery, since callers may pass tab-owned strings.
     const QString verifiedPassword = password;
     setPath(path);
@@ -852,11 +858,23 @@ bool TabPage::open(const QString &path, const QString &password, QString *error,
 void TabPage::restoreViewer()
 {
     viewer_->restoreResumeState(saved_->viewer);
-    // A search stays only while the find card is open. One restored behind a
-    // closed card (from a recovery checkpoint, say) would leave highlights that
-    // nothing on screen explains.
-    if (!findCard_->isOpen() && !viewer_->findQuery().isEmpty())
-        viewer_->clearFind();
+    alignFindWithCard();
+}
+
+void TabPage::alignFindWithCard()
+{
+    findCard_->discardPending();
+    if (!findCard_->isOpen()) {
+        if (!viewer_->findQuery().isEmpty())
+            viewer_->clearFind();
+        return;
+    }
+    const QString query = findCard_->query();
+    const bool caseSensitive = findCard_->caseSensitive();
+    const bool wholeWord = findCard_->wholeWord();
+    if (query != viewer_->findQuery() || caseSensitive != viewer_->findCaseSensitive()
+        || wholeWord != viewer_->findWholeWord())
+        viewer_->startFind(query, caseSensitive, wholeWord);
 }
 
 
@@ -2024,14 +2042,9 @@ void TabPage::finishSave(const std::shared_ptr<Job> &job)
         if (save->admission)
             openPath_ = std::move(save->admission);
         if (save->loaded) {
-            // The find card may have asked for a newer search while the Save ran, also
-            // after the viewer handed the document over.
-            const auto find = viewer_->captureFind();
             installDocument(save->reopened);
             if (!self)
                 return;
-            if (!find.query.isEmpty() || find.target)
-                saved_->viewer.find = find;
             restoreViewer();
             if (!self)
                 return;
@@ -2121,6 +2134,7 @@ void TabPage::endOperation()
     if (doc_) {
         viewer_->show();
         viewer_->resumeAfterOperation();
+        alignFindWithCard();
     } else {
         showPlaceholder(tr("Document is unloaded."), PlaceholderButton::Retry);
     }

@@ -981,9 +981,16 @@ it. While the tab runs an operation (see `TabPage::startOperation`), requests fr
 find card, edits and restores only record the query and target; the viewer runs one
 search with the newest query once the operation ends. Unloading a tab keeps the target
 in memory, so the current match, or the place of a removed one, comes back with the
-document. Recovery files store only the current match's index, as before. Save reopens
-the document with the find card's newest query and target, so the same match stays
-current without moving the view.
+document. Recovery files store only the current match's index, as before.
+
+The find card is the one source of the query whenever a tab operation ends (Save that
+succeeded, failed or was stopped, among others) and whenever the tab reloads its document
+(`TabPage::alignFindWithCard`). The card delivers typing after 200 ms, so at those points
+the tab drops the card's undelivered typing and compares the card with the viewer: a
+closed card ends the search, and a different query or option starts a new search for
+what the card shows, an empty one with no highlights. A restored search whose query and
+options equal the card's keeps its target, so the same match stays current after a Save
+without moving the view.
 
 In Fill Forms mode the opaque editors over editable text and choice fields cover the
 page's find highlights. So the viewer tints the editor of each field that holds a match,

@@ -709,6 +709,64 @@ private slots:
         QCOMPARE(started->load(), 1);
     }
 
+    void saveShowsWhatTheFindCardShows_data()
+    {
+        QTest::addColumn<int>("end"); // 0 saved, 1 stopped, 2 failed
+        QTest::addColumn<QString>("query");
+        QTest::newRow("cleared, saved") << 0 << QString();
+        QTest::newRow("changed, stopped") << 1 << QStringLiteral("value-2");
+        QTest::newRow("changed, failed") << 2 << QStringLiteral("value-2");
+    }
+
+    // The find card's text changes while Save runs, after the viewer has handed its document
+    // over, and the card's typing delay passes before Save ends. However Save ends, the
+    // viewer then searches for what the card shows: no highlights for an empty card.
+    void saveShowsWhatTheFindCardShows()
+    {
+        QFETCH(int, end);
+        QFETCH(QString, query);
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("form.pdf"));
+        QVERIFY(QFile::copy(QStringLiteral(MERVIN_FORM_PDF), path));
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 900);
+        tab.show();
+        QVERIFY(tab.open(path));
+        auto *viewer = tab.viewer();
+        tab.findCard()->open(QStringLiteral("value"));
+        QTRY_COMPARE(viewer->matchCount(), 4);
+        QVERIFY(edit(tab));
+        job::testing::holdWhen([path](job::Step step, const QString &file) {
+            return step == job::Step::Commit && file == path;
+        });
+        Outcome outcome;
+        tab.startSave(outcome.callbacks());
+        QTRY_COMPARE_WITH_TIMEOUT(job::testing::held(), 1, 10000);
+        QVERIFY(!viewer->document()); // handed over before the original is replaced
+        tab.findCard()->findChild<QLineEdit *>()->setText(query);
+        QTest::qWait(400); // the card's typing delay passes meanwhile
+        if (end == 1)
+            tab.stopWaiting();
+        if (end == 2)
+            job::testing::failWhen([path](job::Step step, const QString &file) {
+                return step == job::Step::Commit && file == path;
+            });
+        const auto resetFailure = qScopeGuard([] { job::testing::failWhen({}); });
+        job::testing::release();
+        QTRY_VERIFY_WITH_TIMEOUT(outcome.completion.has_value(), 10000);
+        QCOMPARE(int(outcome.completion->result), int(end == 0 ? TabPage::SaveResult::Saved
+                                                      : end == 1 ? TabPage::SaveResult::Stopped
+                                                                 : TabPage::SaveResult::Failed));
+        QTRY_VERIFY_WITH_TIMEOUT(tab.isUsable() && tab.isLoaded(), 10000);
+        QCOMPARE(tab.findCard()->query(), query);
+        QTRY_COMPARE(viewer->findQuery(), query);
+        QTRY_COMPARE(viewer->matchCount(), query.isEmpty() ? 0 : 1);
+        QCOMPARE(tab.findCard()->findChild<QLabel *>(QStringLiteral("findCount"))->text(),
+                 query.isEmpty() ? QString() : QStringLiteral("1 of 1"));
+    }
+
     // Keeps one captured recovery folder when the profile changes during a held Save.
     void loadedSaveUsesItsCapturedRecoveryDirectory()
     {

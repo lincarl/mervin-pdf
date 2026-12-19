@@ -44,6 +44,10 @@ public:
     // True while the card is open in its tab, even when the tab itself is hidden.
     bool isOpen() const { return !isHidden(); }
 
+    // Forgets typing that has not been searched yet, once the owner has made the viewer
+    // search what the card shows.
+    void discardPending();
+
     // A delayed selection preset must not replace typing or a later open request.
     quint64 inputRevision() const { return inputRevision_; }
 

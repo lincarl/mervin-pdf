@@ -171,6 +171,12 @@ void FindCard::dismiss()
     emit openChanged(false);
 }
 
+void FindCard::discardPending()
+{
+    debounce_->stop();
+    dirty_ = false;
+}
+
 QString FindCard::query() const
 {
     return edit_->text();
