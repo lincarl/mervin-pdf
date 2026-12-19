@@ -247,7 +247,8 @@ void PrinterSearch::start(bool keepPrepared)
                     read = details(use->name);
                     use->info = read;
                 }
-                prepared = printer(use ? &*use : nullptr);
+                if (!job->abandoned)
+                    prepared = printer(use ? &*use : nullptr);
             })) {
             prepared.reset();
             read = QPrinterInfo();

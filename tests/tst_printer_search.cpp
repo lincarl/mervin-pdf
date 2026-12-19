@@ -57,6 +57,7 @@ struct FakeSystem
     PrinterList found;       // what the next search finds
     bool hold = false;       // searches wait for release()
     bool holdPrinters = false; // QPrinters built on a search's thread wait for releasePrinters()
+    bool holdDetails = false; // details read on a search's thread wait for releaseDetails()
     // The print server asks for a password when a search lists printers, or when it
     // builds a QPrinter, on the search's own thread.
     bool askPasswordForList = false;
@@ -92,6 +93,15 @@ struct FakeSystem
         changed.notify_all();
     }
 
+    void releaseDetails()
+    {
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            holdDetails = false;
+        }
+        changed.notify_all();
+    }
+
     static PrinterSearch::Backend backend(const std::shared_ptr<FakeSystem> &fake)
     {
         PrinterSearch::Backend backend;
@@ -114,8 +124,13 @@ struct FakeSystem
             ++fake->finished;
             return fake->found;
         };
-        backend.details = [fake](const QString &) {
+        backend.details = [fake, gui](const QString &) {
             ++fake->detailReads;
+            if (QThread::currentThread() != gui) {
+                std::unique_lock<std::mutex> lock(fake->mutex);
+                fake->changed.notify_all();
+                fake->changed.wait(lock, [&fake] { return !fake->holdDetails; });
+            }
             return QPrinterInfo();
         };
         backend.printer = [fake, gui](const printing::Printer *use) {
@@ -160,6 +175,13 @@ struct FakeSystem
     {
         std::unique_lock<std::mutex> lock(mutex);
         return changed.wait_for(lock, std::chrono::seconds(10), [&] { return searches >= count; });
+    }
+
+    bool waitForDetailReads(int count)
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        return changed.wait_for(lock, std::chrono::seconds(10),
+                                [&] { return detailReads >= count; });
     }
 };
 
@@ -834,6 +856,18 @@ void TstPrinterSearch::exitLeavesARunningSearchBehind()
     QVERIFY(background::settle(0));
     QCOMPARE(fake->finished, 1);
     // Nothing is prepared for a dialog that can no longer open.
+    QCOMPARE(fake->workerPrinters.load(), 0);
+
+    // Nor when the search was reading the printer's details.
+    fake->found = printerList({"Office"}, "Office");
+    fake->holdDetails = true;
+    {
+        PrinterSearch search(FakeSystem::backend(fake));
+        search.setShown(true);
+        QVERIFY(fake->waitForDetailReads(1));
+    }
+    fake->releaseDetails();
+    QVERIFY(background::settleUnawaited(10000));
     QCOMPARE(fake->workerPrinters.load(), 0);
 }
 
