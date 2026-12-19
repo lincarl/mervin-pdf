@@ -15,6 +15,9 @@ namespace mervin {
 
 namespace {
 constexpr int kThumbW = 140; // device pixels
+constexpr int kRenderDelayMs = 20;
+// While a job holds the document, rows in view are tried again this often.
+constexpr int kBusyRetryMs = 100;
 } // namespace
 
 // Rows derive from the page count, so switching documents costs the same at any length.
@@ -88,7 +91,7 @@ ThumbnailSidebar::ThumbnailSidebar(RenderEngine *engine, QWidget *parent)
 
     renderTimer_ = new QTimer(this);
     renderTimer_->setSingleShot(true);
-    renderTimer_->setInterval(20);
+    renderTimer_->setInterval(kRenderDelayMs);
     connect(renderTimer_, &QTimer::timeout, this, &ThumbnailSidebar::renderVisible);
 
     connect(list_->verticalScrollBar(), &QScrollBar::valueChanged, this,
@@ -104,6 +107,7 @@ void ThumbnailSidebar::setDocument(Document *doc)
 {
     doc_ = doc;
     cache_.clear();
+    failed_.clear();
     pendingPage_ = -1;
     model_->reset(doc_ ? doc_->pageCount() : 0);
     if (doc_)
@@ -148,8 +152,15 @@ void ThumbnailSidebar::showEvent(QShowEvent *event)
     renderTimer_->start();
 }
 
+void ThumbnailSidebar::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    renderTimer_->start(); // rows that came into view without a scroll
+}
+
 void ThumbnailSidebar::renderVisible()
 {
+    renderTimer_->setInterval(kRenderDelayMs);
     // Thumbnails render on the UI thread under the document lock, which would delay
     // the page itself, so a closed sidebar renders none.
     if (!doc_ || !engine_ || paused_ || !isVisible())
@@ -171,7 +182,7 @@ void ThumbnailSidebar::renderVisible()
         const QRect r = list_->visualRect(model_->index(page));
         if (r.top() > vp.bottom())
             break;
-        if (model_->hasIcon(page) || !r.intersects(vp))
+        if (model_->hasIcon(page) || failed_.contains(page) || !r.intersects(vp))
             continue;
         if (cache_.contains(page)) {
             model_->setIcon(page, cache_.get(page));
@@ -179,8 +190,15 @@ void ThumbnailSidebar::renderVisible()
         }
         const double wPts = doc_->pageSize(page).width();
         const double scale = wPts > 0 ? kThumbW / wPts : 0.2;
-        const QImage img = engine_->renderPageImage(doc_, page, scale, 0);
-        if (!img.isNull()) {
+        bool busy = false;
+        const QImage img = engine_->renderPageImage(doc_, page, scale, 0, &busy);
+        if (busy) {
+            renderTimer_->start(kBusyRetryMs);
+            return;
+        }
+        if (img.isNull()) {
+            failed_.insert(page);
+        } else {
             const QPixmap pm = QPixmap::fromImage(img);
             cache_.put(page, pm);
             model_->setIcon(page, pm);

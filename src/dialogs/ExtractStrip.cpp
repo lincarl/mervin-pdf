@@ -38,6 +38,8 @@ constexpr int kPad = 6;                // thumbnail inset inside a cell
 constexpr qreal kDeletedOpacity = 0.3; // a page Delete mode leaves out, under its red line
 constexpr qreal kStrikeWidth = 2.0;    // that line, corner to corner
 constexpr int kRenderDebounceMs = 150; // typing 4, 40, 400 renders nothing in between
+// While a job holds the document, the pages in view are tried again this often.
+constexpr int kBusyRetryMs = 100;
 
 // `shape` scaled to fit inside `box`, centred. The whole box when shape is empty.
 QRect fitted(const QRect &box, const QSizeF &shape)
@@ -162,6 +164,7 @@ void ExtractStrip::setSource(Document *doc, RenderEngine *engine)
     doc_ = doc;
     engine_ = engine;
     cache_.clear();
+    failed_.clear();
     renderTimer_->start(kRenderDebounceMs);
 }
 
@@ -416,8 +419,12 @@ bool ExtractStrip::event(QEvent *event)
     // restarts the pump; its 10% growth check then re-renders at the new ratio.
     if (renderTimer_
         && (event->type() == QEvent::DevicePixelRatioChange
-            || event->type() == QEvent::ScreenChangeInternal))
+            || event->type() == QEvent::ScreenChangeInternal)) {
+        // A screen with the same scaling renders the same, so it retries nothing.
+        if (devicePixelRatioF() != renderRatio_)
+            failed_.clear();
         renderTimer_->start(kRenderDebounceMs);
+    }
     return QListView::event(event);
 }
 
@@ -543,7 +550,7 @@ void ExtractStrip::pump()
     const qreal dpr = devicePixelRatioF();
     for (int row = 0; row < cells.size(); ++row) {
         const ExtractPlan::Cell &c = cells.at(row);
-        if (c.kind != ExtractPlan::Cell::Kind::Page
+        if (c.kind != ExtractPlan::Cell::Kind::Page || failed_.contains(c.page)
             || !visualRect(model_->index(row)).intersects(vp))
             continue;
         const QSizeF pts = doc_->pageSize(c.page);
@@ -553,11 +560,23 @@ void ExtractStrip::pump()
         // A cached render drawn smaller is fine; only growth past 10% re-renders.
         if (cache_.contains(c.page) && cache_.get(c.page).width() >= 0.9 * pts.width() * scale)
             continue;
-        const QImage img = engine_->renderPageImage(doc_, c.page, scale, 0);
-        if (img.isNull())
-            continue;
-        cache_.put(c.page, QPixmap::fromImage(img));
-        updateRow(row);
+        bool busy = false;
+        const QImage img = engine_->renderPageImage(doc_, c.page, scale, 0, &busy);
+        if (busy) {
+            renderTimer_->start(kBusyRetryMs);
+            return;
+        }
+        renderRatio_ = dpr;
+        if (img.isNull()) {
+            failed_.insert(c.page);
+        } else {
+            cache_.put(c.page, QPixmap::fromImage(img));
+            // A page can show in several cells.
+            for (int other = 0; other < cells.size(); ++other) {
+                if (cells.at(other).kind == ExtractPlan::Cell::Kind::Page && cells.at(other).page == c.page)
+                    updateRow(other);
+            }
+        }
         // One page per event-loop turn, so the worst stall is a single render. A
         // scroll, resize or edit restarts the debounce, which pauses the chain.
         renderTimer_->start(0);

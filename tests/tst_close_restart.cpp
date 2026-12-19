@@ -58,8 +58,8 @@ private slots:
             auto *tabs = window->findChild<QTabWidget *>();
             QTRY_VERIFY(qobject_cast<TabPage *>(tabs->currentWidget())->isLoaded());
             const QPointer<TabPage> tab = qobject_cast<TabPage *>(tabs->currentWidget());
-            QVERIFY(tab->viewer()->annotModel()->addTextNote(
-                0, {40, 40}, Qt::yellow, {}, QStringLiteral("Pending")) >= 0);
+            QVERIFY(testing::retryMutation([&] { return tab->viewer()->annotModel()->addTextNote(
+                0, {40, 40}, Qt::yellow, {}, QStringLiteral("Pending")) >= 0; }));
             QList<QMessageBox::StandardButton> answers{QMessageBox::Cancel, QMessageBox::Discard};
             QTimer dialogs;
             connect(&dialogs, &QTimer::timeout, this, [&] {

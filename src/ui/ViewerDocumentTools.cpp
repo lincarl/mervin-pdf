@@ -40,6 +40,7 @@
 #include <QSet>
 #include <QSignalBlocker>
 #include <QShowEvent>
+#include <QStyle>
 #include <QTextDocument>
 #include <QTimer>
 #include <QToolTip>
@@ -47,6 +48,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <map>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -58,6 +60,17 @@ const QColor &kFormFieldColor = theme::doc().formField;            // fillable f
 const QColor &kFormRequiredColor = theme::doc().formFieldRequired; // required-but-empty
 const QColor &kFormFieldBorder = theme::doc().formFieldBorder;     // field outline
 const QColor &kFormFocusBorder = theme::doc().formFieldFocus;      // Tab-focused outline
+// The editor property that selects a find match tint in the editors' style sheet.
+constexpr char kFindMatchProperty[] = "mervinFindMatch";
+
+// `top` drawn over the opaque `base`.
+QColor over(const QColor &top, const QColor &base)
+{
+    const double a = top.alphaF();
+    return QColor::fromRgbF(base.redF() + (top.redF() - base.redF()) * a,
+                            base.greenF() + (top.greenF() - base.greenF()) * a,
+                            base.blueF() + (top.blueF() - base.blueF()) * a);
+}
 
 /// Read option identity independently of display text and appended custom values.
 int choiceEditorIndex(QWidget *editor)
@@ -506,6 +519,11 @@ void ViewerWidget::applyAnnotChange(int page)
         if (!needed.isEmpty())
             ensureRendered(page, needed);
     }
+    // Form values and annotation appearances are part of the page text.
+    if (textIndex_)
+        textIndex_->discardPage(page);
+    documentSearch_->forgetPages({page});
+    refreshFind();
     viewport()->update();
 }
 
@@ -612,10 +630,14 @@ QWidget *ViewerWidget::createFormEditor(const FormField &f, int page, int fieldI
                        // selectors above reach it; without this the field is a pale
                        // blue input whose list opens as a dark chrome menu.
                        "QComboBox QAbstractItemView { background:%1; color:%2;"
-                       " selection-background-color:%4; selection-color:%5; }")
+                       " selection-background-color:%4; selection-color:%5; }"
+                       "[mervinFindMatch=\"match\"] { background:%6; }"
+                       "[mervinFindMatch=\"current\"] { background:%7; }")
             .arg(theme::css(d.formEditorSurface), theme::css(d.formEditorInk),
                  theme::css(d.formEditorBorder), theme::css(d.formEditorSelection),
-                 theme::css(d.formEditorSelectionInk)));
+                 theme::css(d.formEditorSelectionInk),
+                 theme::css(over(d.findMatch, d.formEditorSurface)),
+                 theme::css(over(d.findMatchCurrent, d.formEditorSurface))));
     w->setProperty("mervinFormValue", f.value);
     w->setProperty("mervinFormChoiceIndex", f.choiceIndex);
     w->installEventFilter(this);
@@ -648,6 +670,7 @@ void ViewerWidget::syncFormEditors()
                 formEditors_[i].widget->deleteLater();
             }
             formEditors_.erase(formEditors_.begin() + static_cast<long>(i));
+            formMatchesStale_ = true;
         } else {
             ++i;
         }
@@ -661,7 +684,7 @@ void ViewerWidget::syncFormEditors()
         const std::vector<FormField> &fields = formModel_->pageFields(p);
         for (int fi = 0; fi < static_cast<int>(fields.size()); ++fi) {
             const FormField &f = fields[fi];
-            if (!f.editable() || f.isToggle())
+            if (!f.hasEditor())
                 continue;
             int existing = -1;
             for (int k = 0; k < static_cast<int>(formEditors_.size()); ++k)
@@ -675,6 +698,7 @@ void ViewerWidget::syncFormEditors()
                 if (!w)
                     continue;
                 formEditors_.push_back(FormEditor{p, fi, f.type, w});
+                formMatchesStale_ = true;
             } else {
                 w = formEditors_[existing].widget;
             }
@@ -696,6 +720,93 @@ void ViewerWidget::syncFormEditors()
         }
     }
     syncingFormEditors_ = false;
+    syncFormEditorMatches();
+}
+
+void ViewerWidget::syncFormEditorMatches()
+{
+    if (!formMatchesStale_)
+        return;
+    formMatchesStale_ = false;
+    if (matches_.empty() && !formMatchTinted_ && matchInEditor_.empty())
+        return;
+    // The editors of each page, with their widget's position in the page's widget list and their
+    // field's rectangle.
+    struct PageEditor
+    {
+        std::size_t editor;
+        int widget;
+        QRectF rect;
+    };
+    std::map<int, std::vector<PageEditor>> editorsOf;
+    for (std::size_t e = 0; e < formEditors_.size(); ++e) {
+        const FormEditor &editor = formEditors_[e];
+        if (!editor.widget || !formModel_)
+            continue;
+        const std::vector<FormField> &fields = formModel_->pageFields(editor.page);
+        if (editor.fieldIndex < static_cast<int>(fields.size()))
+            editorsOf[editor.page].push_back(
+                {e, fields[editor.fieldIndex].widget, fields[editor.fieldIndex].rect});
+    }
+    std::vector<QByteArray> states(formEditors_.size());
+    std::vector<bool> inEditor(matches_.size(), false);
+    if (textIndex_) {
+        for (const auto &[pageNo, editors] : editorsOf) {
+            auto m = std::partition_point(matches_.begin(), matches_.end(),
+                [pageNo](const TextMatch &match) { return match.page < pageNo; });
+            for (; m != matches_.end() && m->page == pageNo; ++m) {
+                const int index = static_cast<int>(m - matches_.begin());
+                const auto tint = [&](std::size_t editor) {
+                    QByteArray &state = states[editor];
+                    if (index == currentMatch_)
+                        state = "current";
+                    else if (state.isEmpty())
+                        state = "match";
+                };
+                // A widget's text tints that widget's editor. Other text tints the editor its
+                // highlight lies in, such as a date pattern printed under a field, and keeps its
+                // page highlight.
+                const auto spans = textIndex_->widgetSpans(pageNo, m->start, m->length);
+                bool shown = !spans.empty();
+                for (const TextIndex::WidgetSpan &span : spans) {
+                    if (span.widget >= 0) {
+                        const auto owner = std::find_if(editors.begin(), editors.end(),
+                            [&](const PageEditor &editor) { return editor.widget == span.widget; });
+                        if (owner != editors.end())
+                            tint(owner->editor);
+                        else
+                            shown = false;
+                        continue;
+                    }
+                    shown = false;
+                    for (const QRectF &box : textIndex_->rangeRects(pageNo, span.start, span.length)) {
+                        const auto under = std::find_if(editors.begin(), editors.end(),
+                            [&](const PageEditor &editor) { return editor.rect.contains(box.center()); });
+                        if (under != editors.end())
+                            tint(under->editor);
+                    }
+                }
+                inEditor[index] = shown;
+            }
+        }
+    }
+    bool tinted = false;
+    for (std::size_t e = 0; e < formEditors_.size(); ++e) {
+        QWidget *widget = formEditors_[e].widget;
+        if (!widget)
+            continue;
+        tinted = tinted || !states[e].isEmpty();
+        if (widget->property(kFindMatchProperty).toByteArray() == states[e])
+            continue;
+        widget->setProperty(kFindMatchProperty, states[e]);
+        widget->style()->unpolish(widget);
+        widget->style()->polish(widget);
+    }
+    formMatchTinted_ = tinted;
+    if (inEditor != matchInEditor_) {
+        matchInEditor_ = std::move(inEditor);
+        viewport()->update();
+    }
 }
 
 void ViewerWidget::destroyFormEditors()
@@ -707,6 +818,12 @@ void ViewerWidget::destroyFormEditors()
         }
     }
     formEditors_.clear();
+    formMatchTinted_ = false;
+    formMatchesStale_ = true;
+    if (!matchInEditor_.empty()) {
+        matchInEditor_.clear();
+        viewport()->update();
+    }
 }
 
 void ViewerWidget::commitFormEditor(int editorIndex)

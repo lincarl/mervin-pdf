@@ -2,6 +2,7 @@
 
 #include "render/ThumbnailCache.h"
 
+#include <QSet>
 #include <QWidget>
 
 class QListView;
@@ -34,6 +35,7 @@ signals:
 
 protected:
     void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private slots:
     void renderVisible(); // render thumbnails for currently-visible rows
@@ -46,6 +48,9 @@ private:
     Model *model_ = nullptr;
     QTimer *renderTimer_ = nullptr;
     ThumbnailCache cache_;
+    // Pages whose render failed, not tried again until the document changes. The render
+    // scale does not depend on the display scale.
+    QSet<int> failed_;
     bool syncingSelection_ = false;
     bool paused_ = false;
     int pendingPage_ = -1; // selected while the sidebar was closed

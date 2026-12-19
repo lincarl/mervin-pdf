@@ -4,6 +4,7 @@
 
 #include <QObject>
 
+#include <functional>
 #include <memory>
 
 typedef struct fz_context fz_context;
@@ -57,6 +58,11 @@ public:
         static int pendingRequests(const RenderEngine &engine, quint64 requester);
         static int activeRequests(const RenderEngine &engine, quint64 requester);
         static int rasterizations(const RenderEngine &engine);
+        // renderPageImage() calls that rendered or failed, not counting refusals.
+        static int pageImages(const RenderEngine &engine);
+        // Makes renderPageImage() fail for the pages `fail` accepts, until called with an
+        // empty function. On the engine's thread.
+        static void failPageImages(RenderEngine &engine, std::function<bool(int pageNo)> fail);
         static int cacheTrims(const RenderEngine &engine);
     };
 
@@ -88,9 +94,11 @@ public:
     // Synchronous render for thumbnails and the extract strip on the engine's thread.
     // Renders on the base context under the document's access lock, alongside the
     // worker pool. Returns a null QImage on failure, and on the screen thread while a
-    // job holds the document or waits for it (see Document::ScreenQuery). scale maps
-    // points->pixels (e.g. dpi/72); rotation is 0/90/180/270.
-    QImage renderPageImage(Document *doc, int pageNo, double scale, int rotation);
+    // job holds the document or waits for it (see Document::ScreenQuery), setting
+    // *busy then. A caller that passes `busy` asks again later, so that refusal is not
+    // logged. scale maps points->pixels (e.g. dpi/72); rotation is 0/90/180/270.
+    QImage renderPageImage(Document *doc, int pageNo, double scale, int rotation,
+                           bool *busy = nullptr);
 
     // The base MuPDF context. Exposed so render/ helpers (e.g. TextIndex) can
     // clone their own context off it; not for use outside the render subsystem.

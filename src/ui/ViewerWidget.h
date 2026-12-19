@@ -66,14 +66,31 @@ public:
     Q_ENUM(ZoomMode)
     enum class ToolMode { None, Ocr, Measure, Calibrate, FillForms, Highlight, Comment };
 
-    // Small per-tab state retained while PDF contents and caches are unloaded.
-    struct ResumeState {
-        ViewState view;
-        ViewLayout::Mode layout;
+    // Which match a search makes current once its matches arrive.
+    struct FindTarget {
+        enum class Kind {
+            Nearest, // the first match from the current page on, scrolled to
+            Index,   // match `index`, clamped to the matches found
+            Place,   // the match at exactly `place` if there is one, else none, with Next going on from there
+        };
+        Kind kind = Kind::Nearest;
+        int index = -1;
+        TextMatch place{-1, 0, 0};
+        bool scroll = false; // Place: a scroll to the match still waits for its page's text
+    };
+    struct FindResume {
         QString query;
         bool caseSensitive = false;
         bool wholeWord = false;
         int currentMatch = -1;
+        // Not written to recovery files, which keep only currentMatch.
+        std::optional<FindTarget> target;
+    };
+    // Small per-tab state retained while PDF contents and caches are unloaded.
+    struct ResumeState {
+        ViewState view;
+        ViewLayout::Mode layout;
+        FindResume find;
         ToolMode tool = ToolMode::None;
         bool measureEnabled = false;
         bool commentEnabled = false;
@@ -100,8 +117,9 @@ public:
     // document afterwards. The tab hides the viewer until resumeAfterOperation(), so it
     // gets no paint or input meanwhile. Commit the editors first.
     void pauseForOperation();
-    // Searches again if the find card is open and the pause stopped its search. Shown
-    // again, the viewer renders what is visible and builds its form editors.
+    // Runs the one search that the pause stopped or that requests made meanwhile asked
+    // for, with the newest query. Shown again, the viewer renders what is visible and
+    // builds its form editors.
     void resumeAfterOperation();
 
     int pageCount() const;
@@ -174,11 +192,17 @@ public:
     // navigation (goToPage) or a user scroll abandons it.
     void restorePageScrollFraction(int page, double fracX, double fracY);
 
-    // Find-in-page.
+    // Find-in-page. While the tab runs an operation (pauseForOperation), these only
+    // record the query and target; resumeAfterOperation() searches.
     void startFind(const QString &query, bool caseSensitive, bool wholeWord);
-    // Search again for a query this view already had, keeping match `currentMatch`
-    // (0-based) current without moving the view. For reopened or resumed documents.
-    void restoreFind(const QString &query, bool caseSensitive, bool wholeWord, int currentMatch);
+    // Search again for a query this view already had, choosing the current match by
+    // `target`, for reopened or resumed documents. An index or a place keeps the view
+    // where it is; a nearest target, a query whose matches had not arrived, still goes
+    // to its first match from the current page. An empty query ends the search.
+    void restoreFind(const FindResume &find);
+    // The search to run again for the same document: the target still waiting for
+    // matches, else the place of the current match or of the one an edit removed.
+    FindResume captureFind() const;
     void clearFind();
     int matchCount() const { return static_cast<int>(matches_.size()); }
     // This tab's search state (search is individual to each document tab).
@@ -685,7 +709,8 @@ private:
     void openAnnotPopup(int page, int id, bool readOnly = false);
     void closeAnnotPopup();                     // commit + hide the inline editor
     void syncAnnotPopup();                      // reposition the open editor (scroll/zoom)
-    void applyAnnotChange(int page);            // erase page image + re-render + notify
+    // After an edit of the page: erase its image and text, re-render it and search again.
+    void applyAnnotChange(int page);
     QRectF annotWidgetRect(int page, int id) const; // the annotation's rect in viewport coords
     void drawAnnotSelection(QPainter &p, int pageNo) const; // outline the open annotation
     // Single-active-gesture coordination between the measure and comment tools
@@ -697,6 +722,20 @@ private:
     void idleAnnotGesture();
 
     // Find helpers.
+    // Searches the edited text again. Without a target still waiting, the current match
+    // stays current where the new text still has a match at its page and offset;
+    // otherwise none is current and the next step goes on from that place. The view
+    // does not move.
+    void refreshFind();
+    // Starts the search for findTarget_, replacing one on its way. Does nothing while
+    // paused.
+    void runFind();
+    void applyFindResults(std::vector<TextMatch> matches);
+    // Makes match `index` current after Next or Previous. A target still waiting for
+    // matches becomes this match, so the step outlasts the search.
+    void stepToMatch(int index);
+    // The first match at or after `place`, or matchCount() when none is.
+    int firstMatchFrom(const TextMatch &place) const;
     void scrollToMatch(int matchIndex);
     void ensureCanvasRectVisible(const QRectF &canvasRect);
     void keepClearOfFindCard(const QRectF &canvasRect); // after scrolling to a match
@@ -773,6 +812,14 @@ private:
     // Find state.
     std::vector<TextMatch> matches_; // ordered by page, then start
     int currentMatch_ = -1;
+    // Where Next and Previous go on from while no match is current (page -1: before
+    // the first match).
+    TextMatch findPlace_{-1, 0, 0};
+    // Set from a request until a search delivers matches for it; matches_ may miss an
+    // edit or the query meanwhile.
+    std::optional<FindTarget> findTarget_;
+    bool findSearching_ = false; // the search for findTarget_ is on its way
+    bool findSearchOwed_ = false; // matches arrived while a form edit waited and were dropped
     QString findQuery_;
     bool findCaseSensitive_ = false;
     bool findWholeWord_ = false;
@@ -874,6 +921,14 @@ private:
     };
     std::vector<FormEditor> formEditors_;
     bool syncingFormEditors_ = false; // re-entrancy guard for syncFormEditors()
+    // Tints each form editor whose widget's text holds a find match, as the opaque editors
+    // cover the page's highlights: the current match's editor in its own colour. Works only
+    // after something it depends on changed (formMatchesStale_).
+    void syncFormEditorMatches();
+    bool formMatchTinted_ = false;  // an editor shows a find match tint
+    bool formMatchesStale_ = true;  // matches, the current one, editors or page text changed
+    // Per match: a tinted editor shows it, so the page does not paint its highlight.
+    std::vector<bool> matchInEditor_;
     // Tab / Shift+Tab order: every editable field, page then field order. Built
     // lazily on first Tab and dropped when the document changes.
     std::vector<std::pair<int, int>> formFieldOrder_;

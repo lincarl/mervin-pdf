@@ -30,6 +30,7 @@
 #include <QDeadlineTimer>
 #include <QJsonObject>
 #include <QLabel>
+#include <QCheckBox>
 #include <QLineEdit>
 #include <QIcon>
 #include <QListView>
@@ -213,10 +214,11 @@ private slots:
         QVERIFY(tab.open(QStringLiteral(MERVIN_FIXTURE_PDF)));
         ViewerWidget *viewer = tab.viewer();
         viewer->setZoomEaseMs(0);
-        // A search lives in the tab's find card; one restored behind a closed card
-        // is dropped (TabPage::restoreViewer), so open it as a user would.
-        tab.findCard()->open();
-        viewer->startFind(QStringLiteral("STANDARD"), true, true);
+        // A search lives in the tab's find card, which the resumed viewer follows
+        // (TabPage::alignFindWithCard), so search through it as a user would.
+        for (auto *option : tab.findCard()->findChildren<QCheckBox *>())
+            option->setChecked(true);
+        tab.findCard()->open(QStringLiteral("STANDARD"));
         QTRY_COMPARE(viewer->matchCount(), 4);
         viewer->setLayoutMode({ViewLayout::Scroll::Single, true});
         viewer->rotateRight();
@@ -908,6 +910,76 @@ private slots:
                  QStringLiteral("Text still being typed"));
     }
 
+    // Unloading a tab whose current match an edit removed keeps that place: reloaded,
+    // no match is current and Next goes on from where the removed one was.
+    void findKeepsARemovedMatchsPlaceAcrossUnloading()
+    {
+        const QString path = profile_->filePath(QStringLiteral("form.pdf"));
+        QVERIFY(QFile::copy(QStringLiteral(MERVIN_FORM_PDF), path));
+        RenderEngine engine;
+        TabPage tab(&engine);
+        showForLayout(tab);
+        QVERIFY(tab.open(path));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setZoomEaseMs(0);
+        viewer->setScale(0.25);
+        viewer->setFormMode(true);
+        tab.findCard()->open(QStringLiteral("value"));
+        QTRY_COMPARE(viewer->matchCount(), 4);
+        for (int step = 0; step < 4 && viewer->currentMatchNumber() != 2; ++step)
+            viewer->findNext();
+        QCOMPARE(viewer->currentMatchNumber(), 2); // value-1
+        QLineEdit *field = nullptr;
+        QTRY_VERIFY([&] {
+            for (auto *line : viewer->viewport()->findChildren<QLineEdit *>(Qt::FindDirectChildrenOnly))
+                if (line->text() == QStringLiteral("value-1"))
+                    field = line;
+            return field != nullptr;
+        }());
+        field->setText(QStringLiteral("Done"));
+        viewer->commitActiveFormEditor();
+        QTRY_COMPARE(viewer->matchCount(), 3);
+        QCOMPARE(viewer->currentMatchNumber(), 0);
+
+        QVERIFY(mervin::testing::suspendAndWait(tab));
+        QVERIFY(!tab.isLoaded());
+        QVERIFY(tab.resume());
+        QTRY_COMPARE(viewer->matchCount(), 3);
+        QCOMPARE(viewer->currentMatchNumber(), 0);
+        viewer->findNext();
+        QCOMPARE(viewer->currentMatchNumber(), 2); // value-2
+    }
+
+    // The find card's text changes right before the tab is unloaded, and its typing delay
+    // passes while the tab is unloaded. Resumed, the viewer searches for what the card shows.
+    void resumeShowsWhatTheFindCardShows()
+    {
+        const QString path = profile_->filePath(QStringLiteral("form.pdf"));
+        QVERIFY(QFile::copy(QStringLiteral(MERVIN_FORM_PDF), path));
+        RenderEngine engine;
+        TabPage tab(&engine);
+        showForLayout(tab);
+        QVERIFY(tab.open(path));
+        ViewerWidget *viewer = tab.viewer();
+        tab.findCard()->open(QStringLiteral("value"));
+        QTRY_COMPARE(viewer->matchCount(), 4);
+        tab.findCard()->findChild<QLineEdit *>()->setText(QStringLiteral("value-2"));
+        QVERIFY(mervin::testing::suspendAndWait(tab));
+        QVERIFY(!tab.isLoaded());
+        QTest::qWait(400); // the card's typing delay passes meanwhile
+        auto requested = std::make_shared<QStringList>(); // on this thread
+        DocumentSearch::testing::observe([requested](auto phase, const QString &query) {
+            if (phase == DocumentSearch::testing::Phase::Requested)
+                requested->append(query);
+        });
+        const auto reset = qScopeGuard([] { DocumentSearch::testing::observe({}); });
+        QVERIFY(tab.resume());
+        QTRY_COMPARE(viewer->findQuery(), QStringLiteral("value-2"));
+        QTRY_COMPARE(viewer->matchCount(), 1);
+        QCOMPARE(viewer->currentMatchNumber(), 1);
+        QCOMPARE(*requested, QStringList{QStringLiteral("value-2")}); // one search, the card's
+    }
+
     /// Keeps in-progress measurement points editable across recovery resume.
     void unfinishedMeasurementRemainsEditableAfterReload()
     {
@@ -1241,6 +1313,149 @@ private slots:
         QVERIFY(rows->model()->index(0, 0).data(Qt::DecorationRole).value<QIcon>().isNull());
         sidebar.setDocument(nullptr);
         QCOMPARE(rows->model()->rowCount(), 0);
+    }
+
+    // Rows that come into view as the sidebar grows get thumbnails without a scroll.
+    void thumbnailsFillRowsShownByGrowing()
+    {
+        RenderEngine engine;
+        const auto images = engine.openDocument(QStringLiteral(MERVIN_IMAGES_PDF));
+        QVERIFY(images);
+        QVERIFY(images->pageCount() > 3);
+        ThumbnailSidebar sidebar(&engine);
+        sidebar.resize(220, 250);
+        sidebar.setDocument(images.get());
+        sidebar.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&sidebar));
+        auto *rows = sidebar.findChild<QListView *>();
+        QVERIFY(rows && rows->model());
+        QTRY_VERIFY(!rows->model()->index(0, 0).data(Qt::DecorationRole).value<QIcon>().isNull());
+        const QModelIndex third = rows->model()->index(2, 0);
+        QVERIFY(!rows->viewport()->rect().intersects(rows->visualRect(third)));
+        QVERIFY(third.data(Qt::DecorationRole).value<QIcon>().isNull());
+
+        sidebar.resize(220, 700);
+        QTRY_VERIFY(rows->viewport()->rect().intersects(rows->visualRect(third)));
+        QTRY_VERIFY(!third.data(Qt::DecorationRole).value<QIcon>().isNull());
+        QCOMPARE(rows->verticalScrollBar()->value(), 0);
+    }
+
+    // A page whose render fails is tried once, not again on each resize, scroll, page
+    // change, show, unpause or screen change, until the sidebar gets a document again.
+    void thumbnailsDoNotRetryAFailedPage()
+    {
+        RenderEngine engine;
+        auto tries = std::make_shared<std::atomic<int>>(0);
+        RenderEngine::testing::failPageImages(engine, [tries](int page) {
+            if (page != 0)
+                return false;
+            ++*tries;
+            return true;
+        });
+        const auto images = engine.openDocument(QStringLiteral(MERVIN_IMAGES_PDF));
+        QVERIFY(images);
+        QVERIFY(images->pageCount() > 3);
+        ThumbnailSidebar sidebar(&engine);
+        sidebar.resize(220, 700);
+        sidebar.setDocument(images.get());
+        sidebar.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&sidebar));
+        auto *rows = sidebar.findChild<QListView *>();
+        QVERIFY(rows && rows->model());
+        const auto icon = [rows](int row) {
+            return rows->model()->index(row, 0).data(Qt::DecorationRole).value<QIcon>();
+        };
+        QTRY_VERIFY(!icon(1).isNull());
+        QTRY_COMPARE(tries->load(), 1);
+
+        sidebar.resize(220, 650);
+        QTest::qWait(100);
+        sidebar.setCurrentPage(2);
+        QTest::qWait(100);
+        rows->verticalScrollBar()->setValue(rows->verticalScrollBar()->maximum());
+        QTest::qWait(100);
+        rows->verticalScrollBar()->setValue(0);
+        QTest::qWait(100);
+        sidebar.setPaused(true);
+        sidebar.setPaused(false);
+        sidebar.hide();
+        sidebar.show();
+        for (const QEvent::Type type : {QEvent::ScreenChangeInternal, QEvent::DevicePixelRatioChange}) {
+            QEvent screen(type);
+            QCoreApplication::sendEvent(&sidebar, &screen);
+        }
+        QTest::qWait(300);
+        QCOMPARE(tries->load(), 1);
+        QVERIFY(icon(0).isNull());
+
+        sidebar.setDocument(images.get());
+        QTRY_COMPARE(tries->load(), 2);
+        RenderEngine::testing::failPageImages(engine, {});
+    }
+
+    // A row that comes into view while a job, such as a long find search, holds the
+    // document gets its thumbnail once the job is done, without a scroll or a page
+    // change.
+    void thumbnailsRetryRowsShownWhileTheDocumentIsBusy()
+    {
+        RenderEngine engine;
+        const auto images = engine.openDocument(QStringLiteral(MERVIN_IMAGES_PDF));
+        QVERIFY(images);
+        ThumbnailSidebar sidebar(&engine);
+        sidebar.resize(220, 250);
+        sidebar.setDocument(images.get());
+        sidebar.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&sidebar));
+        auto *rows = sidebar.findChild<QListView *>();
+        QVERIFY(rows && rows->model());
+        QTRY_VERIFY(!rows->model()->index(0, 0).data(Qt::DecorationRole).value<QIcon>().isNull());
+        const QModelIndex third = rows->model()->index(2, 0);
+        QVERIFY(third.data(Qt::DecorationRole).value<QIcon>().isNull());
+        {
+            mervin::testing::SavingJob job{images->lifetime()};
+            mervin::testing::Stall stall(job, 10000);
+            const int before = Document::testing::refusals();
+            sidebar.resize(220, 700);
+            QTRY_VERIFY(Document::testing::refusals() > before);
+            QVERIFY(third.data(Qt::DecorationRole).value<QIcon>().isNull());
+            QVERIFY(stall.holding());
+        }
+        QTRY_VERIFY(!third.data(Qt::DecorationRole).value<QIcon>().isNull());
+        QCOMPARE(rows->verticalScrollBar()->value(), 0);
+    }
+
+    // The thumbnails' retries while a job holds the document log nothing, although the
+    // refusals are counted. A caller that does not expect the refusal still logs it.
+    void thumbnailRetriesLogNoWarning()
+    {
+        static std::atomic<int> warnings{0};
+        warnings = 0;
+        const QtMessageHandler previous = qInstallMessageHandler(
+            [](QtMsgType type, const QMessageLogContext &, const QString &message) {
+                if (type == QtWarningMsg && message.contains(QLatin1String("refused on the screen thread")))
+                    ++warnings;
+            });
+        const auto restore = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        RenderEngine engine;
+        const auto images = engine.openDocument(QStringLiteral(MERVIN_IMAGES_PDF));
+        QVERIFY(images);
+        ThumbnailSidebar sidebar(&engine);
+        sidebar.resize(220, 250);
+        sidebar.setDocument(images.get());
+        sidebar.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&sidebar));
+        auto *rows = sidebar.findChild<QListView *>();
+        QVERIFY(rows && rows->model());
+        QTRY_VERIFY(!rows->model()->index(0, 0).data(Qt::DecorationRole).value<QIcon>().isNull());
+        mervin::testing::SavingJob job{images->lifetime()};
+        mervin::testing::Stall stall(job, 10000);
+        const int before = Document::testing::refusals();
+        sidebar.resize(220, 700);
+        QTRY_VERIFY(Document::testing::refusals() >= before + 3); // the retries ran
+        QCOMPARE(warnings.load(), 0);
+        QVERIFY(engine.renderPageImage(images.get(), 0, 0.1, 0).isNull());
+        QCOMPARE(warnings.load(), 1);
+        QVERIFY(stall.holding());
     }
 
     // A closed sidebar defers selecting the current page, which lays out every row.
@@ -1618,6 +1833,8 @@ private slots:
                 queued->release();
                 return;
             }
+            if (phase != DocumentSearch::testing::Phase::Started)
+                return;
             if (starts->fetch_add(1) == 0) {
                 entered->release();
                 release->tryAcquire(1, 10000);
@@ -1633,7 +1850,8 @@ private slots:
         tab.viewer()->setScale(1.5);
         tab.viewer()->viewport()->repaint();
         QTRY_VERIFY(RenderEngine::testing::activeRequests(engine, requester) > 0);
-        tab.viewer()->startFind(QStringLiteral("STANDARD"), false, false);
+        tab.findCard()->findChild<QLineEdit *>()->setText(QStringLiteral("STANDARD"));
+        tab.findCard()->next(); // as Enter does
         QVERIFY(entered->tryAcquire(1, 5000));
         QVERIFY(tab.suspend());
         QVERIFY(!tab.viewer()->document());
