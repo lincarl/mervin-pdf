@@ -477,6 +477,7 @@ void TstPrinterSearch::intervalSearchesKeepTheQPrinterForADiscoveredPrinter()
     auto ready = search.forDialog();
     QCOMPARE(ready.printer->docName(), QStringLiteral("worker:Office"));
     QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->started(), 3);
     QCOMPARE(fake->workerPrinters.load(), 2);
 
     // A changed default printer gets its own.
