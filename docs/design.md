@@ -1052,6 +1052,10 @@ closing Find puts the card back. Dragging another panel of the stack moves the c
 usual place too, and the card comes back once that place is clear of the match (the
 stack's `stackDragged` signal). Dragging the card from the corner moves the stack from
 there.
+The stack always lays its panels out downward from the card, so with the Measure or
+Comment panel open the whole stack does not fit below the corner. The first drag step
+then clamps the stack into the view, the other panel lands at the bottom right and the
+card jumps up by that panel's height and the gap, away from the pointer.
 The stack also raises its panels above widgets the viewport gains later, such as form
 field editors.
 
