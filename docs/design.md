@@ -1746,8 +1746,13 @@ again, as when the screen is unlocked after a suspend. An application that stays
 active through a suspend searches when the timer next fires, up to five minutes late.
 Print opens with the last
 list and starts a new search, or joins the one already running, and the interval
-starts again. One search runs at a time, so a search that never returns holds one
-thread and stops later ones.
+starts again. A running search that has already begun its listing may miss a printer
+added just before Print, so one more search follows it at once, also after several
+Prints, and the interval counts from that one. A search whose thread has not begun
+lists after Print anyway and needs none, nor does one refused a password while Print
+waits for its first list, as Print then lists the printers itself, as below. One
+search runs at a time, so a search that
+never returns holds one thread and stops later ones.
 
 QPrinter, constructed without a printer, searches again itself when there is no
 default printer, so a list alone would not spare Print that wait. After its list, a
@@ -1762,10 +1767,12 @@ a prepared QPrinter while its list wants the same printer and builds nothing, so
 search does not ask that printer; the search Print starts, or a changed default printer,
 builds the next one. It keeps only a QPrinter that prints on that printer and was built
 with its details: one built when they could not be read is on another printer or on PDF
-output, and the next search builds it again. When Print takes the kept QPrinter while such a search runs, that
-search ends with nothing prepared, so another search follows it at once and builds the
-next one. A second Print before the next search ends builds one for the printer the
-list gives, which reads that printer's details from the server.
+output, and the next search builds it again. When Print takes the kept QPrinter while
+such a search runs, that search may end with nothing prepared. When it had begun, the
+search that follows it, as above, builds the next one; when it had not, it builds one
+itself rather than keep the QPrinter Print took. A second Print before the next search
+ends builds one for the printer the list gives, which reads that printer's details from
+the server unless the list brought them.
 
 A search lists the printers from libcups's destinations: their names and descriptions,
 which ask only the print server and the local DNS-SD service

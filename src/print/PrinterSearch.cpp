@@ -72,7 +72,7 @@ struct PrinterSearch::Job
     std::optional<PrinterList> list; // guarded by mutex
     bool listTaken = false;          // guarded by mutex
     // The printer a QPrinter prepared earlier is for, which is kept when the list
-    // still wants it and the print server discovered it.
+    // still wants it and the print server discovered it. Guarded by mutex until begun.
     std::optional<QString> keep;
     std::unique_ptr<QPrinter> printer; // guarded by mutex
     QPrinterInfo details;            // guarded by mutex
@@ -300,6 +300,20 @@ void PrinterSearch::setList(PrinterList list)
     emit found(*list_);
 }
 
+// A Print came while a search runs. One that has begun its listing may have listed before
+// this Print, and may keep the QPrinter this Print takes, so another search follows it.
+// One that has not lists after this Print and prepares the next QPrinter instead.
+void PrinterSearch::followRunning()
+{
+    if (!job_)
+        return;
+    const std::lock_guard<std::mutex> lock(job_->mutex);
+    if (job_->begun)
+        followUp_ = true;
+    else
+        job_->keep.reset();
+}
+
 // A listing that could not ask the print server keeps the last list.
 void PrinterSearch::searchHere()
 {
@@ -346,9 +360,7 @@ void PrinterSearch::take()
             readyDetails_ = details;
         }
         job_.reset();
-        // A dialog took the kept QPrinter while this search ran, so another search
-        // prepares the next one.
-        if (kept && !ready_)
+        if (std::exchange(followUp_, false))
             start(false);
         schedule();
     }
@@ -366,6 +378,7 @@ PrinterSearch::Ready PrinterSearch::forDialog()
         // thread would be refused again, as CUPS keeps the answer on this thread's
         // connection, so this one counts as the search Print starts.
         lastStart_ = backend_.now();
+        followRunning();
         schedule();
         searchHere();
         if (!list_) {
@@ -375,10 +388,12 @@ PrinterSearch::Ready PrinterSearch::forDialog()
         auto prepared = printerForList();
         return {*list_, std::move(prepared.printer), prepared.details};
     }
-    const bool running = job_ != nullptr;
-    start(false);
-    if (running)
+    if (job_) {
+        followRunning();
         lastStart_ = backend_.now();
+    } else {
+        start(false);
+    }
     schedule();
     if (!list_) {
         // Building a QPrinter can show Qt's password dialog for the print server, whose
@@ -402,11 +417,16 @@ PrinterSearch::Ready PrinterSearch::forDialog()
             } else {
                 std::unique_lock<std::mutex> lock(job->mutex);
                 job->changed.wait(lock, [&job] { return job->list || job->done; });
+                // A list refused a password is asked for here, after this Print, so no
+                // search follows on another thread, which would be refused again.
+                const bool askHere = !job->list && job->passwordNeeded;
                 lock.unlock();
+                if (askHere)
+                    followUp_ = false;
                 take();
                 // Here Qt's password dialog can answer the print server. A search that
                 // could not ask the server is not repeated.
-                if (!list_ && passwordNeeded_)
+                if (askHere)
                     searchHere();
             }
         }

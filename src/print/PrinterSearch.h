@@ -57,9 +57,11 @@ struct PrinterList
 // for, as reading them makes the server create a temporary queue that asks the printer.
 // A QPrinter for a discovered printer is kept until a dialog takes it or the default
 // printer changes, if it prints on that printer, and its details are then not read
-// again; one for a printer with a permanent queue is built again by each search. When a
-// dialog takes a kept QPrinter while a search runs, another search follows that one and
-// prepares the next. A search refuses the print server's password requests, which only Qt's
+// again; one for a printer with a permanent queue is built again by each search. When
+// forDialog() comes while a search that has begun its listing runs, another search
+// follows that one, so a listing starts after every forDialog() and a QPrinter is
+// prepared for the next dialog. A search that has not begun lists afterwards anyway, and
+// then prepares a new QPrinter rather than keep the one forDialog() took. A search refuses the print server's password requests, which only Qt's
 // password dialog on the GUI thread can answer. When the latest search was refused a
 // password while it made its list, that list is dropped and forDialog() searches on the
 // GUI thread instead of starting one. Searches still run on their own, and the next one
@@ -124,7 +126,8 @@ public:
         QPrinterInfo details; // of the printer the QPrinter is on, when read with it
     };
     // What a Print dialog opens with, for the default printer the last search found.
-    // Starts a search unless one is running, and the interval starts again. Waits only
+    // Starts a search unless one is running, and the interval starts again. Another
+    // search follows a running one that has begun its listing. Waits only
     // while there is no list yet: builds the QPrinter here meanwhile on the printer
     // QPrinter chooses, with that printer's details, as Print did before searches ran
     // ahead, then waits for the search if it has begun, or else searches here itself. The QPrinter is for the default printer of the list it
@@ -150,6 +153,7 @@ private:
     void schedule();
     void setList(PrinterList list);
     void searchHere();
+    void followRunning();
     struct Prepared
     {
         std::unique_ptr<QPrinter> printer;
@@ -164,6 +168,7 @@ private:
     bool shown_ = false;
     bool pluginLoaded_ = false;
     bool passwordNeeded_ = false; // the latest search was refused a password for its list
+    bool followUp_ = false; // another search starts when the running one ends
     std::optional<qint64> lastStart_;
     std::optional<qint64> firstSearchAt_;
     std::optional<PrinterList> list_;

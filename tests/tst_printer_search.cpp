@@ -55,6 +55,7 @@ struct FakeSystem
     std::mutex mutex;
     std::condition_variable changed;
     PrinterList found;       // what the next search finds
+    QList<PrinterList> next; // what the next searches find in turn, before found
     bool unreachable = false; // searches cannot ask the print server and find no list
     bool hold = false;       // searches wait for release()
     bool holdPrinters = false; // QPrinters built on a search's thread wait for releasePrinters()
@@ -129,6 +130,8 @@ struct FakeSystem
             ++fake->finished;
             if (fake->unreachable)
                 return std::nullopt;
+            if (!fake->next.isEmpty())
+                return fake->next.takeFirst();
             return fake->found;
         };
         backend.details = [fake, gui](const QString &) {
@@ -233,6 +236,7 @@ private slots:
     void intervalSearchesRebuildTheQPrinterForAQueue();
     void intervalSearchesRebuildAQPrinterNotOnItsPrinter();
     void takingAKeptQPrinterDuringASearchPreparesTheNext();
+    void printDuringAListingIsFollowedByOneSearch();
     void firstSearchWaitsForItsDelay();
     void printSearchesHereWhenTheSearchNeverBegins();
     void unnamedPrintersAreLeftOut();
@@ -490,8 +494,10 @@ void TstPrinterSearch::printWithoutAListOpensWhileTheServerIsUnreachable()
     QCOMPARE(ready.printer->docName(), QStringLiteral("gui:"));
     QCOMPARE(fake->guiSearches, 0);
     QVERIFY(!search.list());
+    // The search Print came during is followed by one more, on the search's thread.
     QTRY_VERIFY(!search.searching());
-    QCOMPARE(fake->started(), 1);
+    QCOMPARE(fake->started(), 2);
+    QCOMPARE(fake->guiSearches, 0);
 }
 
 void TstPrinterSearch::preparedPrinterFollowsTheListDefault()
@@ -725,6 +731,50 @@ void TstPrinterSearch::takingAKeptQPrinterDuringASearchPreparesTheNext()
     ready = search.forDialog();
     QCOMPARE(ready.printer->docName(), QStringLiteral("worker:Office"));
     QVERIFY(finishSearch(*fake, search));
+}
+
+// A search that had begun its listing when Print came may miss a printer added just
+// before, so exactly one more search follows it, however often Print came, and the
+// interval counts from that one. A search that had not begun lists afterwards anyway.
+void TstPrinterSearch::printDuringAListingIsFollowedByOneSearch()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    fake->found = printerList({"Office"}, "Office");
+    PrinterSearch search(FakeSystem::backend(fake));
+    QSignalSpy found(&search, &PrinterSearch::found);
+    search.setShown(true);
+    QTRY_VERIFY(!search.searching());
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->hold = true;
+        fake->next = {printerList({"Office"}, "Office"),
+                      printerList({"Office", "Home"}, "Office")};
+    }
+    fake->now = PrinterSearch::kIntervalMs;
+    search.checkDue();
+    QVERIFY(fake->waitForSearches(2));
+    search.forDialog();
+    search.forDialog();
+    QCOMPARE(fake->started(), 2);
+
+    fake->now = PrinterSearch::kIntervalMs + 10;
+    QVERIFY(finishSearch(*fake, search));
+    QTRY_COMPARE(found.size(), 3);
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->started(), 3);
+    QCOMPARE(names(found.last().first().value<PrinterList>()), (QStringList{"Office", "Home"}));
+    QCOMPARE(search.dueAt(), 2 * PrinterSearch::kIntervalMs + 10);
+
+    // Print before a search's thread began.
+    fake->run = nullptr;
+    fake->now = 2 * PrinterSearch::kIntervalMs + 10;
+    search.checkDue();
+    QVERIFY(search.searching());
+    search.forDialog();
+    fake->run = background::startUnawaited;
+    std::exchange(fake->parked, nullptr)();
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->started(), 4);
 }
 
 void TstPrinterSearch::firstSearchWaitsForItsDelay()
