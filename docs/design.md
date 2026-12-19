@@ -1916,6 +1916,8 @@ again until the selection changes, saved choices are restored or a search delive
 list. Meanwhile the preview stays on the QPrinter's previous printer or on PDF output.
 Print and the system dialogue button ask once more before they treat the printer as
 gone, as it may be back, which matters most on Windows, where no search delivers lists.
+Print applies the dialog's options after that switch, as Qt maps some of them to the
+new printer.
 
 The GUI thread can still ask the print server in these places, and a server that does
 not answer then holds the dialog: when a printer is chosen, as Qt looks it up to switch

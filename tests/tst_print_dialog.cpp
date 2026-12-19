@@ -963,7 +963,7 @@ void TstPrintDialog::nativePaperSwitchAndPdfFallback()
             if (name == QStringLiteral("Letter"))
                 return PrintDialog::PaperCapabilities{{QPageSize(QPageSize::Letter)}, false, {}, {}};
             return PrintDialog::PaperCapabilities{};
-        });
+        }, std::nullopt, onAnyPrinter);
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
     auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
@@ -2229,10 +2229,18 @@ void TstPrintDialog::printerQtCannotSwitchToIsAskedAboutOnce()
     PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                        "coloured", nullptr, onePaperEach(), listOf({"Office", "Home"}, "Office"),
                        [&on](const QPrinter &, const QString &name) { return on == name; },
-                       [&](QPrinter &, const QString &name) {
-                           ++switches[name];
-                           if (name == QStringLiteral("Office") || homeBack)
+                       [&](QPrinter &switched, const QString &name) {
+                           // Qt asks the print server only for a printer the QPrinter is
+                           // not on.
+                           if (on != name)
+                               ++switches[name];
+                           if (name == QStringLiteral("Office") || homeBack) {
+                               // A printer's own settings replace some of those made for
+                               // the previous one, as Qt maps duplex and paper to it.
+                               if (on != name)
+                                   switched.setCopyCount(1);
                                on = name;
+                           }
                        });
     auto *printers = dialog.findChild<QComboBox *>("printPrinter");
     auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
@@ -2283,6 +2291,9 @@ void TstPrintDialog::printerQtCannotSwitchToIsAskedAboutOnce()
     print->click();
     QCOMPARE(switches.value(QStringLiteral("Home")), 6);
     QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    // The options shown apply to Home, set after the switch.
+    QCOMPARE(copies->value(), 3);
+    QCOMPARE(printer.copyCount(), 3);
 }
 
 // A double-click on Print, or Enter twice, must not print on the replacement before

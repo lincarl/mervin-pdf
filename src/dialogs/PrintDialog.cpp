@@ -1527,12 +1527,7 @@ void PrintDialog::accept()
     committing_ = true;
     bool accepted = false;
     const auto finish = qScopeGuard([this, &accepted] { finishCommitting(accepted); });
-    // Flush pending edits before opening the file picker or handing off to the printer.
-    if (!refreshPreview()) {
-        if (customRadio_->isChecked())
-            customEdit_->setFocus();
-        return;
-    }
+    // The options apply to the printer the QPrinter is on, so it switches first.
     if (!printToFile_->isChecked()) {
         QString gone;
         useSelectedPrinter(&gone);
@@ -1540,6 +1535,12 @@ void PrintDialog::accept()
             showPrinterGone(gone);
             return;
         }
+    }
+    // Flush pending edits before opening the file picker or handing off to the printer.
+    if (!refreshPreview()) {
+        if (customRadio_->isChecked())
+            customEdit_->setFocus();
+        return;
     }
     if (printToFile_->isChecked()) {
         QString directory = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
