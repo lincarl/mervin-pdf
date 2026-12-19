@@ -803,8 +803,9 @@ void PrintDialog::showOpenedWithPrinters(const std::optional<mervin::printing::P
         refreshPreview();
 }
 
-// A list can bring a printer's details. Paper sizes read from older details are read
-// again, and the selected printer's paper list changes only when they differ. The
+// A list can bring a printer's details. Paper sizes and default paper sizes read from
+// older details are read again, and the selected printer's paper list changes only when
+// they differ. The
 // selected printer keeps its details when the list lacks them, and another printer has
 // them read again when it is chosen.
 void PrintDialog::refreshCapabilities(const mervin::printing::Printers &printers)
@@ -817,10 +818,10 @@ void PrintDialog::refreshCapabilities(const mervin::printing::Printers &printers
             printers_.remove(found.name);
         if (!found.info && found.name == selected)
             continue;
+        if (const int index = printerCombo_->findData(found.name); index >= 0)
+            printerCombo_->setItemData(index, QVariant(), kDefaultPaperSizeRole);
         if (found.name != selected) {
             paperCapabilities_.remove(found.name);
-            if (const int index = printerCombo_->findData(found.name); index >= 0)
-                printerCombo_->setItemData(index, QVariant(), kDefaultPaperSizeRole);
             continue;
         }
         const auto cached = paperCapabilities_.constFind(found.name);
