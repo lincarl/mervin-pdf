@@ -92,9 +92,9 @@ QJsonObject resumeJson(const ViewerWidget::ResumeState &state)
             {"zoom", state.view.zoomMode}, {"rotation", state.view.rotation},
             {"x", state.view.offsetX}, {"y", state.view.offsetY},
             {"single", state.layout.scroll == ViewLayout::Scroll::Single},
-            {"spread", state.layout.spread}, {"query", state.query},
-            {"case", state.caseSensitive}, {"whole", state.wholeWord},
-            {"match", state.currentMatch}, {"tool", static_cast<int>(state.tool)},
+            {"spread", state.layout.spread}, {"query", state.find.query},
+            {"case", state.find.caseSensitive}, {"whole", state.find.wholeWord},
+            {"match", state.find.currentMatch}, {"tool", static_cast<int>(state.tool)},
             {"measure", state.measureEnabled}, {"comment", state.commentEnabled},
             {"kind", static_cast<int>(state.measureKind)},
             {"unit", static_cast<int>(state.measureUnit)},
@@ -167,10 +167,10 @@ ViewerWidget::ResumeState readResumeJson(const QJsonObject &json)
     state.layout.scroll = json.value("single").toBool() ? ViewLayout::Scroll::Single
                                                        : ViewLayout::Scroll::Continuous;
     state.layout.spread = json.value("spread").toBool();
-    state.query = json.value("query").toString();
-    state.caseSensitive = json.value("case").toBool();
-    state.wholeWord = json.value("whole").toBool();
-    state.currentMatch = json.value("match").toInt(-1);
+    state.find.query = json.value("query").toString();
+    state.find.caseSensitive = json.value("case").toBool();
+    state.find.wholeWord = json.value("whole").toBool();
+    state.find.currentMatch = json.value("match").toInt(-1);
     state.tool = static_cast<ViewerWidget::ToolMode>(std::clamp(json.value("tool").toInt(), 0, 6));
     state.measureEnabled = json.value("measure").toBool();
     state.commentEnabled = json.value("comment").toBool();
@@ -830,12 +830,18 @@ bool TabPage::open(const QString &path, const QString &password, QString *error,
         return false;
     }
     // Opening another document in this tab keeps an open find card
-    // searching for the same query, without moving the view.
+    // searching for its query, without moving the view.
     const ViewerWidget::ResumeState before = saved_->viewer;
     installDocument(result);
-    if (findCard_->isOpen() && !before.query.isEmpty())
-        viewer_->restoreFind(before.query, before.caseSensitive, before.wholeWord,
-                             before.currentMatch);
+    if (findCard_->isOpen()) {
+        findCard_->discardPending();
+        const ViewerWidget::FindResume card{findCard_->query(), findCard_->caseSensitive(),
+                                            findCard_->wholeWord(), -1, std::nullopt};
+        const bool same = card.query == before.find.query
+            && card.caseSensitive == before.find.caseSensitive && card.wholeWord == before.find.wholeWord;
+        viewer_->restoreFind({card.query, card.caseSensitive, card.wholeWord,
+                              same ? before.find.currentMatch : -1, std::nullopt});
+    }
     // Copy before setPath/clearRecovery, since callers may pass tab-owned strings.
     const QString verifiedPassword = password;
     setPath(path);
@@ -851,12 +857,33 @@ bool TabPage::open(const QString &path, const QString &password, QString *error,
 
 void TabPage::restoreViewer()
 {
-    viewer_->restoreResumeState(saved_->viewer);
-    // A search stays only while the find card is open. One restored behind a
-    // closed card (from a recovery checkpoint, say) would leave highlights that
-    // nothing on screen explains.
-    if (!findCard_->isOpen() && !viewer_->findQuery().isEmpty())
-        viewer_->clearFind();
+    ViewerWidget::ResumeState state = saved_->viewer;
+    findCard_->discardPending();
+    if (!findCard_->isOpen()) {
+        state.find = {};
+    } else if (findCard_->query() != state.find.query
+               || findCard_->caseSensitive() != state.find.caseSensitive
+               || findCard_->wholeWord() != state.find.wholeWord) {
+        state.find = {findCard_->query(), findCard_->caseSensitive(), findCard_->wholeWord(), -1,
+                      ViewerWidget::FindTarget{ViewerWidget::FindTarget::Kind::Nearest}};
+    }
+    viewer_->restoreResumeState(state);
+}
+
+void TabPage::alignFindWithCard()
+{
+    findCard_->discardPending();
+    if (!findCard_->isOpen()) {
+        if (!viewer_->findQuery().isEmpty())
+            viewer_->clearFind();
+        return;
+    }
+    const QString query = findCard_->query();
+    const bool caseSensitive = findCard_->caseSensitive();
+    const bool wholeWord = findCard_->wholeWord();
+    if (query != viewer_->findQuery() || caseSensitive != viewer_->findCaseSensitive()
+        || wholeWord != viewer_->findWholeWord())
+        viewer_->startFind(query, caseSensitive, wholeWord);
 }
 
 
@@ -1959,6 +1986,8 @@ void TabPage::saveCheckpoint(const std::shared_ptr<Job> &job)
         return;
     // No document or disk lock is held. This transfer never waits for a worker.
     saved_->viewer = save->viewer;
+    // The find card may have asked for a newer search since the Save began.
+    saved_->viewer.find = viewer_->captureFind();
     saved_->restoreTools = true;
     recoveryPath_ = save->copy;
     recoveryManifest_ = save->manifest;
@@ -2113,6 +2142,7 @@ void TabPage::endOperation()
     still_->setPicture({});
     if (doc_) {
         viewer_->show();
+        alignFindWithCard();
         viewer_->resumeAfterOperation();
     } else {
         showPlaceholder(tr("Document is unloaded."), PlaceholderButton::Retry);

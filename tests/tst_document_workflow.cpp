@@ -45,6 +45,7 @@
 #include <QStyleOptionToolButton>
 #include <QSignalSpy>
 #include <QSignalBlocker>
+#include <QScrollBar>
 #include <QSemaphore>
 #include <QTabBar>
 #include <QTabWidget>
@@ -81,6 +82,85 @@ public:
 private:
     std::shared_ptr<QSemaphore> queued_ = std::make_shared<QSemaphore>();
 };
+
+// The viewer's editor of the form field showing `value`, once it has one.
+QLineEdit *fieldEditor(ViewerWidget &viewer, const QString &value)
+{
+    QLineEdit *field = nullptr;
+    const bool shown = QTest::qWaitFor([&] {
+        for (auto *line : viewer.viewport()->findChildren<QLineEdit *>(Qt::FindDirectChildrenOnly)) {
+            if (line->text() == value)
+                field = line;
+        }
+        return field != nullptr;
+    }, 5000);
+    return shown ? field : nullptr;
+}
+
+// Writes a one-page PDF (300 x 300 points unless `mediaBox` says otherwise) with Helvetica as /F1, the page content
+// `content`, the annotations `annots` written into the page's /Annots array, and the form
+// fields `fields`. `objects` follow as objects 6 on, such as widgets and appearance streams.
+bool writeFormPdf(const QString &path, const QByteArray &content, const QByteArray &annots,
+                  const QByteArray &fields, const QList<QByteArray> &objects,
+                  const QByteArray &mediaBox = "[0 0 300 300]")
+{
+    const auto stream = [](const QByteArray &dictionary, const QByteArray &data) {
+        return "<< " + dictionary + " /Length " + QByteArray::number(data.size()) + " >>\nstream\n"
+               + data + "\nendstream";
+    };
+    QList<QByteArray> bodies;
+    bodies << "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [" + fields + "] /DA (/F1 12 Tf 0 g) "
+              "/DR << /Font << /F1 3 0 R >> >> >> >>";
+    bodies << "<< /Type /Pages /Kids [4 0 R] /Count 1 >>";
+    bodies << "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+    bodies << "<< /Type /Page /Parent 2 0 R /MediaBox " + mediaBox + " /Resources << /Font << /F1 3 0 R >> >> "
+              "/Contents 5 0 R /Annots [" + annots + "] >>";
+    bodies << stream("", content);
+    bodies += objects;
+    QByteArray pdf = "%PDF-1.7\n";
+    QList<qsizetype> offsets;
+    for (int i = 0; i < bodies.size(); ++i) {
+        offsets << pdf.size();
+        pdf += QByteArray::number(i + 1) + " 0 obj\n" + bodies[i] + "\nendobj\n";
+    }
+    const qsizetype xref = pdf.size();
+    pdf += "xref\n0 " + QByteArray::number(bodies.size() + 1) + "\n0000000000 65535 f \n";
+    for (const qsizetype offset : offsets)
+        pdf += QByteArray::number(offset).rightJustified(10, '0') + " 00000 n \n";
+    pdf += "trailer\n<< /Size " + QByteArray::number(bodies.size() + 1) + " /Root 1 0 R >>\nstartxref\n"
+           + QByteArray::number(xref) + "\n%%EOF\n";
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(pdf) == pdf.size();
+}
+
+// An appearance stream for a field `width` points wide that shows `text` at 2 points in.
+QByteArray fieldAppearance(const QByteArray &text, int width)
+{
+    const QByteArray data = "/Tx BMC BT /F1 12 Tf 2 5 Td (" + text + ") Tj ET EMC";
+    return "<< /Type /XObject /Subtype /Form /BBox [0 0 " + QByteArray::number(width)
+           + " 20] /Resources << /Font << /F1 3 0 R >> >> /Length " + QByteArray::number(data.size())
+           + " >>\nstream\n" + data + "\nendstream";
+}
+
+// What the viewer paints itself, without its form editors.
+QImage ownPaint(ViewerWidget &viewer)
+{
+    QWidget *viewport = viewer.viewport();
+    const qreal ratio = viewport->devicePixelRatioF();
+    QImage image(viewport->size() * ratio, QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(ratio);
+    image.fill(Qt::black);
+    viewport->render(&image, QPoint(), QRegion(), QWidget::DrawWindowBackground);
+    return image;
+}
+
+// Steps with Next until match `number` (1-based) is current.
+bool goToMatch(ViewerWidget &viewer, int number)
+{
+    for (int step = 0; step < viewer.matchCount() && viewer.currentMatchNumber() != number; ++step)
+        viewer.findNext();
+    return viewer.currentMatchNumber() == number;
+}
 
 // Loads what the app saved, once its background writes are done.
 bool loadSaved(SessionStore &store)
@@ -2274,6 +2354,8 @@ private slots:
                 queued->release();
                 return;
             }
+            if (phase != DocumentSearch::testing::Phase::Started)
+                return;
             started->append(query);
             if (query == QLatin1String("held")) {
                 entered->release();
@@ -2332,6 +2414,794 @@ private slots:
         viewer.setDocument(replacement.get());
         viewer.startFind("STANDARD", false, false);
         QTRY_COMPARE(viewer.matchCount(), replacement->pageCount());
+        viewer.setDocument(nullptr);
+    }
+
+    // Find sees a form field's new value once the edit is in the document, both in the
+    // search left open and in a new one.
+    void findSeesEditedFormValue()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 700);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setZoomMode(ViewerWidget::ZoomMode::FitPage);
+        viewer.setFormMode(true);
+        viewer.startFind(QStringLiteral("value-0"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        QTRY_VERIFY(viewer.viewport()->findChild<QLineEdit *>(Qt::FindDirectChildrenOnly));
+        auto *editor = viewer.viewport()->findChild<QLineEdit *>(Qt::FindDirectChildrenOnly);
+        QCOMPARE(editor->text(), QStringLiteral("value-0"));
+        editor->setText(QStringLiteral("Cedar"));
+        viewer.commitActiveFormEditor();
+        QTRY_COMPARE(viewer.matchCount(), 0);
+        viewer.startFind(QStringLiteral("Cedar"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        viewer.setDocument(nullptr);
+    }
+
+    void findKeepsItsPlaceAfterAnEdit_data()
+    {
+        QTest::addColumn<bool>("forward");
+        QTest::newRow("next") << true;
+        QTest::newRow("previous") << false;
+    }
+
+    // Each page of the form has one field, "value-0" to "value-3". Editing the current
+    // match away leaves none current, and Next or Previous goes on from its place.
+    // Editing another match keeps the current one.
+    void findKeepsItsPlaceAfterAnEdit()
+    {
+        QFETCH(bool, forward);
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(0.25);
+        viewer.setFormMode(true);
+        const auto edit = [&viewer](const QString &value) {
+            QLineEdit *field = fieldEditor(viewer, value);
+            if (field) {
+                field->setText(QStringLiteral("Done"));
+                viewer.commitActiveFormEditor();
+            }
+            return field != nullptr;
+        };
+        viewer.startFind(QStringLiteral("value"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 4);
+        QVERIFY(goToMatch(viewer, 2));
+
+        QVERIFY(edit(QStringLiteral("value-1")));
+        QTRY_COMPARE(viewer.matchCount(), 3);
+        QCOMPARE(viewer.currentMatchNumber(), 0);
+        if (forward)
+            viewer.findNext();
+        else
+            viewer.findPrev();
+        QCOMPARE(viewer.currentMatchNumber(), forward ? 2 : 1); // value-2 or value-0
+
+        QVERIFY(edit(QStringLiteral("value-0")));
+        QTRY_COMPARE(viewer.matchCount(), 2);
+        QCOMPARE(viewer.currentMatchNumber(), forward ? 1 : 0); // value-2 kept, or none
+        viewer.findNext();
+        QCOMPARE(viewer.currentMatchNumber(), forward ? 2 : 1); // value-3, or value-2
+        viewer.setDocument(nullptr);
+    }
+
+    // Editing the current match away and then typing it back without a step in between
+    // makes the match at that place current again.
+    void findMakesAMatchBackAtItsPlaceCurrent()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(0.25);
+        viewer.setFormMode(true);
+        viewer.startFind(QStringLiteral("value"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 4);
+        QVERIFY(goToMatch(viewer, 2));
+        QLineEdit *field = fieldEditor(viewer, QStringLiteral("value-1"));
+        QVERIFY(field);
+        field->setText(QStringLiteral("Done"));
+        viewer.commitActiveFormEditor();
+        QTRY_COMPARE(viewer.matchCount(), 3);
+        QCOMPARE(viewer.currentMatchNumber(), 0);
+        field->setText(QStringLiteral("value-1"));
+        viewer.commitActiveFormEditor();
+        QTRY_COMPARE(viewer.matchCount(), 4);
+        QCOMPARE(viewer.currentMatchNumber(), 2);
+        viewer.setDocument(nullptr);
+    }
+
+    // An edit that ends while a new search still waits for its matches does not take
+    // that search's place: it still goes to the first match from the current page on.
+    void findStillGoesToTheNearestMatchAfterAnEditDuringIt()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 700);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setZoomMode(ViewerWidget::ZoomMode::FitPage);
+        viewer.setFormMode(true);
+        viewer.goToPage(1);
+        QLineEdit *field = fieldEditor(viewer, QStringLiteral("value-1"));
+        QVERIFY(field);
+        QCOMPARE(viewer.currentPage(), 1);
+        field->setText(QStringLiteral("Done"));
+
+        auto entered = std::make_shared<QSemaphore>();
+        auto release = std::make_shared<QSemaphore>();
+        auto held = std::make_shared<std::atomic<bool>>(false);
+        DocumentSearch::testing::observe([entered, release, held](auto phase, const QString &) {
+            if (phase == DocumentSearch::testing::Phase::Started && !held->exchange(true)) {
+                entered->release();
+                release->tryAcquire(1, 10000);
+            }
+        });
+        const auto reset = qScopeGuard([release] {
+            release->release();
+            DocumentSearch::testing::observe({});
+        });
+        viewer.startFind(QStringLiteral("value"), false, false);
+        QVERIFY(entered->tryAcquire(1, 5000));
+        QSignalSpy edits(&viewer, &ViewerWidget::formEditsChanged);
+        viewer.commitActiveFormEditor();
+        QTRY_COMPARE(edits.size(), 2); // accepted, then in the document
+        release->release();
+        QTRY_COMPARE(viewer.matchCount(), 3);
+        QCOMPARE(viewer.currentMatchNumber(), 2); // value-2 on page 2
+        QTRY_COMPARE(viewer.currentPage(), 2);
+        viewer.setDocument(nullptr);
+    }
+
+    // An edit that ends while the tab runs an operation starts no search, since the
+    // paused viewer must not read the document. The search runs once the operation
+    // ends, keeping its place.
+    void findWaitsForTheOperationAfterAnEdit()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        QWidget card(viewer.viewport());
+        viewer.setFindCard(&card);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(0.25);
+        viewer.setFormMode(true);
+        viewer.startFind(QStringLiteral("value"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 4);
+        QVERIFY(goToMatch(viewer, 2));
+        QLineEdit *field = fieldEditor(viewer, QStringLiteral("value-1"));
+        QVERIFY(field);
+        field->setText(QStringLiteral("Done"));
+
+        auto started = std::make_shared<std::atomic<int>>(0);
+        DocumentSearch::testing::observe([started](auto phase, const QString &) {
+            if (phase == DocumentSearch::testing::Phase::Started)
+                ++*started;
+        });
+        const auto reset = qScopeGuard([] { DocumentSearch::testing::observe({}); });
+        QSignalSpy edits(&viewer, &ViewerWidget::formEditsChanged);
+        viewer.commitActiveFormEditor(); // as TabPage::startOperation does
+        viewer.pauseForOperation();
+        QTRY_COMPARE(edits.size(), 2); // accepted, then in the document
+        // A search started by the edit would report within this time.
+        QVERIFY(!QTest::qWaitFor([&] { return started->load() > 0; }, 500));
+        QCOMPARE(viewer.matchCount(), 4);
+
+        viewer.resumeAfterOperation();
+        QTRY_COMPARE(viewer.matchCount(), 3);
+        QCOMPARE(viewer.currentMatchNumber(), 0);
+        QCOMPARE(started->load(), 1);
+        viewer.findNext();
+        QCOMPARE(viewer.currentMatchNumber(), 2); // value-2
+        viewer.setDocument(nullptr);
+    }
+
+    // An operation that stops the search an edit started has it run again afterwards,
+    // although the matches from before the edit are still there.
+    void findRunsAgainWhenAnOperationStopsItsRerun()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        QWidget card(viewer.viewport());
+        viewer.setFindCard(&card);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(0.25);
+        viewer.setFormMode(true);
+        viewer.startFind(QStringLiteral("value"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 4);
+        QVERIFY(goToMatch(viewer, 2));
+        QLineEdit *field = fieldEditor(viewer, QStringLiteral("value-1"));
+        QVERIFY(field);
+        field->setText(QStringLiteral("Done"));
+
+        auto entered = std::make_shared<QSemaphore>();
+        auto release = std::make_shared<QSemaphore>();
+        auto held = std::make_shared<std::atomic<bool>>(false);
+        DocumentSearch::testing::observe([entered, release, held](auto phase, const QString &) {
+            if (phase == DocumentSearch::testing::Phase::Started && !held->exchange(true)) {
+                entered->release();
+                release->tryAcquire(1, 10000);
+            }
+        });
+        const auto reset = qScopeGuard([release] {
+            release->release();
+            DocumentSearch::testing::observe({});
+        });
+        viewer.commitActiveFormEditor();
+        QTRY_VERIFY(entered->available() > 0); // the edit ended and its search started
+        viewer.pauseForOperation();
+        release->release();
+        viewer.resumeAfterOperation();
+        QTRY_COMPARE(viewer.matchCount(), 3);
+        QCOMPARE(viewer.currentMatchNumber(), 0);
+        viewer.findPrev();
+        QCOMPARE(viewer.currentMatchNumber(), 1); // value-0
+        viewer.setDocument(nullptr);
+    }
+
+    void findKeepsAStepMadeWhileAnEditIsSearched_data()
+    {
+        QTest::addColumn<QString>("edited");
+        QTest::addColumn<int>("number");
+        QTest::addColumn<int>("next");
+        QTest::newRow("step to a match the edit keeps") << QStringLiteral("value-0") << 2 << 3;
+        QTest::newRow("step to a match the edit removed") << QStringLiteral("value-2") << 0 << 3;
+    }
+
+    // Next while an edit's search runs is not undone when the results arrive: the match
+    // stepped to stays current, or, when the edit removed it, Next goes on from there.
+    void findKeepsAStepMadeWhileAnEditIsSearched()
+    {
+        QFETCH(QString, edited);
+        QFETCH(int, number);
+        QFETCH(int, next);
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(0.25);
+        viewer.setFormMode(true);
+        viewer.startFind(QStringLiteral("value"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 4);
+        QVERIFY(goToMatch(viewer, 2)); // value-1
+        QLineEdit *field = fieldEditor(viewer, edited);
+        QVERIFY(field);
+        field->setText(QStringLiteral("Done"));
+
+        auto entered = std::make_shared<QSemaphore>();
+        auto release = std::make_shared<QSemaphore>();
+        auto held = std::make_shared<std::atomic<bool>>(false);
+        DocumentSearch::testing::observe([entered, release, held](auto phase, const QString &) {
+            if (phase == DocumentSearch::testing::Phase::Started && !held->exchange(true)) {
+                entered->release();
+                release->tryAcquire(1, 10000);
+            }
+        });
+        const auto reset = qScopeGuard([release] {
+            release->release();
+            DocumentSearch::testing::observe({});
+        });
+        viewer.commitActiveFormEditor();
+        QTRY_VERIFY(entered->available() > 0); // the edit ended and its search started
+        viewer.findNext();
+        QCOMPARE(viewer.currentMatchNumber(), 3); // value-2, among the matches from before the edit
+        release->release();
+        QTRY_COMPARE(viewer.matchCount(), 3);
+        QCOMPARE(viewer.currentMatchNumber(), number);
+        viewer.findNext();
+        QCOMPARE(viewer.currentMatchNumber(), next); // value-3
+        viewer.setDocument(nullptr);
+    }
+
+    // While the tab runs an operation, a new query or a restore only records what to
+    // search. The viewer searches once afterwards, for the newest query.
+    void findRequestsWaitForTheOperation()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.startFind(QStringLiteral("value"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 4);
+
+        auto started = std::make_shared<std::atomic<int>>(0);
+        DocumentSearch::testing::observe([started](auto phase, const QString &) {
+            if (phase == DocumentSearch::testing::Phase::Started)
+                ++*started;
+        });
+        const auto reset = qScopeGuard([] { DocumentSearch::testing::observe({}); });
+        viewer.pauseForOperation();
+        viewer.startFind(QStringLiteral("value-1"), false, false);
+        viewer.restoreFind({QStringLiteral("value-2"), false, false, 0, std::nullopt});
+        // A search started by either would report within this time.
+        QVERIFY(!QTest::qWaitFor([&] { return started->load() > 0; }, 500));
+
+        viewer.resumeAfterOperation();
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        QCOMPARE(viewer.findQuery(), QStringLiteral("value-2"));
+        QCOMPARE(viewer.currentMatchNumber(), 1);
+        QCOMPARE(started->load(), 1);
+        viewer.setDocument(nullptr);
+    }
+
+    // In Fill Forms mode the opaque editors cover the page's highlights, so the editor of
+    // a field holding a match is tinted, the current match's in its own colour. The tint
+    // follows Next, keeps the focused editor's typing, cursor and selection, goes with an
+    // edit that removes the match and with clearing, and reaches editors made later.
+    void formEditorsShowFindMatches()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&viewer));
+        viewer.setScale(0.25);
+        viewer.setFormMode(true);
+        const auto tint = [](QWidget *editor) { return editor->property("mervinFindMatch").toByteArray(); };
+        const auto editors = [&viewer] {
+            QList<QLineEdit *> found;
+            for (int field = 0; field < 4; ++field)
+                found << fieldEditor(viewer, QStringLiteral("value-%1").arg(field));
+            return found;
+        };
+        // The editor's own surface, away from its text.
+        const auto surface = [](QWidget *editor) {
+            const QImage image = editor->grab().toImage();
+            return image.pixelColor(image.width() - 4, image.height() / 2);
+        };
+        const auto near = [](const QColor &a, const QColor &b) {
+            return std::abs(a.red() - b.red()) <= 3 && std::abs(a.green() - b.green()) <= 3
+                && std::abs(a.blue() - b.blue()) <= 3;
+        };
+        viewer.startFind(QStringLiteral("value"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 4);
+        QVERIFY(goToMatch(viewer, 2)); // value-1
+        QList<QLineEdit *> fields = editors();
+        QVERIFY(!fields.contains(nullptr));
+        QTRY_COMPARE(tint(fields[1]), QByteArray("current"));
+        QCOMPARE(tint(fields[0]), QByteArray("match"));
+        QCOMPARE(tint(fields[3]), QByteArray("match"));
+        QVERIFY(near(surface(fields[1]), QColor(0xf0, 0xb3, 0x69)));
+        QVERIFY(near(surface(fields[0]), QColor(0xe9, 0xe8, 0x9e)));
+
+        viewer.findNext(); // value-2
+        QCOMPARE(tint(fields[2]), QByteArray("current"));
+        QCOMPARE(tint(fields[1]), QByteArray("match"));
+
+        QLineEdit *typing = fields[3];
+        typing->setFocus();
+        QTRY_VERIFY(typing->hasFocus());
+        typing->setText(QStringLiteral("value-3 and more"));
+        typing->setSelection(0, 5);
+        viewer.findNext(); // value-3, whose committed text still matches
+        QCOMPARE(tint(typing), QByteArray("current"));
+        QVERIFY(typing->hasFocus());
+        QCOMPARE(typing->text(), QStringLiteral("value-3 and more"));
+        QCOMPARE(typing->selectedText(), QStringLiteral("value"));
+        typing->setText(QStringLiteral("value-3"));
+
+        fields[0]->setText(QStringLiteral("Done"));
+        viewer.commitActiveFormEditor();
+        QTRY_COMPARE(viewer.matchCount(), 3);
+        QTRY_COMPARE(tint(fields[0]), QByteArray());
+        QCOMPARE(tint(fields[3]), QByteArray("current"));
+
+        viewer.setFormMode(false);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        viewer.setFormMode(true);
+        QLineEdit *later = fieldEditor(viewer, QStringLiteral("value-3"));
+        QVERIFY(later);
+        QTRY_COMPARE(tint(later), QByteArray("current"));
+        QLineEdit *other = fieldEditor(viewer, QStringLiteral("value-1"));
+        QVERIFY(other);
+        QCOMPARE(tint(other), QByteArray("match"));
+
+        viewer.clearFind();
+        QCOMPARE(tint(later), QByteArray());
+        QCOMPARE(tint(other), QByteArray());
+        viewer.setDocument(nullptr);
+    }
+
+    // Text longer than its field keeps its unclipped place in the page text, so a match
+    // near its end lies outside the field. It still tints that field's editor and no other,
+    // and the page paints no highlight for it outside the field.
+    void formEditorTintFollowsTheFieldNotTheTextsExtent()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(1.0);
+        viewer.setFormMode(true);
+        QLineEdit *field = fieldEditor(viewer, QStringLiteral("value-0"));
+        QVERIFY(field);
+        QSignalSpy edits(&viewer, &ViewerWidget::formEditsChanged);
+        field->setText(QString(30, QLatin1Char('W')) + QStringLiteral(" Cedar"));
+        viewer.commitActiveFormEditor();
+        QTRY_COMPARE(edits.size(), 2); // accepted, then in the document
+        viewer.startFind(QStringLiteral("Cedar"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        QTRY_COMPARE(field->property("mervinFindMatch").toByteArray(), QByteArray("current"));
+        const auto editors = viewer.viewport()->findChildren<QWidget *>(Qt::FindDirectChildrenOnly);
+        for (QWidget *editor : editors) {
+            if (editor != field && editor->property("mervinFindMatch").isValid())
+                QCOMPARE(editor->property("mervinFindMatch").toByteArray(), QByteArray());
+        }
+        // The current-match highlight over white paper, (255, 187, 105), nowhere on the page.
+        const QImage image = viewer.viewport()->grab().toImage();
+        const qreal ratio = image.devicePixelRatio();
+        int highlighted = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor c = image.pixelColor(x, y);
+                if (std::abs(c.red() - 255) <= 4 && std::abs(c.green() - 187) <= 6
+                    && std::abs(c.blue() - 105) <= 6)
+                    ++highlighted;
+            }
+        }
+        QVERIFY2(highlighted == 0, qPrintable(QStringLiteral("%1 highlight pixels at ratio %2")
+                                                  .arg(highlighted).arg(ratio)));
+        viewer.setDocument(nullptr);
+    }
+
+    // A field whose widget is written into the page's annotation list has no object number
+    // of its own; a match in its text still tints its editor.
+    void formEditorTintFindsAWidgetWrittenInThePage()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("inline.pdf"));
+        QVERIFY(writeFormPdf(path, "BT /F1 12 Tf 20 260 Td (Printed) Tj ET",
+                             "<< /Type /Annot /Subtype /Widget /FT /Tx /T (inline) /V (Juniper) /F 4 "
+                             "/Rect [20 200 220 220] /AP << /N 6 0 R >> >> 7 0 R",
+                             "7 0 R",
+                             {fieldAppearance("Juniper", 200),
+                              "<< /Type /Annot /Subtype /Widget /FT /Tx /T (listed) /V (Other) /F 4 "
+                              "/Rect [20 150 220 170] /AP << /N 8 0 R >> >>",
+                              fieldAppearance("Other", 200)}));
+        RenderEngine engine;
+        auto doc = engine.openDocument(path);
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(1.0);
+        viewer.setFormMode(true);
+        QLineEdit *field = fieldEditor(viewer, QStringLiteral("Juniper"));
+        QVERIFY(field);
+        viewer.startFind(QStringLiteral("Juniper"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        QTRY_COMPARE(field->property("mervinFindMatch").toByteArray(), QByteArray("current"));
+        viewer.setDocument(nullptr);
+    }
+
+    // At 300% a field shows the start of a long value, and the match lies past the field's
+    // end in the unclipped text. Find and Next bring the field's editor, which shows the
+    // match by its tint, into view instead of where the clipped text would be.
+    void findBringsTheEditorOfAFieldMatchIntoView()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setZoomEaseMs(0);
+        viewer.setScale(1.0);
+        viewer.setFormMode(true);
+        QLineEdit *field = fieldEditor(viewer, QStringLiteral("value-0"));
+        QVERIFY(field);
+        QSignalSpy edits(&viewer, &ViewerWidget::formEditsChanged);
+        const QString value = QString(42, QLatin1Char('W')) + QStringLiteral(" Cedar");
+        field->setText(value);
+        viewer.commitActiveFormEditor();
+        QTRY_COMPARE(edits.size(), 2); // accepted, then in the document
+        viewer.setScale(3.0);
+        const auto inView = [&] {
+            QLineEdit *editor = fieldEditor(viewer, value);
+            return editor && editor->isVisible() && viewer.viewport()->rect().intersects(editor->geometry())
+                   && editor->property("mervinFindMatch").toByteArray() == QByteArray("current");
+        };
+        viewer.startFind(QStringLiteral("Cedar"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        QTRY_VERIFY(inView());
+        viewer.verticalScrollBar()->setValue(viewer.verticalScrollBar()->maximum());
+        viewer.horizontalScrollBar()->setValue(viewer.horizontalScrollBar()->maximum());
+        QTRY_VERIFY(!inView());
+        viewer.findNext();
+        QTRY_VERIFY(inView());
+        viewer.setDocument(nullptr);
+    }
+
+    // A field wider than the view holds a match at its start and one at its end. Find leaves
+    // the first, which is in view, where it is; Next and Previous move the view between them.
+    void findMovesBetweenMatchesInAFieldWiderThanTheView()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("wide.pdf"));
+        const QByteArray value = "Juniper" + QByteArray(130, '.') + "Juniper";
+        QVERIFY(writeFormPdf(path, "", "6 0 R", "6 0 R",
+                             {"<< /Type /Annot /Subtype /Widget /FT /Tx /T (wide) /V (" + value + ") /F 4 "
+                              "/Rect [20 200 560 220] /AP << /N 7 0 R >> >>",
+                              fieldAppearance(value, 540)},
+                             "[0 0 612 300]"));
+        RenderEngine engine;
+        auto doc = engine.openDocument(path);
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 700);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setZoomEaseMs(0);
+        viewer.setScale(2.0);
+        viewer.setFormMode(true);
+        QLineEdit *field = fieldEditor(viewer, QString::fromLatin1(value));
+        QVERIFY(field);
+        QVERIFY(field->width() > viewer.viewport()->width());
+        QScrollBar *bar = viewer.horizontalScrollBar();
+        bar->setValue(0);
+        viewer.startFind(QStringLiteral("Juniper"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 2);
+        QTRY_COMPARE(viewer.currentMatchNumber(), 1);
+        QCOMPARE(bar->value(), 0);
+        viewer.findNext();
+        QCOMPARE(viewer.currentMatchNumber(), 2);
+        QVERIFY2(bar->value() > 0, qPrintable(QString::number(bar->value())));
+        viewer.findPrev();
+        QCOMPARE(viewer.currentMatchNumber(), 1);
+        QCOMPARE(bar->value(), 0);
+        viewer.setDocument(nullptr);
+    }
+
+    // A long value runs past its field, which lies far from the page's top-left corner, and
+    // its match lies past the field's end. Find brings the field's editor into view.
+    void findBringsAFieldFarFromThePageCornerIntoView()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("far.pdf"));
+        const QByteArray value = QByteArray(42, 'W') + " Cedar";
+        QVERIFY(writeFormPdf(path, "", "6 0 R", "6 0 R",
+                             {"<< /Type /Annot /Subtype /Widget /FT /Tx /T (far) /V (" + value + ") /F 4 "
+                              "/Rect [300 100 500 120] /AP << /N 7 0 R >> >>",
+                              fieldAppearance(value, 200)},
+                             "[0 0 612 792]"));
+        RenderEngine engine;
+        auto doc = engine.openDocument(path);
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 700);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setZoomEaseMs(0);
+        viewer.setScale(3.0);
+        viewer.setFormMode(true);
+        viewer.horizontalScrollBar()->setValue(0);
+        viewer.verticalScrollBar()->setValue(0);
+        viewer.startFind(QStringLiteral("Cedar"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        QTRY_VERIFY([&] {
+            QLineEdit *editor = fieldEditor(viewer, QString::fromLatin1(value));
+            return editor && viewer.viewport()->rect().intersects(editor->geometry())
+                   && editor->property("mervinFindMatch").toByteArray() == QByteArray("current");
+        }());
+        viewer.setDocument(nullptr);
+    }
+
+    // A read-only field has no editor, so the page highlight shows its match, also where the
+    // text runs past the field: Find scrolls to the text, and the highlight is in view.
+    void findScrollsToTheTextOfAReadOnlyField()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("readonly.pdf"));
+        const QByteArray value = QByteArray(42, 'W') + " Cedar";
+        QVERIFY(writeFormPdf(path, "", "6 0 R", "6 0 R",
+                             {"<< /Type /Annot /Subtype /Widget /FT /Tx /Ff 1 /T (fixed) /V (" + value + ") /F 4 "
+                              "/Rect [20 200 220 220] /AP << /N 7 0 R >> >>",
+                              fieldAppearance(value, 200)},
+                             "[0 0 612 300]"));
+        RenderEngine engine;
+        auto doc = engine.openDocument(path);
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 700);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setZoomEaseMs(0);
+        viewer.setScale(3.0);
+        viewer.setFormMode(true);
+        viewer.horizontalScrollBar()->setValue(0);
+        viewer.startFind(QStringLiteral("Cedar"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        QTRY_COMPARE(viewer.currentMatchNumber(), 1);
+        QVERIFY(viewer.viewport()->findChildren<QLineEdit *>(Qt::FindDirectChildrenOnly).isEmpty());
+        // The highlight is what the viewer's own paint loses when the search ends.
+        const QImage found = ownPaint(viewer);
+        viewer.clearFind();
+        const QImage cleared = ownPaint(viewer);
+        int highlight = 0;
+        for (int y = 0; y < found.height(); ++y) {
+            for (int x = 0; x < found.width(); ++x)
+                highlight += found.pixel(x, y) != cleared.pixel(x, y);
+        }
+        QVERIFY2(highlight > 0, "the match's highlight is out of view");
+        viewer.setDocument(nullptr);
+    }
+
+    // With the find card closed after a search that found nothing, the query is typed into a
+    // field and the card opened again (F3) while the field still has focus. The reopened search
+    // runs before the focus loss commits the value; the match the edit adds becomes current.
+    void reopenedSearchMakesTheMatchOfAnUncommittedValueCurrent()
+    {
+        SearchDeliveries deliveries;
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 900);
+        tab.show();
+        QVERIFY(tab.open(QStringLiteral(MERVIN_FORM_PDF)));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setFormMode(true);
+        QLineEdit *field = fieldEditor(*viewer, QStringLiteral("value-0"));
+        QVERIFY(field);
+        tab.findCard()->open(QStringLiteral("Cedar"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents(); // the result, which also keeps the small document's text
+        QCOMPARE(viewer->matchCount(), 0);
+        tab.findCard()->dismiss();
+        field->setText(QStringLiteral("Cedar"));
+        tab.findCard()->open(); // what F3 does with the card closed
+        QFocusEvent focusOut(QEvent::FocusOut); // the card took the focus: the value is committed
+        QCoreApplication::sendEvent(field, &focusOut);
+        QTRY_COMPARE(viewer->matchCount(), 1);
+        QTRY_COMPARE(viewer->currentMatchNumber(), 1);
+        viewer->setDocument(nullptr);
+    }
+
+    // In single-page mode a search finds `value-2` on page 3. With the card closed and page 1
+    // shown, page 1's field gets `value-2` too, and the card opens again (F3) while the field
+    // still has focus. The reopened search's matches describe the document before the edit; the
+    // view stays on page 1, and the match in the edited field becomes current.
+    void reopenedSearchStaysOnTheEditedFieldsPage()
+    {
+        SearchDeliveries deliveries;
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 900);
+        tab.show();
+        QVERIFY(tab.open(QStringLiteral(MERVIN_FORM_PDF)));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setLayoutMode({ViewLayout::Scroll::Single, false});
+        viewer->setFormMode(true);
+        tab.findCard()->open(QStringLiteral("value-2"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents(); // the result, which also keeps the small document's text
+        QCOMPARE(viewer->matchCount(), 1);
+        QCOMPARE(viewer->currentPage(), 2);
+        tab.findCard()->dismiss();
+        viewer->goToPage(0);
+        QLineEdit *field = fieldEditor(*viewer, QStringLiteral("value-0"));
+        QVERIFY(field);
+        QSignalSpy pages(viewer, &ViewerWidget::pageChanged);
+        field->setText(QStringLiteral("value-2"));
+        tab.findCard()->open(); // what F3 does with the card closed
+        QFocusEvent focusOut(QEvent::FocusOut); // the card took the focus: the value is committed
+        QCoreApplication::sendEvent(field, &focusOut);
+        QTRY_COMPARE(viewer->matchCount(), 2);
+        QTRY_COMPARE(viewer->currentMatchNumber(), 1);
+        QCOMPARE(viewer->currentPage(), 0);
+        for (const QList<QVariant> &change : pages)
+            QCOMPARE(change.at(0).toInt(), 1); // never another page
+        viewer->setDocument(nullptr);
+    }
+
+    // A match whose text two fields drew, as MuPDF joins adjacent fields on one line, tints
+    // both editors and paints no page highlight. A match that also takes in printed text
+    // tints the field's editor and keeps the page highlight. Printed text under a field, such
+    // as a date pattern, tints that field's editor and keeps its page highlight.
+    void formEditorTintFollowsEachPartOfAMatch_data()
+    {
+        QTest::addColumn<QString>("query");
+        QTest::addColumn<QStringList>("tinted"); // the editors' values
+        QTest::addColumn<bool>("highlighted");
+        QTest::newRow("two fields") << QStringLiteral("555 1234")
+                                    << QStringList{QStringLiteral("555"), QStringLiteral(" 1234")} << false;
+        QTest::newRow("printed text and a field") << QStringLiteral("Tel 555")
+                                                  << QStringList{QStringLiteral("555")} << true;
+        QTest::newRow("printed text under a field") << QStringLiteral("YYYY")
+                                                    << QStringList{QStringLiteral("date")} << true;
+    }
+
+    void formEditorTintFollowsEachPartOfAMatch()
+    {
+        QFETCH(QString, query);
+        QFETCH(QStringList, tinted);
+        QFETCH(bool, highlighted);
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("parts.pdf"));
+        // "Tel ", printed last, ends where the first field's text starts, which ends where the
+        // second field's starts. The date pattern lies inside the third field.
+        QVERIFY(writeFormPdf(path,
+                             "BT /F1 12 Tf 30 105 Td (DD.MM.YYYY) Tj ET BT /F1 12 Tf 1.996 205 Td (Tel ) Tj ET",
+                             "6 0 R 8 0 R 10 0 R", "6 0 R 8 0 R 10 0 R",
+                             {"<< /Type /Annot /Subtype /Widget /FT /Tx /T (area) /V (555) /F 4 "
+                              "/Rect [20 200 42.016 220] /AP << /N 7 0 R >> >>",
+                              fieldAppearance("555", 22),
+                              "<< /Type /Annot /Subtype /Widget /FT /Tx /T (number) /V ( 1234) /F 4 "
+                              "/Rect [40.016 200 140 220] /AP << /N 9 0 R >> >>",
+                              fieldAppearance(" 1234", 100),
+                              "<< /Type /Annot /Subtype /Widget /FT /Tx /T (when) /V (date) /F 4 "
+                              "/Rect [20 100 220 120] /AP << /N 11 0 R >> >>",
+                              fieldAppearance("", 200)}));
+        RenderEngine engine;
+        auto doc = engine.openDocument(path);
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(1.0);
+        viewer.setFormMode(true);
+        QVERIFY(fieldEditor(viewer, QStringLiteral("date")));
+        viewer.startFind(query, false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        const auto states = [&] {
+            QStringList current;
+            for (auto *line : viewer.viewport()->findChildren<QLineEdit *>(Qt::FindDirectChildrenOnly)) {
+                if (line->property("mervinFindMatch").toByteArray() == QByteArray("current"))
+                    current << line->text();
+            }
+            current.sort();
+            return current;
+        };
+        std::sort(tinted.begin(), tinted.end());
+        QTRY_COMPARE(states(), tinted);
+        // The page highlight is what the viewer's own paint loses when the search ends.
+        const QImage found = ownPaint(viewer);
+        viewer.clearFind();
+        const QImage cleared = ownPaint(viewer);
+        QCOMPARE(found.size(), cleared.size());
+        int highlight = 0;
+        for (int y = 0; y < found.height(); ++y) {
+            for (int x = 0; x < found.width(); ++x)
+                highlight += found.pixel(x, y) != cleared.pixel(x, y);
+        }
+        QVERIFY2((highlight > 0) == highlighted, qPrintable(QStringLiteral("%1 highlight pixels").arg(highlight)));
         viewer.setDocument(nullptr);
     }
 

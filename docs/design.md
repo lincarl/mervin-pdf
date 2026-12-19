@@ -884,11 +884,23 @@ closing the document. An edit owns this lifetime protection while its methods
 take their access locks, so text extraction never nests a nonrecursive lifetime
 gate. Pausing cancels reads but retains accepted edits. Dirty state includes
 accepted edits immediately. Worker results refresh sibling fields and rasters,
-while an editor's last synchronized value protects newer uncommitted typing.
+while an editor's last synchronized value protects newer uncommitted typing. A form
+edit reads back the fields of every page whose data the viewer holds, that has an
+editor, or that is being read again (an edit drops the edited pages' text, so they are
+read again), so a shared field's editor on a page still being read follows the edit.
 
 Legacy synchronous model callers retain `Document::ScreenQuery` refusal while
 another job holds or waits for the document. The viewer uses cache-only model
 reads and queued mutations, so this guard cannot silently discard its edits.
+The thumbnail sidebar and the strip of the Extract and Delete Pages dialog render on
+the UI thread through the same guard. While a job holds the document, they try the
+pages in view again every 100 ms until they render or leave the view. These retries
+expect the refusal, so it is counted but not logged; other refused callers log a
+warning. Neither tries a page that failed to render again until its document (for the
+strip, its source) changes; an edit that changes pages gives the sidebar a new document.
+The strip, whose thumbnails follow the display scale, also tries again when that scale
+changes; a screen with the same scaling changes nothing. A refusal while a job holds the document is not a failure. A page that shows in several
+strip cells fills all of them once rendered.
 `isPdf` and form presence are immutable facts resolved during document opening.
 
 Each render request carries the requesting viewer's identifier, view epoch, and
@@ -953,7 +965,68 @@ responsive. Nothing waits for the worker: a newer query or closing the tab cance
 running search, and one stuck reading a page ends once the read returns. Once a search
 has read every page of a document with at most 64K characters of text, later searches
 match that text on the UI thread and post the result, so it arrives before the next
-paint. Larger documents keep matching on the worker.
+paint. Larger documents keep matching on the worker. A form field or annotation edit
+changes the page text, so it drops the edited pages from the viewer's `TextIndex` and
+the search cache, along with the text kept for small documents, and an open search
+runs again without moving the view.
+
+The viewer starts every in-document search through one function, and each request
+leaves one target that stays until a search delivers matches for it: the first match
+from the current page on, scrolled to (a new query, also one whose matches had not
+arrived when the tab was saved or unloaded); a match index (a document reopened from a
+recovery file or another document opened in the tab); or a place, given as page and text
+offset. Restoring replaces the target and starts that function. An edit starts it with
+the target that waits, or, when none waits, with a place (see below); resuming after an
+operation runs the search the pause stopped, with its target. Matches that arrive while a
+form edit waits to reach the document describe the document as it was, so they are
+dropped: the matches shown, the current match, the target and the view stay as they are,
+and the edit starts the search again when it ends, also when it changed nothing or failed. Next
+and Previous while a search runs replace the target and start nothing, so the step
+stands when the matches arrive. A later request never undoes an earlier one. A match at
+exactly the place of a place target is current, also one that an edit removed and a
+later edit put back. Without one there, no match is current, the counter shows 0 of the
+new total, and Next or Previous goes to the first match after that place or the last one
+before it. An edit made while no target waits sets the place of the current match (or of
+the one an edit removed). An edit that ends while a new search still waits keeps that
+search's target, so it still goes to the first match from the current page on and shows
+it. While the tab runs an operation (see `TabPage::startOperation`), requests from the
+find card, edits and restores only record the query and target; the viewer runs one
+search with the newest query once the operation ends. Unloading a tab keeps the target
+in memory, so the current match, or the place of a removed one, comes back with the
+document. Recovery files store only the current match's index, as before.
+
+The find card is the one source of the query whenever a tab operation ends (Save that
+succeeded, failed or was stopped, among others) and whenever the tab reloads its document
+(`TabPage::restoreViewer`, `TabPage::alignFindWithCard`). The card delivers typing after 200 ms, so at those points the tab
+drops the card's undelivered typing and decides from the card what to search before the
+viewer restores or resumes: nothing while the card is closed or empty, and the card's
+query and options otherwise. A saved search whose query and options equal the card's
+keeps its target, so the same match stays current after a Save without moving the view;
+a different query goes to the match nearest the view, as a new search does. So one
+search runs, for the card's query.
+
+In Fill Forms mode the opaque editors over editable text and choice fields cover the
+page's find highlights. So the viewer tints the editor of each field whose widget holds
+a match, with the find match colour blended over the editor surface, and the current
+match's editor with the current-match colour. The text index knows which widget each
+character comes from: it runs a PDF page in `fz_run_page()`'s three parts (content,
+annotations, widgets), with the same error handling, so the text is the same, and runs the
+widgets one by one to note the characters each adds, by character so that the
+right-to-left reordering at the end of the page keeps them. A widget is known by its position in the page's widget list, which every widget
+has. So a match in a widget's text belongs to that widget's field however far its text
+runs past the field, and a match whose text several widgets drew tints each of their
+editors. Text no widget drew, such as a date pattern printed under a field, tints the
+editor whose field contains the centre of its highlight. The page does not paint the
+highlight of a match only when editors show all its text; the paint only reads the set
+of such matches the tint update keeps. Find, Next and Previous bring a match into view
+by its text, clear of the find card. For text in a field with an editor, that is the
+part of the text inside the field, or the field when none of it is, as for a long value
+that runs past the field; the editor may place the word elsewhere in the field, since it
+does not follow the field's alignment, comb cells or line breaks. The tint is worked out again only when the matches, the
+current match, the editors or a page's text changed, not on every scroll step, and not
+at all while there are no matches and nothing is tinted. The tint follows the committed
+field text, and editors made later start with it. Fields without an editor, such as
+read-only ones, keep the page highlight, and with Fill Forms off nothing changes.
 
 Recent-file content search runs on its own worker and opens files independently. It
 returns the first matching page and a short snippet for each file. The Recent page's

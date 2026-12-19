@@ -127,7 +127,8 @@ public:
     // Brackets one query of a document on the screen thread, so that it never waits
     // for a job's Hold. If a Hold holds the document or waits for it, refused() is
     // true, and the caller returns its empty value without locking anything. The
-    // refusal is logged with `method` and counted. Otherwise a Hold that comes later
+    // refusal is counted, and logged with `method` unless `expected`, for a caller that
+    // asks again later. Otherwise a Hold that comes later
     // waits until this object is gone. A query made inside another one of the same
     // document on the screen thread is always let through, since the outer one keeps
     // later holds waiting. Does nothing on other threads, so render workers, the find
@@ -135,7 +136,7 @@ public:
     class ScreenQuery
     {
     public:
-        ScreenQuery(DocumentLifetime &lifetime, const char *method);
+        ScreenQuery(DocumentLifetime &lifetime, const char *method, bool expected = false);
         ~ScreenQuery();
         ScreenQuery(const ScreenQuery &) = delete;
         ScreenQuery &operator=(const ScreenQuery &) = delete;

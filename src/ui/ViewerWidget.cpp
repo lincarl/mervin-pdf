@@ -331,10 +331,7 @@ ViewerWidget::ResumeState ViewerWidget::captureResumeState() const
                          : zoomMode_ == ZoomMode::Custom ? QStringLiteral("custom")
                                                        : QStringLiteral("fit-width");
     state.layout = layoutMode_;
-    state.query = findQuery_;
-    state.caseSensitive = findCaseSensitive_;
-    state.wholeWord = findWholeWord_;
-    state.currentMatch = currentMatch_;
+    state.find = captureFind();
     state.tool = toolMode_;
     state.measureEnabled = measureToolEnabled_;
     state.commentEnabled = commentToolEnabled_;
@@ -404,25 +401,123 @@ void ViewerWidget::restoreResumeState(const ResumeState &state)
     }
     emitMeasurementsChanged();
 
-    restoreFind(state.query, state.caseSensitive, state.wholeWord, state.currentMatch);
+    restoreFind(state.find);
 }
 
-void ViewerWidget::restoreFind(const QString &query, bool caseSensitive, bool wholeWord,
-                               int currentMatch)
+void ViewerWidget::restoreFind(const FindResume &find)
 {
-    findQuery_ = query;
-    findCaseSensitive_ = caseSensitive;
-    findWholeWord_ = wholeWord;
-    // Rebuild search results without moving the restored reading position.
-    documentSearch_->start(doc_, query, caseSensitive, wholeWord,
-                           [this, match = currentMatch](std::vector<TextMatch> matches) {
-        matches_ = std::move(matches);
-        currentMatch_ = matches_.empty() ? -1
-            : std::clamp(match, 0, static_cast<int>(matches_.size()) - 1);
-        emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
-        viewport()->update();
-    });
+    if (find.query.isEmpty()) {
+        clearFind();
+        return;
+    }
+    findQuery_ = find.query;
+    findCaseSensitive_ = find.caseSensitive;
+    findWholeWord_ = find.wholeWord;
+    findPlace_ = {-1, 0, 0};
+    findTarget_ = find.target.value_or(FindTarget{FindTarget::Kind::Index, find.currentMatch});
+    findTarget_->scroll = false;
+    runFind();
     viewport()->update();
+}
+
+ViewerWidget::FindResume ViewerWidget::captureFind() const
+{
+    FindResume find{findQuery_, findCaseSensitive_, findWholeWord_, currentMatch_, findTarget_};
+    if (find.target || findQuery_.isEmpty())
+        return find;
+    if (currentMatch_ >= 0 && currentMatch_ < static_cast<int>(matches_.size()))
+        find.target = FindTarget{FindTarget::Kind::Place, -1, matches_[currentMatch_]};
+    else if (findPlace_.page >= 0)
+        find.target = FindTarget{FindTarget::Kind::Place, -1, findPlace_};
+    return find;
+}
+
+void ViewerWidget::refreshFind()
+{
+    if (findQuery_.isEmpty())
+        return;
+    if (!findTarget_) {
+        FindTarget target{FindTarget::Kind::Place};
+        if (currentMatch_ >= 0 && currentMatch_ < static_cast<int>(matches_.size())) {
+            target.place = matches_[currentMatch_];
+            target.scroll = pendingMatchScroll_ == currentMatch_;
+        } else {
+            // Start -1: before the page's first match, which so does not become current.
+            target.place = findPlace_.page >= 0 ? findPlace_ : TextMatch{currentPage_, -1, 0};
+        }
+        findTarget_ = target;
+    }
+    runFind();
+}
+
+void ViewerWidget::runFind()
+{
+    if (!findTarget_ || queryPaused_)
+        return;
+    if (findQuery_.isEmpty()) {
+        findTarget_.reset();
+        return;
+    }
+    findSearchOwed_ = false;
+    documentSearch_->start(doc_, findQuery_, findCaseSensitive_, findWholeWord_,
+                           [this](std::vector<TextMatch> matches) { applyFindResults(std::move(matches)); });
+    findSearching_ = doc_ != nullptr;
+}
+
+void ViewerWidget::applyFindResults(std::vector<TextMatch> matches)
+{
+    // Matches worked out before a form edit reached the document describe the document as it
+    // was. The edit searches again when it ends, so they are dropped, and the matches shown,
+    // the target and the view wait for that search.
+    if (pendingFormEdits_ > 0) {
+        findSearchOwed_ = true;
+        return;
+    }
+    const bool highlighted = !matches_.empty();
+    matches_ = std::move(matches);
+    findSearching_ = false;
+    const FindTarget target = findTarget_.value_or(FindTarget{FindTarget::Kind::Index});
+    findTarget_.reset();
+    const int n = static_cast<int>(matches_.size());
+    pendingMatchScroll_ = -1;
+    findPlace_ = {-1, 0, 0};
+    switch (target.kind) {
+    case FindTarget::Kind::Nearest: {
+        const auto after = std::partition_point(matches_.begin(), matches_.end(),
+            [page = currentPage_](const TextMatch &m) { return m.page < page; });
+        currentMatch_ = n == 0 ? -1 : after == matches_.end() ? 0 : static_cast<int>(after - matches_.begin());
+        scrollToMatch(currentMatch_);
+        break;
+    }
+    case FindTarget::Kind::Index:
+        currentMatch_ = n == 0 ? -1 : std::clamp(target.index, 0, n - 1);
+        break;
+    case FindTarget::Kind::Place: {
+        const int at = firstMatchFrom(target.place);
+        const bool kept = at < n && matches_[at].page == target.place.page
+            && matches_[at].start == target.place.start;
+        currentMatch_ = kept ? at : -1;
+        findPlace_ = target.place;
+        if (kept && target.scroll)
+            pendingMatchScroll_ = at;
+        break;
+    }
+    }
+    emit findStatusChanged(currentMatch_ + 1, n);
+    // A search that finds nothing where nothing was highlighted repaints nothing; the
+    // repaint would otherwise run within the next search's wait for its matches.
+    if (highlighted || n > 0)
+        viewport()->update();
+    formMatchesStale_ = true;
+    syncFormEditorMatches();
+}
+
+int ViewerWidget::firstMatchFrom(const TextMatch &place) const
+{
+    const auto at = std::partition_point(matches_.begin(), matches_.end(), [&place](const TextMatch &m) {
+        return m.page < place.page || (m.page == place.page && m.start < place.start);
+    });
+    return static_cast<int>(at - matches_.begin());
 }
 
 void ViewerWidget::setDocument(Document *doc)
@@ -530,6 +625,10 @@ void ViewerWidget::setDocument(Document *doc)
     matches_ = {};
     matches_.shrink_to_fit();
     currentMatch_ = -1;
+    findPlace_ = {-1, 0, 0};
+    findTarget_.reset();
+    findSearchOwed_ = false;
+    findSearching_ = false;
     findQuery_.clear();
     emit findStatusChanged(0, 0);
 
@@ -656,6 +755,7 @@ void ViewerWidget::pauseForOperation()
     renderFailures_.clear();
     renderFailureNotice_->hide();
     documentSearch_->cancel();
+    findSearching_ = false;
     stopAutoScroll();
     selecting_ = false;
     clearLinkToolTip();
@@ -668,9 +768,8 @@ void ViewerWidget::resumeAfterOperation()
 {
     queryPaused_ = false;
     emit queryDataChanged();
-    // A search that delivered its matches keeps them. One the pause stopped has none.
-    if (findCard_ && !findCard_->isHidden() && !findQuery_.isEmpty() && matches_.empty())
-        restoreFind(findQuery_, findCaseSensitive_, findWholeWord_, currentMatch_);
+    if (!findSearching_)
+        runFind();
     viewport()->update();
 }
 
@@ -1175,6 +1274,9 @@ void ViewerWidget::paintEvent(QPaintEvent *event)
             p.setPen(Qt::NoPen);
             for (auto it = first; it != last; ++it) {
                 const TextMatch &m = *it;
+                const auto index = static_cast<std::size_t>(it - matches_.begin());
+                if (index < matchInEditor_.size() && matchInEditor_[index])
+                    continue; // a tinted form editor shows it
                 p.setBrush(it - matches_.begin() == currentMatch_ ? kCurrentMatchColor : kMatchColor);
                 for (const QRectF &pr : textIndex_->rangeRects(m.page, m.start, m.length))
                     p.drawRect(pageRectToWidget(i, pr));
@@ -2198,38 +2300,24 @@ void ViewerWidget::startFind(const QString &query, bool caseSensitive, bool whol
     const bool highlighted = !matches_.empty();
     matches_.clear();
     currentMatch_ = -1;
+    findPlace_ = {-1, 0, 0};
+    findTarget_ = FindTarget{FindTarget::Kind::Nearest};
+    formMatchesStale_ = true;
+    syncFormEditorMatches();
 
     documentSearch_->cancel();
     emit findStatusChanged(0, 0);
     if (highlighted)
         viewport()->update();
-    documentSearch_->start(doc_, query, caseSensitive, wholeWord,
-                           [this](std::vector<TextMatch> matches) {
-        matches_ = std::move(matches);
-
-    if (!matches_.empty()) {
-        // Prefer the first match at or after the current page.
-        const auto after = std::partition_point(matches_.begin(), matches_.end(),
-            [page = currentPage_](const TextMatch &m) { return m.page < page; });
-        currentMatch_ = after == matches_.end() ? 0 : static_cast<int>(after - matches_.begin());
-        scrollToMatch(currentMatch_);
-    }
-
-    emit findStatusChanged(currentMatch_ >= 0 ? currentMatch_ + 1 : 0,
-                           static_cast<int>(matches_.size()));
-    if (!matches_.empty())
-        viewport()->update();
-    });
+    runFind();
 }
 
 void ViewerWidget::findNext()
 {
     if (matches_.empty())
         return;
-    currentMatch_ = (currentMatch_ + 1) % static_cast<int>(matches_.size());
-    scrollToMatch(currentMatch_);
-    emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
-    viewport()->update();
+    const int n = static_cast<int>(matches_.size());
+    stepToMatch(currentMatch_ >= 0 ? (currentMatch_ + 1) % n : firstMatchFrom(findPlace_) % n);
 }
 
 void ViewerWidget::findPrev()
@@ -2237,10 +2325,20 @@ void ViewerWidget::findPrev()
     if (matches_.empty())
         return;
     const int n = static_cast<int>(matches_.size());
-    currentMatch_ = (currentMatch_ - 1 + n) % n;
+    stepToMatch(((currentMatch_ >= 0 ? currentMatch_ : firstMatchFrom(findPlace_)) - 1 + n) % n);
+}
+
+void ViewerWidget::stepToMatch(int index)
+{
+    currentMatch_ = index;
     scrollToMatch(currentMatch_);
-    emit findStatusChanged(currentMatch_ + 1, n);
+    if (findTarget_)
+        findTarget_ = FindTarget{FindTarget::Kind::Place, -1, matches_[currentMatch_],
+                                 pendingMatchScroll_ == currentMatch_};
+    emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
     viewport()->update();
+    formMatchesStale_ = true;
+    syncFormEditorMatches();
 }
 
 void ViewerWidget::clearFind()
@@ -2250,6 +2348,12 @@ void ViewerWidget::clearFind()
     findQuery_.clear();
     matches_.clear();
     currentMatch_ = -1;
+    findPlace_ = {-1, 0, 0};
+    findTarget_.reset();
+    findSearchOwed_ = false;
+    findSearching_ = false;
+    formMatchesStale_ = true;
+    syncFormEditorMatches();
     emit findStatusChanged(0, 0);
     viewport()->update();
 }
@@ -2273,9 +2377,45 @@ void ViewerWidget::scrollToMatch(int matchIndex)
         return;
     }
     QRectF canvasRect;
-    for (const QRectF &pr : rects) {
-        const QRectF c = pageRectToCanvas(m.page, pr);
+    const auto unite = [&](const QRectF &pageRect) {
+        const QRectF c = pageRectToCanvas(m.page, pageRect);
         canvasRect = canvasRect.isNull() ? c : canvasRect.united(c);
+    };
+    // The text shows a match, except in Fill Forms mode where an editor covers its field and
+    // shows the field's text clipped to it: there the part of the text inside the field
+    // counts, and the field when none of the text is inside it, as for a long value.
+    const std::vector<FormField> *fields = toolMode_ == ToolMode::FillForms && formModel_
+            && formModel_->pageReady(m.page) ? &formModel_->pageFields(m.page) : nullptr;
+    if (fields && std::none_of(fields->begin(), fields->end(),
+                               [](const FormField &f) { return f.hasEditor(); }))
+        fields = nullptr;
+    if (!fields) {
+        for (const QRectF &pr : rects)
+            unite(pr);
+    } else {
+        for (const TextIndex::WidgetSpan &span : textIndex_->widgetSpans(m.page, m.start, m.length)) {
+            const FormField *field = nullptr;
+            if (span.widget >= 0) {
+                const auto found = std::find_if(fields->begin(), fields->end(),
+                    [&](const FormField &f) { return f.widget == span.widget; });
+                if (found != fields->end() && found->hasEditor())
+                    field = &*found;
+            }
+            bool inside = false;
+            for (const QRectF &pr : textIndex_->rangeRects(m.page, span.start, span.length)) {
+                if (!field) {
+                    unite(pr);
+                    continue;
+                }
+                const QRectF clipped = pr.intersected(field->rect);
+                if (!clipped.isEmpty()) {
+                    unite(clipped);
+                    inside = true;
+                }
+            }
+            if (field && !inside)
+                unite(field->rect);
+        }
     }
     ensureCanvasRectVisible(canvasRect);
     keepClearOfFindCard(canvasRect);

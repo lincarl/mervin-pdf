@@ -554,7 +554,8 @@ qt_add_executable(tst_document_suspension tst_document_suspension.cpp Stalls.h)
 target_link_libraries(tst_document_suspension PRIVATE mervin_app Qt6::Test)
 set_target_properties(tst_document_suspension PROPERTIES WIN32_EXECUTABLE OFF)
 target_compile_definitions(tst_document_suspension PRIVATE MERVIN_FIXTURE_PDF="${MERVIN_FIXTURES_DIR}/properties.pdf"
-    MERVIN_IMAGES_PDF="${MERVIN_FIXTURES_DIR}/images.pdf")
+    MERVIN_IMAGES_PDF="${MERVIN_FIXTURES_DIR}/images.pdf"
+    MERVIN_FORM_PDF="${MERVIN_FIXTURES_DIR}/form_comment.pdf")
 add_test(NAME tst_document_suspension COMMAND tst_document_suspension)
 set_tests_properties(tst_document_suspension PROPERTIES
     ENVIRONMENT_MODIFICATION "${_mervin_test_env}"
@@ -629,7 +630,8 @@ qt_add_executable(tst_save_edits tst_save_edits.cpp Stalls.h)
 # qpdf builds fixtures with a stored measurement blob and reads its raw bytes back.
 target_link_libraries(tst_save_edits PRIVATE mervin_app Qt6::Test qpdf::libqpdf)
 set_target_properties(tst_save_edits PROPERTIES WIN32_EXECUTABLE OFF)
-target_compile_definitions(tst_save_edits PRIVATE MERVIN_FIXTURE_PDF="${MERVIN_FIXTURES_DIR}/properties.pdf")
+target_compile_definitions(tst_save_edits PRIVATE MERVIN_FIXTURE_PDF="${MERVIN_FIXTURES_DIR}/properties.pdf"
+    MERVIN_FORM_PDF="${MERVIN_FIXTURES_DIR}/form_comment.pdf")
 add_test(NAME tst_save_edits COMMAND tst_save_edits)
 set_tests_properties(tst_save_edits PROPERTIES
     ENVIRONMENT_MODIFICATION "${_mervin_test_env}"

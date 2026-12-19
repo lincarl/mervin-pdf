@@ -6,6 +6,7 @@
 #include <QColor>
 #include <QIcon>
 #include <QListView>
+#include <QSet>
 #include <QPoint>
 #include <QStringList>
 
@@ -92,6 +93,10 @@ private:
     Document *doc_ = nullptr;
     RenderEngine *engine_ = nullptr;
     ThumbnailCache cache_{128}; // 89 x 124 each: about 22 MB at 200% scaling
+    // Pages whose render failed, not tried again until the source or the display scale
+    // changes.
+    QSet<int> failed_;
+    qreal renderRatio_ = 0; // the device pixel ratio of the last render
     QTimer *renderTimer_ = nullptr; // the only trigger for pump(): debounce, then 0 per page
     int innerWidth_ = -1;
     int highlightedRow_ = -1;

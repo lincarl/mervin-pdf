@@ -70,6 +70,7 @@ void ViewerWidget::requestPageData(int page) const
             self->revealAnnotation(page, id);
             if (!current()) return;
         }
+        self->formMatchesStale_ = true; // the page's text may have arrived
         self->syncFormEditors();
         if (!current()) return;
         if (self->pendingFormFocusIndex_ >= 0)
@@ -334,6 +335,12 @@ void ViewerWidget::submitFormEdit(int page, int field, std::optional<QString> va
     };
     auto result = std::make_shared<Result>();
     auto pages = queryPages_.keys();
+    // A page read again, as after an edit dropped its text, is out of queryPages_ until the
+    // read ends, while its editors still show field values this edit may change.
+    for (const FormEditor &editor : formEditors_)
+        if (!pages.contains(editor.page)) pages.append(editor.page);
+    for (const int requested : requestedPages_)
+        if (!pages.contains(requested)) pages.append(requested);
     if (!pages.contains(page)) pages.append(page);
     cancelQueryReads();
     ++pendingFormEdits_;
@@ -364,6 +371,10 @@ void ViewerWidget::submitFormEdit(int page, int field, std::optional<QString> va
         editedFormPages_.clear();
         formModel_->setChangedFields(std::move(affected));
         applyFormFieldChange(page);
+        // Matches dropped while the edit waited are owed a search; one the edit's page changes
+        // started has paid it.
+        if (findSearchOwed_)
+            runFind();
         viewport()->update();
         emit formEditsChanged();
     });

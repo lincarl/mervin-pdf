@@ -6,6 +6,7 @@
 #include "security/QpdfService.h"
 #include "render/Document.h"
 #include "render/RenderEngine.h"
+#include "Stalls.h"
 
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFObjectHandle.hh>
@@ -19,6 +20,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFileDialog>
+#include <QPaintEvent>
 #include <QPointer>
 #include <QLabel>
 #include <QLineEdit>
@@ -57,6 +59,25 @@ using mervin::QpdfService;
 // does, and answerReplaceWithYes() closes it. Most cases leave Source::doc and
 // ::engine null. The thumbnail case uses a real rendered document.
 namespace {
+
+// Writes a red page and a blue one, 200 by 300 points.
+void writeColorPages(const QString &path)
+{
+    QPDF pdf;
+    pdf.emptyPDF();
+    QPDFPageDocumentHelper pages(pdf);
+    for (const char *color : {"1 0 0", "0 0 1"}) {
+        auto page = QPDFObjectHandle::newDictionary();
+        page.replaceKey("/Type", QPDFObjectHandle::newName("/Page"));
+        page.replaceKey("/MediaBox", QPDFObjectHandle::parse("[0 0 200 300]"));
+        page.replaceKey("/Resources", QPDFObjectHandle::newDictionary());
+        page.replaceKey("/Contents", pdf.newStream(std::string(color) + " rg 0 0 200 300 re f"));
+        pages.addPage(QPDFPageObjectHelper(pdf.makeIndirectObject(page)), false);
+    }
+    const QByteArray filename = path.toUtf8();
+    QPDFWriter writer(pdf, filename.constData());
+    writer.write();
+}
 
 void makePdf(const QString &path, int n)
 {
@@ -136,6 +157,9 @@ private slots:
     void changedPagesCancelPendingAcceptance_data();
     void changedPagesCancelPendingAcceptance();
     void realThumbnailsFadeDeletedPagesAndRecover();
+    void thumbnailsRetryWhileTheDocumentIsBusy();
+    void aPageListedTwiceShowsInBothCells();
+    void aFailedPageIsNotRenderedAgain();
 
 private:
     QTemporaryDir dir_;
@@ -1108,20 +1132,7 @@ void TstExtractDialog::changedPagesCancelPendingAcceptance()
 void TstExtractDialog::realThumbnailsFadeDeletedPagesAndRecover()
 {
     const QString path = dir_.filePath(QStringLiteral("thumbnail-colors.pdf"));
-    QPDF pdf;
-    pdf.emptyPDF();
-    QPDFPageDocumentHelper pages(pdf);
-    for (const char *color : {"1 0 0", "0 0 1"}) {
-        auto page = QPDFObjectHandle::newDictionary();
-        page.replaceKey("/Type", QPDFObjectHandle::newName("/Page"));
-        page.replaceKey("/MediaBox", QPDFObjectHandle::parse("[0 0 200 300]"));
-        page.replaceKey("/Resources", QPDFObjectHandle::newDictionary());
-        page.replaceKey("/Contents", pdf.newStream(std::string(color) + " rg 0 0 200 300 re f"));
-        pages.addPage(QPDFPageObjectHelper(pdf.makeIndirectObject(page)), false);
-    }
-    const QByteArray filename = path.toUtf8();
-    QPDFWriter writer(pdf, filename.constData());
-    writer.write();
+    writeColorPages(path);
     mervin::RenderEngine engine;
     auto document = engine.openDocument(path);
     QVERIFY(document);
@@ -1157,6 +1168,155 @@ void TstExtractDialog::realThumbnailsFadeDeletedPagesAndRecover()
     QTRY_VERIFY(dialog.choices().specs.isEmpty());
     QCOMPARE(centerColor(0), original);
     QCOMPARE(centerColor(1), neighbor);
+}
+
+// A job that holds the document refuses the strip's renders. The strip tries the pages
+// in view again and shows them once the job lets go.
+void TstExtractDialog::thumbnailsRetryWhileTheDocumentIsBusy()
+{
+    const QString path = dir_.filePath(QStringLiteral("busy-colors.pdf"));
+    writeColorPages(path);
+    mervin::RenderEngine engine;
+    auto document = engine.openDocument(path);
+    QVERIFY(document);
+    ExtractDialog::Source input = source(path);
+    input.mode = ExtractPlan::Mode::Delete;
+    input.seedPage.reset();
+    input.viewerPageCount = 2;
+    input.doc = document.get();
+    input.engine = &engine;
+    std::unique_ptr<ExtractDialog> dialog;
+    const auto centerColor = [&dialog](int row) {
+        ExtractStrip *thumbnails = strip(*dialog);
+        const QRect cell = thumbnails->visualRect(thumbnails->model()->index(row, 0));
+        const QImage image = thumbnails->viewport()->grab().toImage();
+        const qreal dpr = image.devicePixelRatio();
+        return image.pixelColor(QPoint(qRound(cell.center().x() * dpr),
+                                       qRound(cell.center().y() * dpr)));
+    };
+    {
+        mervin::testing::SavingJob job{document->lifetime()};
+        mervin::testing::Stall stall(job, 10000);
+        const int before = mervin::Document::testing::refusals();
+        dialog = std::make_unique<ExtractDialog>(input);
+        prepare(*dialog);
+        QCOMPARE(strip(*dialog)->model()->rowCount(), 2);
+        QTRY_VERIFY(mervin::Document::testing::refusals() > before + 2); // tried again
+        const QColor blank = centerColor(0);
+        QVERIFY(!(blank.red() > 240 && blank.blue() < 15)); // not rendered
+        QVERIFY(stall.holding());
+    }
+    QTRY_VERIFY(centerColor(0).red() > 240 && centerColor(0).blue() < 15);
+    QTRY_VERIFY(centerColor(1).blue() > 240 && centerColor(1).red() < 15);
+}
+
+// Each cell of a page listed twice is repainted once the page is rendered, not only the
+// cell whose turn it was. A full grab would repaint every cell, so the test records which
+// parts of the strip are repainted after the render.
+void TstExtractDialog::aPageListedTwiceShowsInBothCells()
+{
+    const QString path = dir_.filePath(QStringLiteral("twice-colors.pdf"));
+    writeColorPages(path);
+    mervin::RenderEngine engine;
+    auto document = engine.openDocument(path);
+    QVERIFY(document);
+    ExtractDialog::Source input = source(path);
+    input.seedPage.reset();
+    input.viewerPageCount = 2;
+    ExtractDialog dialog(input);
+    prepare(dialog);
+    ExtractStrip *thumbnails = strip(dialog);
+    struct PaintSpy : QObject
+    {
+        const mervin::RenderEngine *engine = nullptr;
+        int rendersBefore = 0;
+        QRegion repainted; // painted after a render
+        bool eventFilter(QObject *, QEvent *event) override
+        {
+            if (event->type() == QEvent::Paint
+                && mervin::RenderEngine::testing::pageImages(*engine) > rendersBefore)
+                repainted += static_cast<QPaintEvent *>(event)->region();
+            return false;
+        }
+    } spy;
+    spy.engine = &engine;
+    type(rows(dialog).at(0), QStringLiteral("2,2"));
+    QCOMPARE(thumbnails->model()->rowCount(), 2);
+    // The strip renders nothing before it has a source, so no render can come before the spy.
+    spy.rendersBefore = mervin::RenderEngine::testing::pageImages(engine);
+    thumbnails->viewport()->installEventFilter(&spy);
+    thumbnails->setSource(document.get(), &engine);
+    QTRY_VERIFY(mervin::RenderEngine::testing::pageImages(engine) > spy.rendersBefore);
+    for (int row = 0; row < 2; ++row) {
+        const QPoint center = thumbnails->visualRect(thumbnails->model()->index(row, 0)).center();
+        QTRY_VERIFY2(spy.repainted.contains(center), qPrintable(QStringLiteral("cell %1").arg(row)));
+    }
+    thumbnails->viewport()->removeEventFilter(&spy);
+}
+
+// A page whose render fails is tried once, not again for each later page the strip
+// renders, nor when the content or the Save as field changes, nor on moving to a screen with
+// the same scaling, until the source changes.
+void TstExtractDialog::aFailedPageIsNotRenderedAgain()
+{
+    const QString path = dir_.filePath(QStringLiteral("failing-page.pdf"));
+    {
+        QPDF pdf;
+        pdf.emptyPDF();
+        QPDFPageDocumentHelper pages(pdf);
+        for (int page = 0; page < 4; ++page) {
+            auto object = QPDFObjectHandle::newDictionary();
+            object.replaceKey("/Type", QPDFObjectHandle::newName("/Page"));
+            object.replaceKey("/MediaBox", QPDFObjectHandle::parse("[0 0 200 300]"));
+            object.replaceKey("/Resources", QPDFObjectHandle::newDictionary());
+            object.replaceKey("/Contents", pdf.newStream("0 0 1 rg 0 0 200 300 re f"));
+            pages.addPage(QPDFPageObjectHelper(pdf.makeIndirectObject(object)), false);
+        }
+        const QByteArray filename = path.toUtf8();
+        QPDFWriter writer(pdf, filename.constData());
+        writer.write();
+    }
+    mervin::RenderEngine engine;
+    mervin::RenderEngine::testing::failPageImages(engine, [](int page) { return page == 0; });
+    auto document = engine.openDocument(path);
+    QVERIFY(document);
+    ExtractDialog::Source input = source(path);
+    input.mode = ExtractPlan::Mode::Delete;
+    input.seedPage.reset();
+    input.viewerPageCount = 4;
+    input.doc = document.get();
+    input.engine = &engine;
+    ExtractDialog dialog(input);
+    prepare(dialog);
+    ExtractStrip *thumbnails = strip(dialog);
+    QCOMPARE(thumbnails->model()->rowCount(), 4);
+    const auto centerColor = [thumbnails](int row) {
+        const QRect cell = thumbnails->visualRect(thumbnails->model()->index(row, 0));
+        const QImage image = thumbnails->viewport()->grab().toImage();
+        const qreal dpr = image.devicePixelRatio();
+        return image.pixelColor(QPoint(qRound(cell.center().x() * dpr),
+                                       qRound(cell.center().y() * dpr)));
+    };
+    for (int row = 1; row < 4; ++row)
+        QTRY_VERIFY(centerColor(row).blue() > 200);
+    // The strip renders one page per event-loop turn; let any further turn run.
+    QTest::qWait(300);
+    QCOMPARE(mervin::RenderEngine::testing::pageImages(engine), 4); // the failed page once
+    for (const QEvent::Type type : {QEvent::ScreenChangeInternal, QEvent::DevicePixelRatioChange}) {
+        QEvent screen(type); // the scaling stays as it is
+        QCoreApplication::sendEvent(thumbnails, &screen);
+    }
+    QTest::qWait(300);
+    QCOMPARE(mervin::RenderEngine::testing::pageImages(engine), 4);
+
+    clickCell(dialog, 1); // marks page 2 for deletion, which changes the content
+    QTRY_COMPARE(dialog.choices().specs, QStringList{QStringLiteral("2")});
+    type(output(dialog), QStringLiteral("other.pdf"));
+    QTest::qWait(300);
+    QCOMPARE(mervin::RenderEngine::testing::pageImages(engine), 4);
+
+    thumbnails->setSource(document.get(), &engine);
+    QTRY_COMPARE(mervin::RenderEngine::testing::pageImages(engine), 8); // all four again, the failed one included
 }
 
 QTEST_MAIN(TstExtractDialog)

@@ -5,14 +5,18 @@
 #include "io/JobContext.h"
 
 #include <mupdf/fitz.h>
+#include <mupdf/pdf.h>
 
 #include <QRegularExpression>
 #include <QThread>
 
 #include <algorithm>
+#include <iterator>
 #include <cstring>
 #include <limits>
 #include <mutex>
+#include <unordered_map>
+#include <vector>
 
 namespace mervin {
 
@@ -61,6 +65,24 @@ TextIndex::~TextIndex()
         fz_drop_context(ctx_);
 }
 
+namespace {
+
+// The last character of `page` so far, or null before its first.
+const fz_stext_char *lastChar(const fz_stext_page *page)
+{
+    for (const fz_stext_block *block = page->last_block; block; block = block->prev) {
+        if (block->type != FZ_STEXT_BLOCK_TEXT)
+            continue;
+        for (const fz_stext_line *line = block->u.t.last_line; line; line = line->prev) {
+            if (line->last_char)
+                return line->last_char;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
 const TextIndex::PageText &TextIndex::ensure(int pageNo)
 {
     static PageText empty;
@@ -104,6 +126,21 @@ const TextIndex::PageText &TextIndex::ensure(int pageNo)
     fz_var(cookie);
     fz_var(page);
     fz_var(stext);
+    // Declared before fz_try: a MuPDF error longjmps past the destructors of objects in its
+    // block. `parts` is the text each widget's appearance added, as the last character before
+    // and after it ran, with the widget's position in the page's widget list; `owners` maps
+    // those characters to that position, by pointer because closing the device reorders
+    // right-to-left runs within a line.
+    struct WidgetPart
+    {
+        const fz_stext_char *before;
+        const fz_stext_char *after;
+        int widget;
+    };
+    std::vector<WidgetPart> parts;
+    std::unordered_map<const fz_stext_char *, int> owners;
+    fz_var(parts);
+    fz_var(owners);
     // Text extraction loads the page and parses its content stream, both of
     // which touch the document's (non-thread-safe) object cache. Serialize
     // against the render workers via the document's access lock. Iterating the
@@ -126,8 +163,74 @@ const TextIndex::PageText &TextIndex::ensure(int pageNo)
         stext = fz_new_stext_page(ctx_, bound);
         device = fz_new_stext_device(ctx_, stext, &opts);
         cancelDevice = cancellablePageDevice(ctx_, device, &cookie);
-        fz_run_page(ctx_, page, cancelDevice, fz_identity, &cookie);
+        // An index without geometry, as Find's search uses, needs no widget ownership. With
+        // geometry, fz_run_page() runs in its three parts, so the text is the same, and the
+        // widgets one by one to see which text each adds.
+        pdf_page *ppage = geometry_ ? pdf_page_from_fz_page(ctx_, page) : nullptr;
+        if (!geometry_) {
+            fz_run_page(ctx_, page, cancelDevice, fz_identity, &cookie);
+        } else if (ppage) {
+            fz_run_page_contents(ctx_, page, cancelDevice, fz_identity, &cookie);
+            fz_run_page_annots(ctx_, page, cancelDevice, fz_identity, &cookie);
+            // As fz_run_page_widgets(): an abort ends the widgets' part and goes no further, and
+            // any other error is passed on.
+            fz_try(ctx_) {
+                int position = 0;
+                for (pdf_annot *w = pdf_first_widget(ctx_, ppage); w && !cookie.abort;
+                     w = pdf_next_widget(ctx_, w), ++position) {
+                    const fz_stext_char *before = lastChar(stext);
+                    pdf_run_annot(ctx_, w, cancelDevice, fz_identity, &cookie);
+                    if (const fz_stext_char *after = lastChar(stext); after != before)
+                        parts.push_back({before, after, position});
+                }
+            }
+            fz_catch(ctx_) {
+                cancelDevice->close_device = nullptr;
+                fz_rethrow_unless(ctx_, FZ_ERROR_ABORT);
+                fz_ignore_error(ctx_);
+            }
+        } else {
+            fz_run_page(ctx_, page, cancelDevice, fz_identity, &cookie);
+        }
+        if (!parts.empty()) {
+            // Characters are added at the end of the text, so before the close the text is in
+            // the order the parts ran.
+            std::size_t next = 0;
+            int widget = -1;
+            const auto beginsAfter = [&](const fz_stext_char *at) {
+                if (widget < 0 && next < parts.size() && parts[next].before == at)
+                    widget = parts[next].widget;
+            };
+            beginsAfter(nullptr);
+            for (fz_stext_block *block = stext->first_block; block; block = block->next) {
+                if (block->type != FZ_STEXT_BLOCK_TEXT)
+                    continue;
+                for (fz_stext_line *line = block->u.t.first_line; line; line = line->next) {
+                    for (fz_stext_char *ch = line->first_char; ch; ch = ch->next) {
+                        if (widget >= 0) {
+                            owners.emplace(ch, widget);
+                            if (ch == parts[next].after) {
+                                widget = -1;
+                                ++next;
+                            }
+                        }
+                        beginsAfter(ch);
+                    }
+                }
+            }
+        }
         fz_close_device(ctx_, cancelDevice);
+        // A page without widget text needs no runs: widgetAt() is -1 before the first.
+        const bool owned = !owners.empty();
+        int widget = -1;
+        const auto noteWidget = [&](const fz_stext_char *ch) {
+            const auto found = owners.find(ch);
+            const int owner = found == owners.end() ? -1 : found->second;
+            if (owner != widget) {
+                widget = owner;
+                pt.widgets.emplace_back(static_cast<int>(pt.text.size()), owner);
+            }
+        };
 
         for (fz_stext_block *block = stext->first_block; block; block = block->next) {
             if (block->type != FZ_STEXT_BLOCK_TEXT)
@@ -141,6 +244,8 @@ const TextIndex::PageText &TextIndex::ensure(int pageNo)
                     if (c == 0x09)
                         c = ' '; // normalise tabs to spaces
 
+                    if (owned)
+                        noteWidget(ch);
                     if (QChar::requiresSurrogates(c)) {
                         pt.text.append(QChar(QChar::highSurrogate(c)));
                         pt.text.append(QChar(QChar::lowSurrogate(c)));
@@ -289,6 +394,35 @@ QString TextIndex::textRange(int pageNo, int start, int length)
     start = std::clamp(start, 0, n);
     const int end = std::clamp(start + length, start, n);
     return pt.text.mid(start, end - start);
+}
+
+int TextIndex::widgetAt(int pageNo, int offset)
+{
+    const PageText &pt = ensure(pageNo);
+    const auto after = std::upper_bound(pt.widgets.begin(), pt.widgets.end(), offset,
+        [](int value, const std::pair<int, int> &span) { return value < span.first; });
+    return after == pt.widgets.begin() ? -1 : std::prev(after)->second;
+}
+
+std::vector<TextIndex::WidgetSpan> TextIndex::widgetSpans(int pageNo, int start, int length)
+{
+    const PageText &pt = ensure(pageNo);
+    std::vector<WidgetSpan> spans;
+    const int end = start + length;
+    auto run = std::upper_bound(pt.widgets.begin(), pt.widgets.end(), start,
+        [](int value, const std::pair<int, int> &span) { return value < span.first; });
+    int widget = run == pt.widgets.begin() ? -1 : std::prev(run)->second;
+    for (int at = start; at < end;) {
+        const int next = run == pt.widgets.end() ? end : std::min(end, run->first);
+        if (!spans.empty() && spans.back().widget == widget)
+            spans.back().length += next - at;
+        else
+            spans.push_back({at, next - at, widget});
+        at = next;
+        if (run != pt.widgets.end() && run->first <= at)
+            widget = (run++)->second;
+    }
+    return spans;
 }
 
 std::vector<QRectF> TextIndex::rangeRects(int pageNo, int start, int length)

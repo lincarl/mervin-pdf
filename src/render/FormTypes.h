@@ -42,6 +42,7 @@ struct FormField {
     QStringList options; // choice options (combo/list); empty otherwise
     int choiceIndex = -1; // selected /Opt entry, or -1 for no option or custom combo text
     unsigned flags = 0;  // raw PDF field flags (form_flags::*)
+    int widget = -1;     // the widget's position in the page's widget list
 
     // Resolved font size in page points. Preserve explicit /DA sizes (or the 12pt missing-/DA
     // default). Only 0 Tf means auto: multiline/list use 12pt; single-line/comb/combo derive
@@ -72,6 +73,9 @@ struct FormField {
             return false;
         return type != FormFieldType::Signature && type != FormFieldType::PushButton;
     }
+
+    // Whether Fill Forms mode covers the field with an inline text or choice editor.
+    bool hasEditor() const { return editable() && !isToggle(); }
 };
 
 } // namespace mervin
