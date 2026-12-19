@@ -153,7 +153,7 @@ private:
     void take(); // takes what the running search has finished so far
     void schedule();
     void setList(PrinterList list);
-    void searchHere();
+    bool searchHere(); // whether it found a list
     void followRunning();
     struct Prepared
     {

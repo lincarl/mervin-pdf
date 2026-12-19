@@ -308,10 +308,12 @@ void PrinterSearch::followRunning()
 }
 
 // A listing that could not ask the print server keeps the last list.
-void PrinterSearch::searchHere()
+bool PrinterSearch::searchHere()
 {
-    if (std::optional<PrinterList> found = backend_.search())
+    std::optional<PrinterList> found = backend_.search();
+    if (found)
         setList(std::move(*found));
+    return found.has_value();
 }
 
 void PrinterSearch::take()
@@ -379,7 +381,13 @@ PrinterSearch::Ready PrinterSearch::forDialog()
                 job_->keep.reset();
         }
         schedule();
-        searchHere();
+        if (searchHere() && job_) {
+            // A search that had begun may have listed before this one, and no search
+            // follows it to correct an older list, so its list is dropped.
+            const std::lock_guard<std::mutex> lock(job_->mutex);
+            if (job_->begun)
+                job_->listTaken = true;
+        }
         if (!list_)
             return {PrinterList(), backend_.printer(nullptr), QPrinterInfo()};
         auto prepared = printerForList();

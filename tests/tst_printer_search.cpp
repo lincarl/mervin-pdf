@@ -239,6 +239,7 @@ private slots:
     void resultsArrivingWhileAPrinterIsBuilt();
     void becomingActiveSearchesWhenOverdue();
     void passwordRequestDropsOnlyThatList();
+    void olderSearchLeavesTheListPrintMadeItself();
     void passwordRequestForAPrinterDropsOnlyThePrinter();
     void printWithoutAListSearchesHereAfterAPasswordRequest();
     void exitLeavesARunningSearchBehind();
@@ -1046,6 +1047,56 @@ void TstPrinterSearch::passwordRequestDropsOnlyThatList()
     QCOMPARE(fake->guiSearches, 1);
     QCOMPARE(ready.printer->docName(), QStringLiteral("worker:Home"));
     QVERIFY(finishSearch(*fake, search));
+}
+
+// After a password request, Print lists the printers itself while a search that began
+// earlier still runs. That search's older list must not replace Print's, which would
+// hide a printer added in between until the next search.
+void TstPrinterSearch::olderSearchLeavesTheListPrintMadeItself()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    fake->found = printerList({"Office"}, "Office");
+    PrinterSearch search(FakeSystem::backend(fake));
+    QSignalSpy found(&search, &PrinterSearch::found);
+    search.setShown(true);
+    QTRY_VERIFY(!search.searching());
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->askPasswordForList = true;
+    }
+    fake->now = PrinterSearch::kIntervalMs;
+    search.checkDue();
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(found.size(), 1);
+
+    // The server stops asking. The next search lists Office only and is held while it
+    // reads Office's details.
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->askPasswordForList = false;
+        fake->holdDetails = true;
+    }
+    const int reads = fake->detailReads.load();
+    fake->now = 2 * PrinterSearch::kIntervalMs;
+    search.checkDue();
+    QVERIFY(fake->waitForDetailReads(reads + 1));
+
+    // Home is added, and Print lists both.
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->found = printerList({"Office", "Home"}, "Office");
+    }
+    fake->now = 2 * PrinterSearch::kIntervalMs + 1000;
+    const auto ready = search.forDialog();
+    QCOMPARE(fake->guiSearches, 1);
+    QCOMPARE(names(ready.list), (QStringList{"Office", "Home"}));
+    QCOMPARE(found.size(), 2);
+
+    fake->releaseDetails();
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->started(), 4);
+    QCOMPARE(found.size(), 2);
+    QCOMPARE(names(*search.list()), (QStringList{"Office", "Home"}));
 }
 
 // A request while only the QPrinter is built leaves the list, made without one. The

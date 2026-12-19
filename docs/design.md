@@ -1821,10 +1821,13 @@ a password while it made its list drops that list, which may lack every printer,
 the last list stays and an open dialog does not change. Until a later search makes its
 list without a request, Print searches on the GUI thread, where Qt's password dialog
 answers the server, and starts no search on another thread, which would be refused
-again. Searches still run on their own at the interval, so when the server stops asking,
-lists and live updates return without a restart. A search refused a password only
-while it built the QPrinter for the next dialog keeps its list, and Print builds that
-QPrinter on the GUI thread.
+again. When Print lists the printers there while a search that has begun runs on its
+own thread, that search's list, which may be older, is dropped, as no search follows it
+to correct it; this also leaves Print searching on the GUI thread until the next search
+that makes its list without a request. Searches still run on their own at the interval,
+so when the server stops asking, lists and live updates return without a restart. A
+search refused a password only while it built the QPrinter for the next dialog keeps
+its list, and Print builds that QPrinter on the GUI thread.
 
 This relies on CUPS. The CUPS print devices keep no shared state, CUPS keeps its
 connection state per thread, and QPrinter, its PDF and CUPS engines and QPrinterInfo
