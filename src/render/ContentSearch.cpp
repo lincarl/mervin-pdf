@@ -10,16 +10,13 @@
 #include <mupdf/pdf.h>
 
 #include <QByteArray>
-#include <QDateTime>
 #include <QFileInfo>
 #include <QPointer>
 #include <QThread>
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <condition_variable>
-#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -40,12 +37,6 @@ struct ContentSearch::Shared
     };
     std::function<void(testing::Phase, const QString &)> observer;
     std::mutex mutex;
-    // Notified, with mutex taken, after each generation change, so a wait for a file
-    // to settle ends at once.
-    std::condition_variable wake;
-    std::chrono::milliseconds poll{100};   // guarded by mutex
-    std::chrono::milliseconds bound{1500}; // guarded by mutex
-    std::chrono::milliseconds window{2000}; // guarded by mutex
     std::optional<Request> pending; // guarded by mutex: the newest query not started yet
     bool running = false;           // guarded by mutex: a task is running searches
     // Bumped on every start()/cancel(); a search whose generation is stale stops
@@ -130,18 +121,15 @@ QString makeSnippet(const QString &text, const QString &query)
     return snippet;
 }
 
-// Opens `utf8` on `ctx` and counts its pages, or returns null when MuPDF cannot do
-// both, as for a file still being written.
-fz_document *openDocument(fz_context *ctx, const QByteArray &utf8, int *pages)
+// Opens `utf8` on `ctx`, or returns null when MuPDF cannot read it.
+fz_document *openDocument(fz_context *ctx, const QByteArray &utf8)
 {
     fz_document *doc = nullptr;
     fz_var(doc);
     fz_try(ctx) {
         doc = fz_open_document(ctx, utf8.constData());
-        *pages = fz_count_pages(ctx, doc);
     }
     fz_catch(ctx) {
-        fz_drop_document(ctx, doc);
         doc = nullptr;
     }
     return doc;
@@ -206,9 +194,6 @@ int workerCount()
     return std::clamp(QThread::idealThreadCount(), 1, 4);
 }
 
-// How often a file whose read was not stable is read again.
-constexpr int kRereads = 2;
-
 } // namespace
 
 // Reads files in order on several threads. A thread that finds no unopened file helps
@@ -218,7 +203,6 @@ constexpr int kRereads = 2;
 struct ContentSearch::Scan
 {
     using Deliver = std::function<void(std::function<void(ContentSearch *)>)>;
-    using Observer = std::function<void(testing::Phase, const QString &)>;
 
     struct File
     {
@@ -235,31 +219,18 @@ struct ContentSearch::Scan
         // Unset when helpers cannot join.
         QString key;
         std::optional<SourceStamp> version;
-        // Whether the result is final: the file still had `version` once every page was
-        // read, or no read was stable within the rereads. MuPDF reads pages on demand, so
-        // a file rewritten in place meanwhile mixes both versions.
-        bool checked = false;
-        int rereads = 0;
-        // The stamp at the end of the last wait for the file to settle.
-        std::optional<SourceStamp> settled;
-        int round = 0; // counts reads of the file, so a reader of an earlier one stops
         int match = std::numeric_limits<int>::max();
         QString snippet;
-        // The newest hit any read of the file found, for when no read is stable.
-        int lastMatch = std::numeric_limits<int>::max();
-        QString lastSnippet;
         std::vector<std::pair<int, fz_cookie *>> reading; // pages being read and their cookies
 
         int end() const { return std::min(pages, match); }
-        bool read() const { return started && pages >= 0 && busy == 0 && next >= end(); }
-        bool complete() const { return read() && (checked || !version); }
+        bool complete() const { return started && pages >= 0 && busy == 0 && next >= end(); }
     };
 
     Scan(std::shared_ptr<Shared> shared, const QStringList &paths, QString query,
-         quint64 generation, Deliver deliver, std::chrono::milliseconds poll,
-         std::chrono::milliseconds bound, std::chrono::milliseconds window)
+         quint64 generation, Deliver deliver)
         : shared(std::move(shared)), query(std::move(query)), generation(generation),
-          deliver(std::move(deliver)), poll(poll), bound(bound), window(window)
+          deliver(std::move(deliver))
     {
         files.reserve(paths.size());
         for (const QString &path : paths)
@@ -311,11 +282,11 @@ struct ContentSearch::Scan
         return file.firstMissed ? file.next < file.end() : file.match != 0 && file.pages > 1;
     }
 
-    // Claims the next page of `index` worth reading in `round`, or returns -1.
-    int claim(std::size_t index, int round, fz_cookie *cookie)
+    // Claims the next page of `index` worth reading, or returns -1.
+    int claim(std::size_t index, fz_cookie *cookie)
     {
         File &file = files[index];
-        if (!current() || file.round != round || file.next >= file.end())
+        if (!current() || file.next >= file.end())
             return -1;
         ++file.busy;
         *cookie = {};
@@ -342,25 +313,14 @@ struct ContentSearch::Scan
         deliverReady();
     }
 
-    // An attempt at reading a file that is not trusted yet: whether it opened the file, and
-    // its stamps from before the open and after the last page or the failed open.
-    struct Unsettled
-    {
-        bool opened = false;
-        SourceStamp before;
-        SourceStamp after;
-    };
-
-    // Reads pages of `index` on `doc`, opened for read `round`, until none is left.
-    // Returns the attempt when this thread is to settle the file (settle()).
-    std::optional<Unsettled> readPages(std::unique_lock<std::mutex> &lock, fz_context *ctx,
-                                       fz_document *doc, std::size_t index, int round,
-                                       const Observer &observer)
+    // Reads pages of `index` on `doc` until none is left.
+    void readPages(std::unique_lock<std::mutex> &lock, fz_context *ctx, fz_document *doc,
+                   std::size_t index)
     {
         pdf_document *pdf = pdf_specifics(ctx, doc);
         bool first = true;
         fz_cookie cookie;
-        for (int page = claim(index, round, &cookie); page >= 0; page = claim(index, round, &cookie)) {
+        for (int page = claim(index, &cookie); page >= 0; page = claim(index, &cookie)) {
             lock.unlock();
             QString text;
             bool hit = false;
@@ -371,153 +331,13 @@ struct ContentSearch::Scan
             }
             if (std::exchange(first, false) && pdf)
                 pdf_set_page_tree_cache(ctx, pdf, 1);
-            if (observer)
-                observer(testing::Phase::PageRead, files[index].path);
             lock.lock();
             finishPage(index, page, hit, std::move(snippet));
-        }
-        return check(lock, index, round);
-    }
-
-    // Whether `stamp` was modified less than `window` from now, before or after it. A writer
-    // may still be at such a file, file times can be coarse or rounded up, and a share's
-    // clock can run ahead.
-    bool recent(const SourceStamp &stamp) const
-    {
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        return stamp.exists && std::abs(now - stamp.modified) < window.count();
-    }
-
-    // Whether a file read with `stamp` counts as settled at it: it is not recent, or a wait
-    // for it to settle ended at that stamp.
-    bool settledAt(const File &file, const SourceStamp &stamp) const
-    {
-        return !recent(stamp) || (file.settled && *file.settled == stamp);
-    }
-
-    // The thread that finds `index` read in `round` with no other reader reads its stamp
-    // again. Returns the attempt when it is not trusted at once, holding the file.
-    std::optional<Unsettled> check(std::unique_lock<std::mutex> &lock, std::size_t index, int round)
-    {
-        File &file = files[index];
-        if (!current() || file.round != round || !file.read() || file.checked || !file.version)
-            return std::nullopt;
-        ++file.busy; // keeps the file incomplete without the lock
-        const QString path = file.path;
-        lock.unlock();
-        const SourceStamp after = sourceStamp(path);
-        lock.lock();
-        --file.busy;
-        if (file.match != std::numeric_limits<int>::max()) {
-            file.lastMatch = file.match;
-            file.lastSnippet = file.snippet;
-        }
-        if (!current() || (after == *file.version && settledAt(file, after))) {
-            file.checked = true;
-            deliverReady();
-            return std::nullopt;
-        }
-        if (after.missing) {
-            finalize(file, std::numeric_limits<int>::max(), QString());
-            return std::nullopt;
-        }
-        file.busy = 1;
-        return Unsettled{true, *file.version, after};
-    }
-
-    // Waits for the file of an attempt not trusted yet to settle. Then trusts an attempt
-    // that opened the file and had the settled stamp throughout, or ends the file, or
-    // prepares another read and returns true. Called and returns with `lock` held, while
-    // this thread holds the file.
-    bool settle(std::unique_lock<std::mutex> &lock, std::size_t index, const QString &key,
-                const Unsettled &attempt, const Observer &observer)
-    {
-        const QString path = files[index].path;
-        const std::optional<SourceStamp> earlier = files[index].settled;
-        lock.unlock();
-        const SourceStamp settled = waitUntilSettled(path, key, earlier, observer);
-        lock.lock();
-        File &file = files[index];
-        file.busy = 0;
-        file.settled = settled;
-        if (!current() || settled.missing) {
-            finalize(file, std::numeric_limits<int>::max(), QString());
-            return false;
-        }
-        if (attempt.opened && attempt.before == attempt.after && attempt.after == settled) {
-            file.checked = true;
-            deliverReady();
-            return false;
-        }
-        if (!startReread(file)) {
-            conclude(file);
-            return false;
-        }
-        file.busy = 1;
-        return true;
-    }
-
-    // Prepares another read of `file`, unless its rereads are used up.
-    bool startReread(File &file)
-    {
-        if (!current() || file.rereads >= kRereads)
-            return false;
-        ++file.rereads;
-        ++file.round;
-        file.pages = -1;
-        file.next = 0;
-        file.firstMissed = false;
-        file.match = std::numeric_limits<int>::max();
-        file.snippet.clear();
-        return true;
-    }
-
-    // Ends `file` with the newest hit any read found, or a miss.
-    void conclude(File &file)
-    {
-        finalize(file, file.lastMatch, file.lastSnippet);
-    }
-
-    void finalize(File &file, int match, QString snippet)
-    {
-        file.pages = 0;
-        file.next = 0;
-        file.match = match;
-        file.snippet = std::move(snippet);
-        file.checked = true;
-        deliverReady();
-    }
-
-    // Waits until `path` has settled: two stamps in a row alike, `poll` apart, while no
-    // writer of Mervin's has it, and the file is not recent or still has the stamp
-    // `earlier`, at which an earlier wait ended. Gives up after `bound`, and at once when
-    // this search is replaced or its service destroyed. Holds no lock of the scan
-    // meanwhile. Returns the last stamp it read.
-    SourceStamp waitUntilSettled(const QString &path, const QString &key,
-                                 const std::optional<SourceStamp> &earlier, const Observer &observer)
-    {
-        if (observer)
-            observer(testing::Phase::Settling, path);
-        const auto deadline = std::chrono::steady_clock::now() + bound;
-        SourceStamp last = sourceStamp(path);
-        for (;;) {
-            {
-                std::unique_lock lock(shared->mutex);
-                if (shared->wake.wait_for(lock, poll, [this] { return !current(); }))
-                    return last;
-            }
-            if (observer)
-                observer(testing::Phase::Polling, path);
-            const SourceStamp now = sourceStamp(path);
-            const bool quiet = now == last && (!recent(now) || (earlier && now == *earlier));
-            if ((quiet && !job::destinationInUse(key)) || std::chrono::steady_clock::now() >= deadline)
-                return now;
-            last = now;
         }
     }
 
     // Opens the next file, or helps with an open one, until no work is left.
-    void work(fz_context *ctx, const Observer &observer)
+    void work(fz_context *ctx, const std::function<void(testing::Phase, const QString &)> &observer)
     {
         std::vector<bool> visited(files.size());
         std::unique_lock lock(mutex);
@@ -528,7 +348,7 @@ struct ContentSearch::Scan
                 files[index].busy = 1;
                 const QString path = files[index].path;
                 lock.unlock();
-                open(lock, ctx, index, path, std::nullopt, observer);
+                open(lock, ctx, index, path, observer);
                 continue;
             }
             std::size_t index = delivered;
@@ -550,107 +370,63 @@ struct ContentSearch::Scan
             const QString path = files[index].path;
             const QString key = files[index].key;
             const SourceStamp version = *files[index].version;
-            // A read that starts while this thread opens the file is of another version.
-            const int round = files[index].round;
             lock.unlock();
             // Like the opening thread, skip a file a writer has started on since.
-            int pages = 0;
-            fz_document *doc = job::destinationInUse(key) ? nullptr : openDocument(ctx, path.toUtf8(), &pages);
+            fz_document *doc = job::destinationInUse(key) ? nullptr : openDocument(ctx, path.toUtf8());
             // A file replaced or changed since the opening thread read it could give
             // different pages. Checked after the open, which fixes the version read.
             const bool same = doc && sourceStamp(path) == version;
-            if (same && observer)
-                observer(testing::Phase::HelperOpened, path);
             lock.lock();
             if (!doc)
                 continue;
-            const std::optional<Unsettled> pending =
-                same ? readPages(lock, ctx, doc, index, round, observer) : std::nullopt;
+            if (same)
+                readPages(lock, ctx, doc, index);
             lock.unlock();
             fz_drop_document(ctx, doc);
-            if (same && observer)
-                observer(testing::Phase::HelperDone, path);
-            if (pending)
-                open(lock, ctx, index, path, pending, observer);
-            else
-                lock.lock();
+            lock.lock();
         }
     }
 
-    // Reads file `index`, which this thread holds, until an attempt is trusted or the
-    // rereads are used up. `pending` is an attempt at the file to settle first. Called
-    // without `lock`, returns with it held.
+    // Opens a file this thread started and reads its pages. Returns with `lock` held.
     void open(std::unique_lock<std::mutex> &lock, fz_context *ctx, std::size_t index,
-              const QString &path, std::optional<Unsettled> pending, const Observer &observer)
+              const QString &path, const std::function<void(testing::Phase, const QString &)> &observer)
     {
         // Resolve links on this worker. The query skips known writers without
         // reserving reads against a writer that starts afterward.
         const QString key = fileKey(QFileInfo(path));
-        for (;;) {
-            if (pending) {
-                lock.lock();
-                if (!settle(lock, index, key, *pending, observer))
-                    return;
-                lock.unlock();
-                pending.reset();
-            }
-            fz_document *doc = nullptr;
-            int pages = 0;
-            SourceStamp before;
-            SourceStamp after; // after a failed open, or of a file a writer of Mervin's has
-            bool inUse = false;
-            if (current()) {
-                inUse = job::destinationInUse(key);
-                if (inUse) {
-                    after = sourceStamp(path);
-                } else {
-                    if (observer)
-                        observer(testing::Phase::Opening, path);
-                    // Before the open, so a version written meanwhile differs from it.
-                    before = sourceStamp(path);
-                    doc = openDocument(ctx, path.toUtf8(), &pages);
-                    if (doc) {
-                        skipPageTreeForFirstPage(ctx, doc);
-                    } else if (before.exists) {
-                        if (observer)
-                            observer(testing::Phase::OpenFailed, path);
-                        after = sourceStamp(path);
-                    }
+        fz_document *doc = nullptr;
+        int pages = 0;
+        std::optional<SourceStamp> version;
+        if (current() && !job::destinationInUse(key)) {
+            if (observer)
+                observer(testing::Phase::Opening, path);
+            // Before the open, so a version written meanwhile differs from it.
+            const SourceStamp before = sourceStamp(path);
+            doc = openDocument(ctx, path.toUtf8());
+            if (doc && before.exists)
+                version = before;
+            if (doc) {
+                fz_try(ctx) {
+                    pages = fz_count_pages(ctx, doc);
                 }
-            }
-            lock.lock();
-            File &file = files[index];
-            file.key = key;
-            if (!doc) {
-                const bool reread = file.rereads > 0;
-                const bool lookupFailed = !inUse && !before.exists && !before.missing;
-                // An existing file that cannot be opened and that no writer is at.
-                const bool unreadable = !inUse && before.exists && after == before && !recent(after);
-                const bool missing = inUse ? after.missing : before.missing || after.missing;
-                if (current() && !missing && !unreadable && !lookupFailed && (reread || !inUse)) {
-                    pending = Unsettled{false, before, after}; // the file keeps this thread's hold
-                    lock.unlock();
-                    continue;
+                fz_catch(ctx) {
+                    pages = 0;
                 }
-                --file.busy;
-                if (current() && reread && (lookupFailed || unreadable))
-                    conclude(file);
-                else
-                    finalize(file, std::numeric_limits<int>::max(), QString());
-                return;
+                skipPageTreeForFirstPage(ctx, doc);
             }
-            file.pages = std::max(pages, 0);
-            if (before.exists)
-                file.version = before;
-            --file.busy;
-            deliverReady();
-            pending = readPages(lock, ctx, doc, index, file.round, observer);
+        }
+        lock.lock();
+        File &file = files[index];
+        file.pages = std::max(pages, 0);
+        file.key = key;
+        file.version = version;
+        --file.busy;
+        deliverReady(); // a skipped writer still counts as a checked input
+        if (doc) {
+            readPages(lock, ctx, doc, index);
             lock.unlock();
             fz_drop_document(ctx, doc);
-            if (!pending) {
-                lock.lock();
-                return;
-            }
+            lock.lock();
         }
     }
 
@@ -658,9 +434,6 @@ struct ContentSearch::Scan
     const QString query;
     const quint64 generation;
     const Deliver deliver;
-    const std::chrono::milliseconds poll;
-    const std::chrono::milliseconds bound;
-    const std::chrono::milliseconds window;
 
     std::mutex mutex;
     std::condition_variable changed;
@@ -682,11 +455,8 @@ ContentSearch::ContentSearch(QObject *parent)
 ContentSearch::~ContentSearch()
 {
     shared_->generation.fetch_add(1);
-    {
-        std::lock_guard lock(shared_->mutex);
-        shared_->pending.reset();
-    }
-    shared_->wake.notify_all();
+    std::lock_guard lock(shared_->mutex);
+    shared_->pending.reset();
 }
 
 void ContentSearch::testing::observe(
@@ -696,16 +466,6 @@ void ContentSearch::testing::observe(
     search.shared_->observer = std::move(observer);
 }
 
-void ContentSearch::testing::settleTiming(ContentSearch &search, std::chrono::milliseconds poll,
-                                          std::chrono::milliseconds bound,
-                                          std::chrono::milliseconds window)
-{
-    std::lock_guard lock(search.shared_->mutex);
-    search.shared_->poll = poll;
-    search.shared_->bound = bound;
-    search.shared_->window = window;
-}
-
 void ContentSearch::cancel()
 {
     shared_->generation.fetch_add(1);
@@ -713,7 +473,6 @@ void ContentSearch::cancel()
         std::lock_guard lock(shared_->mutex);
         shared_->pending.reset();
     }
-    shared_->wake.notify_all();
     if (std::exchange(running_, false))
         emit finished(true, 0);
 }
@@ -728,7 +487,6 @@ void ContentSearch::start(const QStringList &paths, const QString &query)
             std::lock_guard lock(shared_->mutex);
             shared_->pending.reset();
         }
-        shared_->wake.notify_all();
         emit finished(false, 0);
         return;
     }
@@ -738,7 +496,6 @@ void ContentSearch::start(const QStringList &paths, const QString &query)
         shared_->pending = Shared::Request{paths, query, generation};
         startTask = !std::exchange(shared_->running, true);
     }
-    shared_->wake.notify_all();
     if (startTask)
         background::start([shared = shared_] { drain(shared); });
 }
@@ -777,15 +534,9 @@ void ContentSearch::run(const std::shared_ptr<Shared> &shared, const QStringList
                         const QString &query, quint64 generation, fz_context *ctx)
 {
     std::function<void(testing::Phase, const QString &)> observer;
-    std::chrono::milliseconds poll;
-    std::chrono::milliseconds bound;
-    std::chrono::milliseconds window;
     {
         std::lock_guard lock(shared->mutex);
         observer = shared->observer;
-        poll = shared->poll;
-        bound = shared->bound;
-        window = shared->window;
     }
     if (observer)
         observer(testing::Phase::Started, query);
@@ -800,7 +551,7 @@ void ContentSearch::run(const std::shared_ptr<Shared> &shared, const QStringList
         });
     };
 
-    auto scan = std::make_shared<Scan>(shared, paths, query, generation, deliver, poll, bound, window);
+    auto scan = std::make_shared<Scan>(shared, paths, query, generation, deliver);
     if (ctx) {
         // Clone here, not on the helpers: cloning reads `ctx`, which this thread uses.
         std::vector<fz_context *> helpers;

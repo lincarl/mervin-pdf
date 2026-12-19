@@ -4,7 +4,6 @@
 #include <QString>
 #include <QStringList>
 
-#include <chrono>
 #include <memory>
 #include <functional>
 
@@ -19,16 +18,7 @@ namespace mervin {
 // helper tasks and starts the next query only after they end. Nothing waits for them, so a file
 // on a share that stopped answering cannot hold up the window. A search stuck in such a file
 // keeps only the newest query waiting and starts it once the file answers, so stuck searches
-// never collect threads. Each attempt at a file reads its stamp before the open and after the
-// last page. A file is recent when it was changed within two seconds of now. It has settled when
-// its stamp did not change over a poll and it is not recent, or it still has the stamp a wait for
-// it to settle ended at. An attempt that opened the file with the stamp unchanged and settled
-// counts at once. A first attempt whose open fails on an unchanged file that is not recent is a
-// miss at once. Any other attempt waits until the file has settled, at most 1.5 s, counts when
-// it opened the file and kept the stamp the wait ended at, and otherwise reads the file again, up
-// to twice. A reread whose open fails on an unchanged file that is not recent ends the rereads. Without an attempt that counts, the newest hit any
-// read found counts, or a miss once the file is known to be gone. It shares nothing with the
-// render engine.
+// never collect threads. It shares nothing with the render engine.
 class ContentSearch : public QObject
 {
     Q_OBJECT
@@ -49,22 +39,11 @@ public:
     bool isRunning() const { return running_; }
 
     struct testing {
-        // PageRead follows the reading of one page of the file it names. HelperOpened
-        // follows a helper's own open of a file it joins, once the stamp matched and
-        // before it takes pages, and HelperDone follows its leaving that file. OpenFailed
-        // comes before the stamp is read again after an open that failed. Settling starts
-        // a wait for the file to settle, and Polling comes before each stamp it reads.
-        enum class Phase { Started, Opening, PageRead, HelperOpened, HelperDone, OpenFailed,
-                           Settling, Polling };
+        enum class Phase { Started, Opening };
         // Observes actual worker phases. Set before start. Callbacks run off the UI thread,
         // on several worker threads at once.
         static void observe(ContentSearch &search,
                             std::function<void(Phase, const QString &)> observer);
-        // The interval between stamps while a file settles, how long one wait lasts at
-        // most, and how long after its last change a file counts as recent. Set before
-        // start.
-        static void settleTiming(ContentSearch &search, std::chrono::milliseconds poll,
-                                 std::chrono::milliseconds bound, std::chrono::milliseconds window);
     };
 
 signals:
