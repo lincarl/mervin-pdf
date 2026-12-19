@@ -330,7 +330,7 @@ void TstPrinterSearch::onlyOneSearchRunsAtATime()
     }
     fake->now = PrinterSearch::kIntervalMs;
     search.checkDue();
-    QVERIFY(search.searching());
+    QVERIFY(fake->waitForSearches(2));
     QCOMPARE(background::running(), 1);
 
     // Neither Print, the interval nor showing again starts another one meanwhile.
@@ -344,12 +344,9 @@ void TstPrinterSearch::onlyOneSearchRunsAtATime()
     QVERIFY(!search.dueAt());
     QCOMPARE(background::running(), 1);
 
-    // The running search counts as the one Print started, so the interval starts
-    // from Print.
-    fake->now = PrinterSearch::kIntervalMs + 6000;
+    // The search Print came during had begun its listing, so one more follows it.
     QVERIFY(finishSearch(*fake, search));
-    QCOMPARE(fake->started(), 2);
-    QCOMPARE(search.dueAt(), 2 * PrinterSearch::kIntervalMs + 5000);
+    QCOMPARE(fake->started(), 3);
 }
 
 void TstPrinterSearch::printWithAListDoesNotWait()
@@ -399,8 +396,9 @@ void TstPrinterSearch::printWithoutAListWaitsForTheRunningSearch()
     QCOMPARE(ready.list.defaultName, QStringLiteral("Office"));
     QVERIFY(ready.printer);
     QCOMPARE(ready.printer->docName(), QStringLiteral("gui:"));
-    QCOMPARE(fake->started(), 1);
+    // The search Print came during is followed by one more.
     QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->started(), 2);
 }
 
 void TstPrinterSearch::printWithoutAListOrSearchSearchesAtOnce()
@@ -835,16 +833,19 @@ void TstPrinterSearch::printDuringAListingIsFollowedByOneSearch()
     QCOMPARE(names(found.last().first().value<PrinterList>()), (QStringList{"Office", "Home"}));
     QCOMPARE(search.dueAt(), 2 * PrinterSearch::kIntervalMs + 10);
 
-    // Print before a search's thread began.
+    // Print before a search's thread began. That search counts as the one Print
+    // started, so the interval starts from Print.
     fake->run = nullptr;
     fake->now = 2 * PrinterSearch::kIntervalMs + 10;
     search.checkDue();
     QVERIFY(search.searching());
+    fake->now = 2 * PrinterSearch::kIntervalMs + 20;
     search.forDialog();
     fake->run = background::startUnawaited;
     fake->run(std::exchange(fake->parked, nullptr));
     QTRY_VERIFY(!search.searching());
     QCOMPARE(fake->started(), 4);
+    QCOMPARE(search.dueAt(), 3 * PrinterSearch::kIntervalMs + 20);
 }
 
 void TstPrinterSearch::firstSearchWaitsForItsDelay()
