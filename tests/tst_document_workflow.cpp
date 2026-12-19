@@ -17,6 +17,7 @@
 #include "session/SessionStore.h"
 #include "ui/DetachableTabBar.h"
 #include "ui/MainWindow.h"
+#include "ui/MeasurePanel.h"
 #include "ui/TabPage.h"
 #include "ui/FindCard.h"
 #include "ui/ThemeTokens.h"
@@ -37,6 +38,7 @@
 #include <QMap>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPointer>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -3250,6 +3252,64 @@ private slots:
         QCOMPARE(bar->maximum(), 0);
         QVERIFY(home().intersects(editor->geometry()));
         QVERIFY(!card->geometry().intersects(editor->geometry()));
+        viewer->setDocument(nullptr);
+    }
+
+    // Dragging the Measure panel drags the card's usual place with it. Once that place is
+    // clear of the match, the card leaves the corner and takes it.
+    void draggingAnotherPanelBringsTheCardBack()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("corners.pdf"));
+        QVERIFY(writeCornersPdf(path));
+        SearchDeliveries deliveries;
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 700);
+        tab.show();
+        QVERIFY(tab.open(path));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setZoomEaseMs(0);
+        viewer->setZoomMode(ViewerWidget::ZoomMode::FitPage);
+        viewer->setMeasureMode(true);
+        QWidget *panel = tab.measurePanel();
+        QTRY_VERIFY(panel->isVisible());
+        FindCard *card = tab.findCard();
+        card->open(QStringLiteral("absent"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        const QRect usual = card->geometry();
+        card->open(QStringLiteral("Cedar"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents();
+        card->next();
+        QCOMPARE(viewer->currentMatchNumber(), 2);
+        QTRY_VERIFY(cardInTheCorner(card, usual));
+        QCoreApplication::sendPostedEvents();
+        QVERIFY(cardInTheCorner(card, usual));
+        const QRect corner = card->geometry();
+
+        const QPoint body(2, 2);
+        QVERIFY(!panel->childAt(body));
+        const QPoint global(400, 300);
+        const QPoint delta(0, 300);
+        QMouseEvent press(QEvent::MouseButtonPress, body, global, Qt::LeftButton, Qt::LeftButton, {});
+        QCoreApplication::sendEvent(panel, &press);
+        QMouseEvent move(QEvent::MouseMove, body + delta, global + delta, Qt::NoButton, Qt::LeftButton, {});
+        QCoreApplication::sendEvent(panel, &move);
+        QMouseEvent release(QEvent::MouseButtonRelease, body + delta, global + delta, Qt::LeftButton,
+                            Qt::NoButton, {});
+        QCoreApplication::sendEvent(panel, &release);
+
+        QVERIFY(panel->geometry().top() > usual.bottom() + 200);
+        QVERIFY(!panel->geometry().intersects(corner));
+        // No wait: a later view update would also bring the card back.
+        QCoreApplication::sendPostedEvents();
+        QVERIFY(!cardInTheCorner(card, usual));
+        QCOMPARE(card->geometry().right(), panel->geometry().right());
+        QVERIFY(card->geometry().bottom() < panel->geometry().top());
+        QVERIFY(card->geometry().top() > usual.bottom());
         viewer->setDocument(nullptr);
     }
 

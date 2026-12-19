@@ -2452,8 +2452,12 @@ std::optional<QRectF> ViewerWidget::matchCanvasRect(int matchIndex) const
 
 void ViewerWidget::setFindCard(QWidget *card, PanelStack *stack)
 {
+    if (findStack_)
+        disconnect(findStack_, nullptr, this, nullptr);
     findCard_ = card;
     findStack_ = stack;
+    if (stack)
+        connect(stack, &PanelStack::stackDragged, this, [this] { placeFindCard(false); });
 }
 
 void ViewerWidget::keepClearOfFindCard(const QRectF &canvasRect)

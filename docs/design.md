@@ -1048,8 +1048,12 @@ viewer moves the card aside under the same conditions while the current match li
 its usual place, without scrolling, and puts it back once the match is clear of that
 place or no match is current. A scroll only puts back a card that is aside and never
 moves it there, so the card does not hop while the user scrolls. Ending the search or
-closing Find puts the card back. Dragging it from the corner moves the stack from there. The stack also raises its panels above
-widgets the viewport gains later, such as form field editors.
+closing Find puts the card back. Dragging another panel of the stack moves the card's
+usual place too, and the card comes back once that place is clear of the match (the
+stack's `stackDragged` signal). Dragging the card from the corner moves the stack from
+there.
+The stack also raises its panels above widgets the viewport gains later, such as form
+field editors.
 
 Recent-file content search runs on its own worker and opens files independently. It
 returns the first matching page and a short snippet for each file. The Recent page's

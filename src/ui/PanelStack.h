@@ -43,6 +43,10 @@ public:
     // Where the stack places `panel`, also while it is aside.
     QRect stackGeometry(const QWidget *panel) const;
 
+signals:
+    // A drag moved the stack, and with it the usual place of a panel that is aside.
+    void stackDragged();
+
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 

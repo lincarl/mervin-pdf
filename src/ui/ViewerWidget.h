@@ -745,8 +745,9 @@ private:
     std::optional<QRectF> matchCanvasRect(int matchIndex) const;
     // Shows the find card aside while the current match lies under its usual place, and
     // puts it back otherwise. Without `mayMove` it only puts back a card that is aside, as
-    // after a scroll, so the card does not hop while the user scrolls. The scheduled form
-    // runs once the current event is done, after a zoom or resize has also scrolled.
+    // after a scroll or a drag of the panels, so the card does not hop while the user
+    // scrolls or drags. The scheduled form runs once the current event is done, after a
+    // zoom or resize has also scrolled.
     void placeFindCard(bool mayMove);
     void scheduleFindCardPlace(bool mayMove);
 

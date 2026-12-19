@@ -144,6 +144,7 @@ void PanelStack::nudge(const QWidget *dragged, const QPoint &delta)
     }
     anchor_ += delta;
     relayout();
+    emit stackDragged();
 }
 
 bool PanelStack::eventFilter(QObject *watched, QEvent *event)
