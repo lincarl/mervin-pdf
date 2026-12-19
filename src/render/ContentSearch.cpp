@@ -19,6 +19,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -239,6 +240,8 @@ struct ContentSearch::Scan
         // a file rewritten in place meanwhile mixes both versions.
         bool checked = false;
         int rereads = 0;
+        // The stamp at the end of the last wait for the file to settle.
+        std::optional<SourceStamp> settled;
         int round = 0; // counts reads of the file, so a reader of an earlier one stops
         int match = std::numeric_limits<int>::max();
         QString snippet;
@@ -376,12 +379,20 @@ struct ContentSearch::Scan
         return check(lock, index, round);
     }
 
-    // Whether `stamp` was modified less than `window` ago and not in the future. A writer
-    // may still be at such a file, and file times can be coarse.
+    // Whether `stamp` was modified less than `window` from now, before or after it. A writer
+    // may still be at such a file, file times can be coarse or rounded up, and a share's
+    // clock can run ahead.
     bool recent(const SourceStamp &stamp) const
     {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        return stamp.exists && stamp.modified <= now && now - stamp.modified < window.count();
+        return stamp.exists && std::abs(now - stamp.modified) < window.count();
+    }
+
+    // Whether a file read with `stamp` counts as settled at it: it is not recent, or a wait
+    // for it to settle ended at that stamp.
+    bool settledAt(const File &file, const SourceStamp &stamp) const
+    {
+        return !recent(stamp) || (file.settled && *file.settled == stamp);
     }
 
     // The thread that finds `index` read in `round` with no other reader reads its stamp
@@ -401,7 +412,7 @@ struct ContentSearch::Scan
             file.lastMatch = file.match;
             file.lastSnippet = file.snippet;
         }
-        if (!current() || (after == *file.version && !recent(after))) {
+        if (!current() || (after == *file.version && settledAt(file, after))) {
             file.checked = true;
             deliverReady();
             return std::nullopt;
@@ -422,11 +433,13 @@ struct ContentSearch::Scan
                 const Unsettled &attempt, const Observer &observer)
     {
         const QString path = files[index].path;
+        const std::optional<SourceStamp> earlier = files[index].settled;
         lock.unlock();
-        const SourceStamp settled = waitUntilSettled(path, key, observer);
+        const SourceStamp settled = waitUntilSettled(path, key, earlier, observer);
         lock.lock();
         File &file = files[index];
         file.busy = 0;
+        file.settled = settled;
         if (!current() || settled.missing) {
             finalize(file, std::numeric_limits<int>::max(), QString());
             return false;
@@ -476,10 +489,12 @@ struct ContentSearch::Scan
     }
 
     // Waits until `path` has settled: two stamps in a row alike, `poll` apart, while no
-    // writer of Mervin's has it. Gives up after `bound`, and at once when this search is
-    // replaced or its service destroyed. Holds no lock of the scan meanwhile. Returns the
-    // last stamp it read.
-    SourceStamp waitUntilSettled(const QString &path, const QString &key, const Observer &observer)
+    // writer of Mervin's has it, and the file is not recent or still has the stamp
+    // `earlier`, at which an earlier wait ended. Gives up after `bound`, and at once when
+    // this search is replaced or its service destroyed. Holds no lock of the scan
+    // meanwhile. Returns the last stamp it read.
+    SourceStamp waitUntilSettled(const QString &path, const QString &key,
+                                 const std::optional<SourceStamp> &earlier, const Observer &observer)
     {
         if (observer)
             observer(testing::Phase::Settling, path);
@@ -494,7 +509,8 @@ struct ContentSearch::Scan
             if (observer)
                 observer(testing::Phase::Polling, path);
             const SourceStamp now = sourceStamp(path);
-            if ((now == last && !job::destinationInUse(key)) || std::chrono::steady_clock::now() >= deadline)
+            const bool quiet = now == last && (!recent(now) || (earlier && now == *earlier));
+            if ((quiet && !job::destinationInUse(key)) || std::chrono::steady_clock::now() >= deadline)
                 return now;
             last = now;
         }
@@ -608,15 +624,16 @@ struct ContentSearch::Scan
             if (!doc) {
                 const bool reread = file.rereads > 0;
                 const bool lookupFailed = !inUse && !before.exists && !before.missing;
-                const bool broken = !inUse && before.exists && after == before && !recent(after);
+                // An existing file that cannot be opened and that no writer is at.
+                const bool unreadable = !inUse && before.exists && after == before && !recent(after);
                 const bool missing = inUse ? after.missing : before.missing || after.missing;
-                if (current() && !missing && !broken && !lookupFailed && (reread || !inUse)) {
+                if (current() && !missing && !unreadable && !lookupFailed && (reread || !inUse)) {
                     pending = Unsettled{false, before, after}; // the file keeps this thread's hold
                     lock.unlock();
                     continue;
                 }
                 --file.busy;
-                if (current() && reread && lookupFailed)
+                if (current() && reread && (lookupFailed || unreadable))
                     conclude(file);
                 else
                     finalize(file, std::numeric_limits<int>::max(), QString());
