@@ -967,10 +967,17 @@ private slots:
         QVERIFY(mervin::testing::suspendAndWait(tab));
         QVERIFY(!tab.isLoaded());
         QTest::qWait(400); // the card's typing delay passes meanwhile
+        auto requested = std::make_shared<QStringList>(); // on this thread
+        DocumentSearch::testing::observe([requested](auto phase, const QString &query) {
+            if (phase == DocumentSearch::testing::Phase::Requested)
+                requested->append(query);
+        });
+        const auto reset = qScopeGuard([] { DocumentSearch::testing::observe({}); });
         QVERIFY(tab.resume());
         QTRY_COMPARE(viewer->findQuery(), QStringLiteral("value-2"));
         QTRY_COMPARE(viewer->matchCount(), 1);
         QCOMPARE(viewer->currentMatchNumber(), 1);
+        QCOMPARE(*requested, QStringList{QStringLiteral("value-2")}); // one search, the card's
     }
 
     /// Keeps in-progress measurement points editable across recovery resume.
@@ -1773,6 +1780,8 @@ private slots:
                 queued->release();
                 return;
             }
+            if (phase != DocumentSearch::testing::Phase::Started)
+                return;
             if (starts->fetch_add(1) == 0) {
                 entered->release();
                 release->tryAcquire(1, 10000);

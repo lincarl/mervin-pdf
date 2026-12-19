@@ -406,6 +406,10 @@ void ViewerWidget::restoreResumeState(const ResumeState &state)
 
 void ViewerWidget::restoreFind(const FindResume &find)
 {
+    if (find.query.isEmpty()) {
+        clearFind();
+        return;
+    }
     findQuery_ = find.query;
     findCaseSensitive_ = find.caseSensitive;
     findWholeWord_ = find.wholeWord;

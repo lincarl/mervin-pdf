@@ -857,8 +857,17 @@ bool TabPage::open(const QString &path, const QString &password, QString *error,
 
 void TabPage::restoreViewer()
 {
-    viewer_->restoreResumeState(saved_->viewer);
-    alignFindWithCard();
+    ViewerWidget::ResumeState state = saved_->viewer;
+    findCard_->discardPending();
+    if (!findCard_->isOpen()) {
+        state.find = {};
+    } else if (findCard_->query() != state.find.query
+               || findCard_->caseSensitive() != state.find.caseSensitive
+               || findCard_->wholeWord() != state.find.wholeWord) {
+        state.find = {findCard_->query(), findCard_->caseSensitive(), findCard_->wholeWord(), -1,
+                      ViewerWidget::FindTarget{ViewerWidget::FindTarget::Kind::Nearest}};
+    }
+    viewer_->restoreResumeState(state);
 }
 
 void TabPage::alignFindWithCard()
@@ -2133,8 +2142,8 @@ void TabPage::endOperation()
     still_->setPicture({});
     if (doc_) {
         viewer_->show();
-        viewer_->resumeAfterOperation();
         alignFindWithCard();
+        viewer_->resumeAfterOperation();
     } else {
         showPlaceholder(tr("Document is unloaded."), PlaceholderButton::Retry);
     }

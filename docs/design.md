@@ -991,12 +991,13 @@ document. Recovery files store only the current match's index, as before.
 
 The find card is the one source of the query whenever a tab operation ends (Save that
 succeeded, failed or was stopped, among others) and whenever the tab reloads its document
-(`TabPage::alignFindWithCard`). The card delivers typing after 200 ms, so at those points
-the tab drops the card's undelivered typing and compares the card with the viewer: a
-closed card ends the search, and a different query or option starts a new search for
-what the card shows, an empty one with no highlights. A restored search whose query and
-options equal the card's keeps its target, so the same match stays current after a Save
-without moving the view.
+(`TabPage::restoreViewer`, `TabPage::alignFindWithCard`). The card delivers typing after 200 ms, so at those points the tab
+drops the card's undelivered typing and decides from the card what to search before the
+viewer restores or resumes: nothing while the card is closed or empty, and the card's
+query and options otherwise. A saved search whose query and options equal the card's
+keeps its target, so the same match stays current after a Save without moving the view;
+a different query goes to the match nearest the view, as a new search does. So one
+search runs, for the card's query.
 
 In Fill Forms mode the opaque editors over editable text and choice fields cover the
 page's find highlights. So the viewer tints the editor of each field whose widget holds

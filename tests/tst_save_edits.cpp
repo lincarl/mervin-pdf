@@ -783,7 +783,7 @@ private slots:
 
     // The find card's text changes while Save runs, after the viewer has handed its document
     // over, and the card's typing delay passes before Save ends. However Save ends, the
-    // viewer then searches for what the card shows: no highlights for an empty card.
+    // viewer then runs one search, for what the card shows: none for an empty card.
     void saveShowsWhatTheFindCardShows()
     {
         QFETCH(int, end);
@@ -817,6 +817,12 @@ private slots:
                 return step == job::Step::Commit && file == path;
             });
         const auto resetFailure = qScopeGuard([] { job::testing::failWhen({}); });
+        auto requested = std::make_shared<QStringList>(); // on this thread
+        DocumentSearch::testing::observe([requested](auto phase, const QString &searched) {
+            if (phase == DocumentSearch::testing::Phase::Requested)
+                requested->append(searched);
+        });
+        const auto resetObserver = qScopeGuard([] { DocumentSearch::testing::observe({}); });
         job::testing::release();
         QTRY_VERIFY_WITH_TIMEOUT(outcome.completion.has_value(), 10000);
         QCOMPARE(int(outcome.completion->result), int(end == 0 ? TabPage::SaveResult::Saved
@@ -828,6 +834,46 @@ private slots:
         QTRY_COMPARE(viewer->matchCount(), query.isEmpty() ? 0 : 1);
         QCOMPARE(tab.findCard()->findChild<QLabel *>(QStringLiteral("findCount"))->text(),
                  query.isEmpty() ? QString() : QStringLiteral("1 of 1"));
+        // One search, for what the card shows, and none for an empty card.
+        QCOMPARE(*requested, query.isEmpty() ? QStringList() : QStringList{query});
+    }
+
+    // A tab operation that keeps the document loaded starts while a search is on its way, and
+    // ends while the find card's typing is not delivered yet. The viewer then runs one search,
+    // for what the card shows, not the paused one first.
+    void operationEndRunsOneSearchForTheCard()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("form.pdf"));
+        QVERIFY(QFile::copy(QStringLiteral(MERVIN_FORM_PDF), path));
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 900);
+        tab.show();
+        QVERIFY(tab.open(path));
+        auto *viewer = tab.viewer();
+        job::testing::holdWhen([path](job::Step step, const QString &file) {
+            return step == job::Step::Reading && file == path;
+        });
+        tab.findCard()->open(QStringLiteral("value")); // its matches arrive no sooner than the next event
+        TabPage::Operation operation;
+        operation.destination = files.path();
+        operation.work = [path] { job::reading(path); };
+        tab.startOperation(std::move(operation));
+        QTRY_COMPARE_WITH_TIMEOUT(job::testing::held(), 1, 10000);
+        auto requested = std::make_shared<QStringList>(); // on this thread
+        DocumentSearch::testing::observe([requested](auto phase, const QString &searched) {
+            if (phase == DocumentSearch::testing::Phase::Requested)
+                requested->append(searched);
+        });
+        const auto resetObserver = qScopeGuard([] { DocumentSearch::testing::observe({}); });
+        tab.findCard()->findChild<QLineEdit *>()->setText(QStringLiteral("value-2"));
+        job::testing::release(); // the operation ends within the card's typing delay
+        QTRY_VERIFY_WITH_TIMEOUT(tab.isUsable(), 10000);
+        QTRY_COMPARE(viewer->findQuery(), QStringLiteral("value-2"));
+        QTRY_COMPARE(viewer->matchCount(), 1);
+        QCOMPARE(*requested, QStringList{QStringLiteral("value-2")});
     }
 
     // Keeps one captured recovery folder when the profile changes during a held Save.

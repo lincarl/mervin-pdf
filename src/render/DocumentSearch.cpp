@@ -65,6 +65,13 @@ void DocumentSearch::start(Document *document, const QString &query, bool matchC
     cancel();
     if (!document || query.isEmpty())
         return;
+    std::function<void(testing::Phase, const QString &)> observer;
+    {
+        std::lock_guard lock(observerMutex);
+        observer = searchObserver;
+    }
+    if (observer)
+        observer(testing::Phase::Requested, query);
     if (document_ != document->lifetime()) {
         document_ = document->lifetime();
         index_ = std::make_shared<TextIndex>(engine_->baseContext(), document, false);
@@ -73,11 +80,6 @@ void DocumentSearch::start(Document *document, const QString &query, bool matchC
         textsUndecided_ = true;
     }
     const quint64 generation = generation_->load();
-    std::function<void(testing::Phase, const QString &)> observer;
-    {
-        std::lock_guard lock(observerMutex);
-        observer = searchObserver;
-    }
     const QPointer<QObject> owner(this);
     if (texts_) {
         if (observer)

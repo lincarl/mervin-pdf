@@ -321,11 +321,14 @@ private:
     void showWaitBar(const job::State::Snapshot &now);
     // Places the wait bar over the still picture, up to the scroll bar's column.
     void placeWaitBar();
-    void restoreViewer(); // restoreResumeState from saved_, then alignFindWithCard()
-    // Makes the viewer search for what the find card shows: nothing while the card is
-    // closed, and the card's query and options otherwise, typing it has not delivered
-    // yet included. A restored search for the same query and options keeps its current
-    // match. For the points where an operation or a reload restored the viewer.
+    // restoreResumeState from saved_, with what the find card shows as its search: none
+    // while the card is closed, and the card's query and options otherwise, typing it has
+    // not delivered yet included. A saved search with the same query and options keeps its
+    // current match; a different query goes to the match nearest the view, as a new search
+    // does. So the viewer runs one search.
+    void restoreViewer();
+    // Gives the viewer what the find card shows as its search. While an operation pauses the viewer, the
+    // search waits for resumeAfterOperation(), so only that one search runs.
     void alignFindWithCard();
 
     RenderEngine *engine_;

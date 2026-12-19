@@ -198,7 +198,7 @@ public:
     // Search again for a query this view already had, choosing the current match by
     // `target`, for reopened or resumed documents. An index or a place keeps the view
     // where it is; a nearest target, a query whose matches had not arrived, still goes
-    // to its first match from the current page.
+    // to its first match from the current page. An empty query ends the search.
     void restoreFind(const FindResume &find);
     // The search to run again for the same document: the target still waiting for
     // matches, else the place of the current match or of the one an edit removed.

@@ -34,8 +34,9 @@ public:
     void forgetPages(const std::vector<int> &pages);
 
     struct testing {
-        enum class Phase { Started, CompletionQueued };
-        // Observes search phases, on the worker or, for text already read, on the
+        enum class Phase { Requested, Started, CompletionQueued };
+        // Observes search phases: Requested on the thread calling start(), for every
+        // search start() takes on; Started on the worker or, for text already read, on the
         // thread calling start(). Copied when start() runs.
         static void observe(std::function<void(Phase, const QString &)> observer);
     };

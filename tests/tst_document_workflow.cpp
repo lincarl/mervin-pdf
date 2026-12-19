@@ -2353,6 +2353,8 @@ private slots:
                 queued->release();
                 return;
             }
+            if (phase != DocumentSearch::testing::Phase::Started)
+                return;
             started->append(query);
             if (query == QLatin1String("held")) {
                 entered->release();
