@@ -42,6 +42,7 @@ struct FormField {
     QStringList options; // choice options (combo/list); empty otherwise
     int choiceIndex = -1; // selected /Opt entry, or -1 for no option or custom combo text
     unsigned flags = 0;  // raw PDF field flags (form_flags::*)
+    int object = 0;      // the widget annotation's PDF object number
 
     // Resolved font size in page points. Preserve explicit /DA sizes (or the 12pt missing-/DA
     // default). Only 0 Tf means auto: multiline/list use 12pt; single-line/comb/combo derive

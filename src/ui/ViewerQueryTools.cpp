@@ -70,6 +70,7 @@ void ViewerWidget::requestPageData(int page) const
             self->revealAnnotation(page, id);
             if (!current()) return;
         }
+        self->formMatchesStale_ = true; // the page's text may have arrived
         self->syncFormEditors();
         if (!current()) return;
         if (self->pendingFormFocusIndex_ >= 0)

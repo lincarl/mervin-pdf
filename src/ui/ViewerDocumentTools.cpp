@@ -670,6 +670,7 @@ void ViewerWidget::syncFormEditors()
                 formEditors_[i].widget->deleteLater();
             }
             formEditors_.erase(formEditors_.begin() + static_cast<long>(i));
+            formMatchesStale_ = true;
         } else {
             ++i;
         }
@@ -697,6 +698,7 @@ void ViewerWidget::syncFormEditors()
                 if (!w)
                     continue;
                 formEditors_.push_back(FormEditor{p, fi, f.type, w});
+                formMatchesStale_ = true;
             } else {
                 w = formEditors_[existing].widget;
             }
@@ -723,43 +725,60 @@ void ViewerWidget::syncFormEditors()
 
 void ViewerWidget::syncFormEditorMatches()
 {
-    bool tinted = false;
-    // Per page: the centre of each match's text and whether it is the current match.
-    std::map<int, std::vector<std::pair<QPointF, bool>>> centers;
-    for (const FormEditor &editor : formEditors_) {
-        if (!editor.widget)
+    if (!formMatchesStale_)
+        return;
+    formMatchesStale_ = false;
+    if (matches_.empty() && !formMatchTinted_ && matchInEditor_.empty())
+        return;
+    // The editor of each widget, by page and widget object number.
+    std::map<std::pair<int, int>, std::size_t> editorOf;
+    for (std::size_t e = 0; e < formEditors_.size(); ++e) {
+        const FormEditor &editor = formEditors_[e];
+        if (!editor.widget || !formModel_)
             continue;
-        QByteArray state;
-        if (formModel_ && textIndex_ && !matches_.empty()) {
-            auto [page, added] = centers.try_emplace(editor.page);
-            if (added) {
-                auto m = std::partition_point(matches_.begin(), matches_.end(),
-                    [p = editor.page](const TextMatch &match) { return match.page < p; });
-                for (; m != matches_.end() && m->page == editor.page; ++m) {
-                    const bool current = m - matches_.begin() == currentMatch_;
-                    for (const QRectF &rect : textIndex_->rangeRects(m->page, m->start, m->length))
-                        page->second.emplace_back(rect.center(), current);
-                }
+        const std::vector<FormField> &fields = formModel_->pageFields(editor.page);
+        if (editor.fieldIndex < static_cast<int>(fields.size()) && fields[editor.fieldIndex].object > 0)
+            editorOf[{editor.page, fields[editor.fieldIndex].object}] = e;
+    }
+    std::vector<QByteArray> states(formEditors_.size());
+    std::vector<bool> inEditor(matches_.size(), false);
+    if (textIndex_) {
+        for (auto page = editorOf.begin(); page != editorOf.end();) {
+            const int pageNo = page->first.first;
+            auto m = std::partition_point(matches_.begin(), matches_.end(),
+                [pageNo](const TextMatch &match) { return match.page < pageNo; });
+            for (; m != matches_.end() && m->page == pageNo; ++m) {
+                const auto owner = editorOf.find({pageNo, textIndex_->widgetAt(pageNo, m->start)});
+                if (owner == editorOf.end())
+                    continue;
+                const int index = static_cast<int>(m - matches_.begin());
+                inEditor[index] = true;
+                QByteArray &state = states[owner->second];
+                if (index == currentMatch_)
+                    state = "current";
+                else if (state.isEmpty())
+                    state = "match";
             }
-            const std::vector<FormField> &fields = formModel_->pageFields(editor.page);
-            if (editor.fieldIndex < static_cast<int>(fields.size())) {
-                for (const auto &[center, current] : page->second) {
-                    if (!fields[editor.fieldIndex].rect.contains(center))
-                        continue;
-                    state = current ? "current" : "match";
-                    if (current)
-                        break;
-                }
-            }
+            page = editorOf.lower_bound({pageNo + 1, std::numeric_limits<int>::min()});
         }
-        tinted = tinted || !state.isEmpty();
-        if (editor.widget->property(kFindMatchProperty).toByteArray() == state)
+    }
+    bool tinted = false;
+    for (std::size_t e = 0; e < formEditors_.size(); ++e) {
+        QWidget *widget = formEditors_[e].widget;
+        if (!widget)
             continue;
-        editor.widget->setProperty(kFindMatchProperty, state);
-        editor.widget->style()->unpolish(editor.widget);
-        editor.widget->style()->polish(editor.widget);
+        tinted = tinted || !states[e].isEmpty();
+        if (widget->property(kFindMatchProperty).toByteArray() == states[e])
+            continue;
+        widget->setProperty(kFindMatchProperty, states[e]);
+        widget->style()->unpolish(widget);
+        widget->style()->polish(widget);
     }
     formMatchTinted_ = tinted;
+    if (inEditor != matchInEditor_) {
+        matchInEditor_ = std::move(inEditor);
+        viewport()->update();
+    }
 }
 
 void ViewerWidget::destroyFormEditors()
@@ -772,6 +791,11 @@ void ViewerWidget::destroyFormEditors()
     }
     formEditors_.clear();
     formMatchTinted_ = false;
+    formMatchesStale_ = true;
+    if (!matchInEditor_.empty()) {
+        matchInEditor_.clear();
+        viewport()->update();
+    }
 }
 
 void ViewerWidget::commitFormEditor(int editorIndex)

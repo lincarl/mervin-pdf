@@ -5,11 +5,13 @@
 #include "io/JobContext.h"
 
 #include <mupdf/fitz.h>
+#include <mupdf/pdf.h>
 
 #include <QRegularExpression>
 #include <QThread>
 
 #include <algorithm>
+#include <iterator>
 #include <cstring>
 #include <limits>
 #include <mutex>
@@ -60,6 +62,24 @@ TextIndex::~TextIndex()
     if (ctx_)
         fz_drop_context(ctx_);
 }
+
+namespace {
+
+// The last character of `page` so far, or null before its first.
+const fz_stext_char *lastChar(const fz_stext_page *page)
+{
+    for (const fz_stext_block *block = page->last_block; block; block = block->prev) {
+        if (block->type != FZ_STEXT_BLOCK_TEXT)
+            continue;
+        for (const fz_stext_line *line = block->u.t.last_line; line; line = line->prev) {
+            if (line->last_char)
+                return line->last_char;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
 
 const TextIndex::PageText &TextIndex::ensure(int pageNo)
 {
@@ -126,21 +146,53 @@ const TextIndex::PageText &TextIndex::ensure(int pageNo)
         stext = fz_new_stext_page(ctx_, bound);
         device = fz_new_stext_device(ctx_, stext, &opts);
         cancelDevice = cancellablePageDevice(ctx_, device, &cookie);
-        fz_run_page(ctx_, page, cancelDevice, fz_identity, &cookie);
+        // The last character after each part of the page ran, and the part's widget (0 for
+        // the content and other annotations), so the text knows which widget each character
+        // comes from. The parts run in fz_run_page()'s order, so the text is the same.
+        std::vector<std::pair<const fz_stext_char *, int>> ends;
+        if (pdf_page *ppage = pdf_page_from_fz_page(ctx_, page)) {
+            pdf_run_page_contents(ctx_, ppage, cancelDevice, fz_identity, &cookie);
+            ends.emplace_back(lastChar(stext), 0);
+            for (pdf_annot *a = pdf_first_annot(ctx_, ppage); a && !cookie.abort; a = pdf_next_annot(ctx_, a)) {
+                pdf_run_annot(ctx_, a, cancelDevice, fz_identity, &cookie);
+                ends.emplace_back(lastChar(stext), 0);
+            }
+            for (pdf_annot *w = pdf_first_widget(ctx_, ppage); w && !cookie.abort; w = pdf_next_widget(ctx_, w)) {
+                pdf_run_annot(ctx_, w, cancelDevice, fz_identity, &cookie);
+                ends.emplace_back(lastChar(stext), pdf_to_num(ctx_, pdf_annot_obj(ctx_, w)));
+            }
+        } else {
+            fz_run_page(ctx_, page, cancelDevice, fz_identity, &cookie);
+        }
         fz_close_device(ctx_, cancelDevice);
+        std::size_t part = 0;
+        const auto skipEmpty = [&](const fz_stext_char *after) {
+            while (part < ends.size() && ends[part].first == after)
+                ++part;
+        };
+        skipEmpty(nullptr);
+        int widget = -1;
+        const auto noteWidget = [&] {
+            const int owner = part < ends.size() ? ends[part].second : 0;
+            if (owner != widget) {
+                widget = owner;
+                pt.widgets.emplace_back(static_cast<int>(pt.text.size()), owner);
+            }
+        };
 
         for (fz_stext_block *block = stext->first_block; block; block = block->next) {
             if (block->type != FZ_STEXT_BLOCK_TEXT)
                 continue;
             for (fz_stext_line *line = block->u.t.first_line; line; line = line->next) {
                 const int lineStart = static_cast<int>(pt.text.size());
-                for (fz_stext_char *ch = line->first_char; ch; ch = ch->next) {
+                for (fz_stext_char *ch = line->first_char; ch; skipEmpty(ch), ch = ch->next) {
                     int c = ch->c;
                     if (c < 0x20 && c != 0x09)
                         continue; // drop control characters
                     if (c == 0x09)
                         c = ' '; // normalise tabs to spaces
 
+                    noteWidget();
                     if (QChar::requiresSurrogates(c)) {
                         pt.text.append(QChar(QChar::highSurrogate(c)));
                         pt.text.append(QChar(QChar::lowSurrogate(c)));
@@ -289,6 +341,14 @@ QString TextIndex::textRange(int pageNo, int start, int length)
     start = std::clamp(start, 0, n);
     const int end = std::clamp(start + length, start, n);
     return pt.text.mid(start, end - start);
+}
+
+int TextIndex::widgetAt(int pageNo, int offset)
+{
+    const PageText &pt = ensure(pageNo);
+    const auto after = std::upper_bound(pt.widgets.begin(), pt.widgets.end(), offset,
+        [](int value, const std::pair<int, int> &span) { return value < span.first; });
+    return after == pt.widgets.begin() ? 0 : std::prev(after)->second;
 }
 
 std::vector<QRectF> TextIndex::rangeRects(int pageNo, int start, int length)

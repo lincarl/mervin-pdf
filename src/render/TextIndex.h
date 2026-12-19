@@ -73,6 +73,9 @@ public:
     // Highlight rectangles (page-point space) for a [start, start+length) range,
     // one merged rect per visual line the range covers.
     std::vector<QRectF> rangeRects(int pageNo, int start, int length);
+    // The PDF object number of the form widget whose appearance holds the character at
+    // `offset` of page `pageNo`, or 0 when the page's content or another annotation does.
+    int widgetAt(int pageNo, int offset);
 
     // URL-shaped text under a page-space point, if any.
     std::optional<TextLink> linkAt(int pageNo, QPointF pagePoint);
@@ -105,6 +108,10 @@ public:
         QString text;                 // line-joined, includes '\n' separators
         std::vector<QRectF> rects;    // one per UTF-16 code unit in `text`
         std::vector<LineSpan> lines;  // visual lines, in reading order
+        // Where the text of each form widget begins, as an offset into `text`, ascending,
+        // with the widget annotation's PDF object number, or 0 where text of the page's
+        // content or of another annotation begins.
+        std::vector<std::pair<int, int>> widgets;
         bool linksReady = false;
         std::vector<TextLink> links;
     };

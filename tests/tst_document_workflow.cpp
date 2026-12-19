@@ -2773,6 +2773,51 @@ private slots:
         viewer.setDocument(nullptr);
     }
 
+    // Text longer than its field keeps its unclipped place in the page text, so a match
+    // near its end lies outside the field. It still tints that field's editor and no other,
+    // and the page paints no highlight for it outside the field.
+    void formEditorTintFollowsTheFieldNotTheTextsExtent()
+    {
+        RenderEngine engine;
+        auto doc = engine.openDocument(QStringLiteral(MERVIN_FORM_PDF));
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(1.0);
+        viewer.setFormMode(true);
+        QLineEdit *field = fieldEditor(viewer, QStringLiteral("value-0"));
+        QVERIFY(field);
+        QSignalSpy edits(&viewer, &ViewerWidget::formEditsChanged);
+        field->setText(QString(30, QLatin1Char('W')) + QStringLiteral(" Cedar"));
+        viewer.commitActiveFormEditor();
+        QTRY_COMPARE(edits.size(), 2); // accepted, then in the document
+        viewer.startFind(QStringLiteral("Cedar"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        QTRY_COMPARE(field->property("mervinFindMatch").toByteArray(), QByteArray("current"));
+        const auto editors = viewer.viewport()->findChildren<QWidget *>(Qt::FindDirectChildrenOnly);
+        for (QWidget *editor : editors) {
+            if (editor != field && editor->property("mervinFindMatch").isValid())
+                QCOMPARE(editor->property("mervinFindMatch").toByteArray(), QByteArray());
+        }
+        // The current-match highlight over white paper, (255, 187, 105), nowhere on the page.
+        const QImage image = viewer.viewport()->grab().toImage();
+        const qreal ratio = image.devicePixelRatio();
+        int highlighted = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor c = image.pixelColor(x, y);
+                if (std::abs(c.red() - 255) <= 4 && std::abs(c.green() - 187) <= 6
+                    && std::abs(c.blue() - 105) <= 6)
+                    ++highlighted;
+            }
+        }
+        QVERIFY2(highlighted == 0, qPrintable(QStringLiteral("%1 highlight pixels at ratio %2")
+                                                  .arg(highlighted).arg(ratio)));
+        viewer.setDocument(nullptr);
+    }
+
     // Each tab keeps its own field, result count and navigation; dismiss clears only its viewer.
     void tabFindStateAndClearAreIndependent()
     {

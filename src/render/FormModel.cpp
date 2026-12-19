@@ -181,6 +181,7 @@ const std::vector<FormField> &FormModel::pageFields(int pageNo) const
                  w = pdf_next_widget(ctx, w)) {
                 FormField f;
                 f.page = pageNo;
+                f.object = pdf_to_num(ctx, pdf_annot_obj(ctx, w));
                 f.type = mapType(pdf_widget_type(ctx, w));
                 const fz_rect r = pdf_bound_widget(ctx, w);
                 f.rect = QRectF(r.x0 - bound.x0, r.y0 - bound.y0, r.x1 - r.x0,

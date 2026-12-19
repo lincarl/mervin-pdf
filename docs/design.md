@@ -996,12 +996,18 @@ options equal the card's keeps its target, so the same match stays current after
 without moving the view.
 
 In Fill Forms mode the opaque editors over editable text and choice fields cover the
-page's find highlights. So the viewer tints the editor of each field that holds a match,
-judged by the centre of the match's text, with the find match colour blended over the
-editor surface, and the current match's editor with the current-match colour. The tint
-follows the results, the current match and the committed field text, and editors made
-later start with it. Fields without an editor, such as read-only ones, keep the page
-highlight.
+page's find highlights. So the viewer tints the editor of each field whose widget holds
+a match, with the find match colour blended over the editor surface, and the current
+match's editor with the current-match colour. The text index knows which widget each
+character comes from: it runs a PDF page in `fz_run_page()`'s order (content,
+annotations, widgets) and notes where each widget's text begins, so a match belongs to
+its field however far its text runs past the field. The page does not paint the
+highlight of a match that a tinted editor shows; the paint only reads the set of such
+matches the tint update keeps. The tint is worked out again only when the matches, the
+current match, the editors or a page's text changed, not on every scroll step, and not
+at all while there are no matches and nothing is tinted. The tint follows the committed
+field text, and editors made later start with it. Fields without an editor, such as
+read-only ones, keep the page highlight, and with Fill Forms off nothing changes.
 
 Recent-file content search runs on its own worker and opens files independently. It
 returns the first matching page and a short snippet for each file. The Recent page's

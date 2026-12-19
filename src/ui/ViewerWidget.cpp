@@ -492,6 +492,7 @@ void ViewerWidget::applyFindResults(std::vector<TextMatch> matches)
     }
     emit findStatusChanged(currentMatch_ + 1, n);
     viewport()->update();
+    formMatchesStale_ = true;
     syncFormEditorMatches();
 }
 
@@ -1256,6 +1257,9 @@ void ViewerWidget::paintEvent(QPaintEvent *event)
             p.setPen(Qt::NoPen);
             for (auto it = first; it != last; ++it) {
                 const TextMatch &m = *it;
+                const auto index = static_cast<std::size_t>(it - matches_.begin());
+                if (index < matchInEditor_.size() && matchInEditor_[index])
+                    continue; // a tinted form editor shows it
                 p.setBrush(it - matches_.begin() == currentMatch_ ? kCurrentMatchColor : kMatchColor);
                 for (const QRectF &pr : textIndex_->rangeRects(m.page, m.start, m.length))
                     p.drawRect(pageRectToWidget(i, pr));
@@ -2281,8 +2285,8 @@ void ViewerWidget::startFind(const QString &query, bool caseSensitive, bool whol
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
     findTarget_ = FindTarget{FindTarget::Kind::Nearest};
-    if (formMatchTinted_)
-        syncFormEditorMatches();
+    formMatchesStale_ = true;
+    syncFormEditorMatches();
 
     documentSearch_->cancel();
     emit findStatusChanged(0, 0);
@@ -2316,6 +2320,7 @@ void ViewerWidget::stepToMatch(int index)
                                  pendingMatchScroll_ == currentMatch_};
     emit findStatusChanged(currentMatch_ + 1, static_cast<int>(matches_.size()));
     viewport()->update();
+    formMatchesStale_ = true;
     syncFormEditorMatches();
 }
 
@@ -2329,8 +2334,8 @@ void ViewerWidget::clearFind()
     findPlace_ = {-1, 0, 0};
     findTarget_.reset();
     findSearching_ = false;
-    if (formMatchTinted_)
-        syncFormEditorMatches();
+    formMatchesStale_ = true;
+    syncFormEditorMatches();
     emit findStatusChanged(0, 0);
     viewport()->update();
 }
