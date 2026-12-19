@@ -19,13 +19,13 @@ namespace mervin {
 // helper tasks and starts the next query only after they end. Nothing waits for them, so a file
 // on a share that stopped answering cannot hold up the window. A search stuck in such a file
 // keeps only the newest query waiting and starts it once the file answers, so stuck searches
-// never collect threads. A read counts when it is stable: the file opened, its pages could be
-// counted, and its stamp after the last page equals the one before the open. A read whose
-// stamp changed, or an open that failed while the stamp changed, waits until the file has
-// settled (two stamps in a row alike) and reads it again, up to twice. Without a stable read,
-// the newest hit any read found counts, or a miss once the file no longer exists. A first open
-// that fails with the stamp unchanged is a miss at once. It shares nothing with the render
-// engine.
+// never collect threads. Each attempt at a file reads its stamp before the open and after the
+// last page. An attempt that opened the file with the stamp unchanged counts at once unless the
+// file changed less than two seconds ago. A failed open of an older, unchanged file is a miss at
+// once. Any other attempt waits until the file has settled (two stamps in a row alike), counts
+// when it kept the settled stamp, and otherwise reads the file again, up to twice. Without an
+// attempt that counts, the newest hit any read found counts, or a miss once the file is known to
+// be gone. It shares nothing with the render engine.
 class ContentSearch : public QObject
 {
     Q_OBJECT
@@ -57,10 +57,11 @@ public:
         // on several worker threads at once.
         static void observe(ContentSearch &search,
                             std::function<void(Phase, const QString &)> observer);
-        // The interval between stamps while a file settles, and how long one wait lasts at
-        // most. Set before start.
+        // The interval between stamps while a file settles, how long one wait lasts at
+        // most, and how long after its last change a file counts as recent. Set before
+        // start.
         static void settleTiming(ContentSearch &search, std::chrono::milliseconds poll,
-                                 std::chrono::milliseconds bound);
+                                 std::chrono::milliseconds bound, std::chrono::milliseconds window);
     };
 
 signals:

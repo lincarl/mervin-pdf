@@ -1015,20 +1015,28 @@ and skips a file that a writer has taken since.
 The opening thread looks up the first page without loading the page tree when that
 lookup, which trusts each `/Pages` node's `/Count`, finds the page the tree numbers
 first. MuPDF reads pages on demand, so a file another program rewrites in place
-during the scan could mix both versions. A read counts when it is stable: the file
-opened, MuPDF counted its pages, and the source stamp that the thread finishing the
-last page reads equals the one read before the open. A read whose stamp changed, and an
-open or page count that failed while the stamp changed (the first open included), are
-not stable: the thread waits until the file has settled, meaning two stamps in a row
-alike 100 ms apart while no writer of Mervin's holds it, for at most 1.5 s per wait,
-and reads the file again from the start, at most twice. The wait holds no lock of the
-scan, so the other threads go on with other files, and a newer search or destroying the
-service ends it at once. Without a stable read within those limits, the newest hit any
-read of the file found counts, otherwise a miss. A file that no longer exists is a miss.
-A first open that fails with the stamp unchanged, as for a broken file, is a miss at
-once, without a wait. A file one of Mervin's writers holds is skipped at its first
-open, and while rereading counts as not settled. A file that does not change costs
-the stamp before the open and the one after the last page, as before. Hits and progress are
+during the scan could mix both versions, and a file another program is writing can
+fail to open for as long as the writing takes. Each attempt at a file reads its source
+stamp before the open, then opens it and counts its pages (a failed page count is a
+failed open), reads the pages, and reads the stamp again after the last page or the
+failed open. A file is recent when its modification time is less than 2 s before now
+and not in the future, since file times can be coarse. An attempt that opened the file,
+with both stamps equal, counts at once when the file is not recent, so a file that does
+not change costs the two stamps it cost before. A failed open of a file that is not
+recent, with both stamps equal, is a miss at once, as for a broken file. Every other
+attempt waits until the file has settled, meaning two stamps in a row alike 100 ms apart
+while no writer of Mervin's holds it, for at most 1.5 s per wait. An attempt that opened
+the file and had the settled stamp throughout then counts without another read;
+otherwise the file is read again from the start, at most twice, each time after such a
+wait. The wait holds no lock of the scan, so the other threads go on with other files,
+and a newer search or destroying the service ends it at once. Without an attempt that
+counts, the newest hit any read of the file found counts, otherwise a miss. Only a stamp
+that reports the file missing makes it a miss, also while one of Mervin's writers holds
+its path; a lookup that fails keeps the newest hit. A file one of Mervin's writers holds
+is skipped at its first open, and while rereading counts as not settled. The bounds are
+a trade: a writer that takes longer than the waits can still leave the file with an
+earlier hit or a miss, and longer waits would hold back the results of every later
+file. Hits and progress are
 reported in path order, each file once it is complete, and a match abandons the
 file's later pages. The next query starts only
 after the helpers end. A newer search or destroying the service stops the running one

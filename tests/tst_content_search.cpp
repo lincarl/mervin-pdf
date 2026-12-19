@@ -7,6 +7,7 @@
 
 #include <QByteArray>
 #include <QFile>
+#include <QDir>
 #include <QFileInfo>
 #include <QList>
 #include <QSignalSpy>
@@ -52,9 +53,12 @@ private slots:
     void keepsTheLastHitOfAFileLeftBroken();
     void waitsForASlowRewrite();
     void rereadsAFileWhoseFirstOpenFailsWhileWritten();
+    void rereadsAFileLeftBrokenWhileWritten();
     void failedPageCountIsAFailedOpen();
     void removedFileIsAMiss_data();
     void removedFileIsAMiss();
+    void failedLookupKeepsTheHit();
+    void removedFileHeldByAWriterIsAMiss();
     void waitEndsWithTheSearch_data();
     void waitEndsWithTheSearch();
     void brokenFileIsAMissAtOnce();
@@ -547,12 +551,33 @@ QByteArray pagesPdfBytes(const QTemporaryDir &dir, const QString &name, const QL
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
-// Short waits for a file to settle, so tests that change files finish quickly.
+// Short waits for a file to settle, so tests that change files finish quickly. The files
+// a test writes count as old, so only a change during an attempt makes it wait.
 void settleQuickly(ContentSearch &search)
 {
     ContentSearch::testing::settleTiming(search, std::chrono::milliseconds(10),
-                                         std::chrono::milliseconds(1000));
+                                         std::chrono::milliseconds(1000), std::chrono::milliseconds(0));
 }
+
+// As settleQuickly(), but the files a test writes count as recent, as while a writer may
+// still be at them.
+void settleQuicklyRecent(ContentSearch &search)
+{
+    ContentSearch::testing::settleTiming(search, std::chrono::milliseconds(10),
+                                         std::chrono::milliseconds(1000), std::chrono::minutes(1));
+}
+
+// What the search observer saw, counted under a lock so tests can act on the counts.
+struct Seen
+{
+    std::mutex mutex;
+    int opens = 0;
+    int failedOpens = 0;
+    int waits = 0;
+    int pageReads = 0;     // of the current attempt
+    int pollsInWait = 0;   // of the current wait
+    int failures = 0;      // writes or removals the test could not make
+};
 
 } // namespace
 
@@ -633,9 +658,9 @@ void TstContentSearch::finishesAFileThatKeepsChanging()
     QCOMPARE(progress[0][1].toInt(), 1);
 }
 
-// Another program starts rewriting the file in place after its first page is read and
-// leaves it broken. The reread, once the file has settled, cannot open it, so the hit the
-// first read found counts.
+// Another program truncates the file after its first page is read and does not finish
+// writing within the waits. The file stays recent and broken, so every reread waits and
+// fails, and the hit the first read found counts.
 void TstContentSearch::keepsTheLastHitOfAFileLeftBroken()
 {
     QTemporaryDir files;
@@ -643,23 +668,23 @@ void TstContentSearch::keepsTheLastHitOfAFileLeftBroken()
     const QString path = writePagesPdf(files, QStringLiteral("rewritten.pdf"), termPages(true));
     QVERIFY(!path.isEmpty());
     ContentSearch search;
-    settleQuickly(search);
-    auto opens = std::make_shared<std::atomic<int>>(0);
-    auto broken = std::make_shared<std::atomic<bool>>(false);
-    auto failedWrites = std::make_shared<std::atomic<int>>(0);
+    settleQuicklyRecent(search);
+    auto seen = std::make_shared<Seen>();
     ContentSearch::testing::observe(search, [=](auto phase, const QString &file) {
+        std::lock_guard lock(seen->mutex);
         if (phase == ContentSearch::testing::Phase::Opening)
-            ++*opens;
+            ++seen->opens;
         else if (phase == ContentSearch::testing::Phase::PageRead && file == path
-                 && !broken->exchange(true) && !rewrite(path, "%PDF-1.7\n"))
-            ++*failedWrites;
+                 && ++seen->pageReads == 1 && !rewrite(path, "%PDF-1.7\n"))
+            ++seen->failures;
     });
     QSignalSpy hits(&search, &ContentSearch::hit);
     QSignalSpy done(&search, &ContentSearch::finished);
     search.start({path}, QStringLiteral("juniper"));
     QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
-    QCOMPARE(failedWrites->load(), 0);
-    QCOMPARE(opens->load(), 2);
+    std::lock_guard lock(seen->mutex);
+    QCOMPARE(seen->failures, 0);
+    QCOMPARE(seen->opens, 3);
     QCOMPARE(hits.size(), 1);
     QCOMPARE(hits[0][1].toInt(), 1);
     QCOMPARE(hits[0][2].toString(), QStringLiteral("Short filler 1 with juniper"));
@@ -667,16 +692,17 @@ void TstContentSearch::keepsTheLastHitOfAFileLeftBroken()
     QCOMPARE(done[0][1].toInt(), 1);
 }
 
-// Another program rewrites the file in place, slowly: it still writes when the first wait
-// for the file to settle gives up, and during the read after it. The search waits again
-// and reads the finished version.
+// Another program rewrites the file in place, slowly: it writes at every poll of the first
+// wait for the file to settle, so that wait ends at its bound, and during the read after it.
+// The search waits again and reads the finished version. Nothing here depends on how many
+// polls fit in the bound.
 void TstContentSearch::waitsForASlowRewrite()
 {
     QTemporaryDir files;
     QVERIFY(files.isValid());
     const QString path = writePagesPdf(files, QStringLiteral("slow.pdf"), termPages(false));
     QVERIFY(!path.isEmpty());
-    // Versions without the term, each of its own size, as the writer goes on.
+    // Versions without the term, each of a size other than the one before it.
     QList<QByteArray> partial;
     for (int write = 0; write < 64; ++write) {
         QList<QByteArray> pages;
@@ -689,22 +715,15 @@ void TstContentSearch::waitsForASlowRewrite()
     const QByteArray finished = pagesPdfBytes(files, QStringLiteral("finished.pdf"), termPages(true));
     QVERIFY(!finished.isEmpty());
 
-    struct Writer
+    struct Writer : Seen
     {
-        std::mutex mutex;
-        int opens = 0;
-        int waits = 0;
-        int pollsInFirstWait = 0;
         int written = 0;
-        bool changedFirstRead = false;
-        bool changedSecondRead = false;
         bool finished = false;
-        int failedWrites = 0;
     };
     auto writer = std::make_shared<Writer>();
     ContentSearch search;
     ContentSearch::testing::settleTiming(search, std::chrono::milliseconds(20),
-                                         std::chrono::milliseconds(100));
+                                         std::chrono::milliseconds(300), std::chrono::milliseconds(0));
     ContentSearch::testing::observe(search, [=](auto phase, const QString &file) {
         using Phase = ContentSearch::testing::Phase;
         if (file != path)
@@ -712,28 +731,27 @@ void TstContentSearch::waitsForASlowRewrite()
         std::lock_guard lock(writer->mutex);
         const auto write = [&](const QByteArray &bytes) {
             if (!rewrite(path, bytes))
-                ++writer->failedWrites;
+                ++writer->failures;
         };
         switch (phase) {
         case Phase::Opening:
             ++writer->opens;
+            writer->pageReads = 0;
             break;
         case Phase::Settling:
             ++writer->waits;
+            writer->pollsInWait = 0;
             break;
         case Phase::PageRead:
-            if (writer->opens == 1 && !std::exchange(writer->changedFirstRead, true))
-                write(partial[writer->written++ % partial.size()]);
-            else if (writer->opens == 2 && !std::exchange(writer->changedSecondRead, true))
+            if (writer->opens <= 2 && ++writer->pageReads == 1)
                 write(partial[writer->written++ % partial.size()]);
             break;
         case Phase::Polling:
-            if (writer->waits == 1) {
-                ++writer->pollsInFirstWait;
+            ++writer->pollsInWait;
+            if (writer->waits == 1)
                 write(partial[writer->written++ % partial.size()]);
-            } else if (writer->waits == 2 && !std::exchange(writer->finished, true)) {
+            else if (writer->waits == 2 && !std::exchange(writer->finished, true))
                 write(finished);
-            }
             break;
         default:
             break;
@@ -745,9 +763,8 @@ void TstContentSearch::waitsForASlowRewrite()
     QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
     {
         std::lock_guard lock(writer->mutex);
-        QCOMPARE(writer->failedWrites, 0);
+        QCOMPARE(writer->failures, 0);
         QCOMPARE(writer->waits, 2);
-        QVERIFY(writer->pollsInFirstWait >= 2); // the file still changed when the wait ended
         QCOMPARE(writer->opens, 3);
     }
     QCOMPARE(hits.size(), 1);
@@ -757,8 +774,9 @@ void TstContentSearch::waitsForASlowRewrite()
     QCOMPARE(done[0][1].toInt(), 1);
 }
 
-// The file is still being written when the search first opens it, and the writer finishes
-// during that failed open. The search waits for the file to settle and reads it.
+// Another program has just truncated the file and takes a while to write it, so the first
+// open fails with the stamp unchanged around it. The file is recent, so the search waits;
+// the writer finishes during the wait, and the search reads the finished version.
 void TstContentSearch::rereadsAFileWhoseFirstOpenFailsWhileWritten()
 {
     QTemporaryDir files;
@@ -768,30 +786,86 @@ void TstContentSearch::rereadsAFileWhoseFirstOpenFailsWhileWritten()
     const QByteArray finished = pagesPdfBytes(files, QStringLiteral("finished.pdf"), termPages(true));
     QVERIFY(!finished.isEmpty());
     ContentSearch search;
-    settleQuickly(search);
-    auto opens = std::make_shared<std::atomic<int>>(0);
-    auto failedWrites = std::make_shared<std::atomic<int>>(0);
-    ContentSearch::testing::observe(search, [=](auto phase, const QString &) {
-        if (phase == ContentSearch::testing::Phase::Opening)
-            ++*opens;
-        else if (phase == ContentSearch::testing::Phase::OpenFailed && opens->load() == 1
+    settleQuicklyRecent(search);
+    auto seen = std::make_shared<Seen>();
+    ContentSearch::testing::observe(search, [=](auto phase, const QString &file) {
+        using Phase = ContentSearch::testing::Phase;
+        if (file != path)
+            return;
+        std::lock_guard lock(seen->mutex);
+        if (phase == Phase::Opening)
+            ++seen->opens;
+        else if (phase == Phase::OpenFailed)
+            ++seen->failedOpens;
+        else if (phase == Phase::Settling)
+            ++seen->waits;
+        else if (phase == Phase::Polling && seen->waits == 1 && ++seen->pollsInWait == 1
                  && !rewrite(path, finished))
-            ++*failedWrites;
+            ++seen->failures;
     });
     QSignalSpy hits(&search, &ContentSearch::hit);
     QSignalSpy done(&search, &ContentSearch::finished);
     search.start({path}, QStringLiteral("juniper"));
     QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
-    QCOMPARE(failedWrites->load(), 0);
-    QCOMPARE(opens->load(), 2);
+    std::lock_guard lock(seen->mutex);
+    QCOMPARE(seen->failures, 0);
+    QCOMPARE(seen->failedOpens, 1);
+    QCOMPARE(seen->opens, 2);
     QCOMPARE(hits.size(), 1);
     QCOMPARE(hits[0][1].toInt(), 1);
     QCOMPARE(hits[0][2].toString(), QStringLiteral("Short filler 1 with juniper"));
 }
 
-// After the first read, the file is rewritten to a version whose pages MuPDF cannot
-// count, and the writer finishes while the reread fails on it. That failure counts as a
-// failed open, not as a file without pages, so the finished version is read.
+// Another program truncates the file after its first page is read and leaves it broken
+// for longer than one wait. The reread fails with the stamp unchanged, but the file is
+// recent, so the search waits again; the writer finishes meanwhile, and the next reread
+// reads the finished version.
+void TstContentSearch::rereadsAFileLeftBrokenWhileWritten()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QString path = writePagesPdf(files, QStringLiteral("rewritten.pdf"), termPages(false));
+    const QByteArray finished = pagesPdfBytes(files, QStringLiteral("finished.pdf"), termPages(true));
+    QVERIFY(!path.isEmpty() && !finished.isEmpty());
+    ContentSearch search;
+    settleQuicklyRecent(search);
+    auto seen = std::make_shared<Seen>();
+    ContentSearch::testing::observe(search, [=](auto phase, const QString &file) {
+        using Phase = ContentSearch::testing::Phase;
+        if (file != path)
+            return;
+        std::lock_guard lock(seen->mutex);
+        if (phase == Phase::Opening) {
+            ++seen->opens;
+        } else if (phase == Phase::OpenFailed) {
+            ++seen->failedOpens;
+        } else if (phase == Phase::Settling) {
+            ++seen->waits;
+            seen->pollsInWait = 0;
+        } else if (phase == Phase::PageRead && ++seen->pageReads == 1) {
+            if (!rewrite(path, "%PDF-1.7\n"))
+                ++seen->failures;
+        } else if (phase == Phase::Polling && seen->waits == 2 && ++seen->pollsInWait == 1) {
+            if (!rewrite(path, finished))
+                ++seen->failures;
+        }
+    });
+    QSignalSpy hits(&search, &ContentSearch::hit);
+    QSignalSpy done(&search, &ContentSearch::finished);
+    search.start({path}, QStringLiteral("juniper"));
+    QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+    std::lock_guard lock(seen->mutex);
+    QCOMPARE(seen->failures, 0);
+    QCOMPARE(seen->failedOpens, 1);
+    QCOMPARE(seen->opens, 3);
+    QCOMPARE(hits.size(), 1);
+    QCOMPARE(hits[0][1].toInt(), 1);
+    QCOMPARE(hits[0][2].toString(), QStringLiteral("Short filler 1 with juniper"));
+}
+
+// After the first read, the file is rewritten to a version whose pages MuPDF cannot count,
+// and the writer finishes during the wait after the reread fails on it. That failure counts
+// as a failed open, not as a file without pages, so the finished version is read.
 void TstContentSearch::failedPageCountIsAFailedOpen()
 {
     QTemporaryDir files;
@@ -803,30 +877,36 @@ void TstContentSearch::failedPageCountIsAFailedOpen()
     const QByteArray finished = pagesPdfBytes(files, QStringLiteral("finished.pdf"), termPages(true));
     QVERIFY(!finished.isEmpty());
     ContentSearch search;
-    settleQuickly(search);
-    auto opens = std::make_shared<std::atomic<int>>(0);
-    auto changed = std::make_shared<std::atomic<bool>>(false);
-    auto failedOpens = std::make_shared<std::atomic<int>>(0);
-    auto failedWrites = std::make_shared<std::atomic<int>>(0);
+    settleQuicklyRecent(search);
+    auto seen = std::make_shared<Seen>();
     ContentSearch::testing::observe(search, [=](auto phase, const QString &file) {
         using Phase = ContentSearch::testing::Phase;
+        if (file != path)
+            return;
+        std::lock_guard lock(seen->mutex);
         if (phase == Phase::Opening) {
-            ++*opens;
-        } else if (phase == Phase::PageRead && file == path && !changed->exchange(true)) {
+            ++seen->opens;
+        } else if (phase == Phase::OpenFailed) {
+            ++seen->failedOpens;
+        } else if (phase == Phase::Settling) {
+            ++seen->waits;
+            seen->pollsInWait = 0;
+        } else if (phase == Phase::PageRead && ++seen->pageReads == 1) {
             if (!rewrite(path, uncountable))
-                ++*failedWrites;
-        } else if (phase == Phase::OpenFailed && failedOpens->fetch_add(1) == 0) {
+                ++seen->failures;
+        } else if (phase == Phase::Polling && seen->failedOpens == 1 && ++seen->pollsInWait == 1) {
             if (!rewrite(path, finished))
-                ++*failedWrites;
+                ++seen->failures;
         }
     });
     QSignalSpy hits(&search, &ContentSearch::hit);
     QSignalSpy done(&search, &ContentSearch::finished);
     search.start({path}, QStringLiteral("juniper"));
     QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
-    QCOMPARE(failedWrites->load(), 0);
-    QCOMPARE(failedOpens->load(), 1);
-    QCOMPARE(opens->load(), 3);
+    std::lock_guard lock(seen->mutex);
+    QCOMPARE(seen->failures, 0);
+    QCOMPARE(seen->failedOpens, 1);
+    QCOMPARE(seen->opens, 3);
     QCOMPARE(hits.size(), 1);
     QCOMPARE(hits[0][1].toInt(), 1);
     QCOMPARE(hits[0][2].toString(), QStringLiteral("Short filler 1 with juniper"));
@@ -834,60 +914,158 @@ void TstContentSearch::failedPageCountIsAFailedOpen()
 
 void TstContentSearch::removedFileIsAMiss_data()
 {
-    QTest::addColumn<int>("removedInRead");
-    QTest::newRow("removed during its read") << 1;
-    QTest::newRow("removed during the last reread") << 3;
+    QTest::addColumn<bool>("duringRead");
+    QTest::newRow("removed during its read") << true;
+    QTest::newRow("removed while it settles") << false;
 }
 
-// A file removed while it is read is a miss, although the reads before found the term:
-// during its first read, or after it changed during two reads, during the last reread.
+// A file removed after a read found the term is a miss: during that read, where the
+// platform lets a file open for reading be removed, or once the read changed it and the
+// search waits for it to settle, when nothing has it open.
 void TstContentSearch::removedFileIsAMiss()
 {
-    QFETCH(int, removedInRead);
+    QFETCH(bool, duringRead);
+#ifdef Q_OS_WIN
+    if (duringRead)
+        QSKIP("Windows does not remove a file that MuPDF has open.");
+#endif
     QTemporaryDir files;
     QVERIFY(files.isValid());
     const QString path = writePagesPdf(files, QStringLiteral("removed.pdf"), termPages(true));
-    QVERIFY(!path.isEmpty());
-    // Versions with the term, each of its own size, for the reads before the removal.
-    QList<QByteArray> versions;
-    for (int write = 0; write < 2; ++write) {
-        QList<QByteArray> pages = termPages(true);
-        pages[2] += QByteArray(write + 1, '.');
-        versions << pagesPdfBytes(files, QStringLiteral("version.pdf"), pages);
-        QVERIFY(!versions.last().isEmpty());
-    }
+    const QByteArray changed = pagesPdfBytes(files, QStringLiteral("changed.pdf"), termPages(false));
+    QVERIFY(!path.isEmpty() && !changed.isEmpty());
     ContentSearch search;
     settleQuickly(search);
-    auto opens = std::make_shared<std::atomic<int>>(0);
-    auto changedRead = std::make_shared<std::atomic<int>>(0); // the last read that changed the file
+    auto seen = std::make_shared<Seen>();
     auto removed = std::make_shared<std::atomic<bool>>(false);
-    auto failures = std::make_shared<std::atomic<int>>(0);
     ContentSearch::testing::observe(search, [=](auto phase, const QString &file) {
-        if (phase == ContentSearch::testing::Phase::Opening) {
-            ++*opens;
+        using Phase = ContentSearch::testing::Phase;
+        if (file != path)
             return;
-        }
-        if (phase != ContentSearch::testing::Phase::PageRead || file != path)
-            return;
-        const int read = opens->load();
-        if (changedRead->exchange(read) == read)
-            return; // the first page of each read changes the file
-        if (read < removedInRead) {
-            if (!rewrite(path, versions[read - 1]))
-                ++*failures;
-        } else if (!removed->exchange(true) && !QFile::remove(path)) {
-            ++*failures;
+        std::lock_guard lock(seen->mutex);
+        if (phase == Phase::Opening) {
+            ++seen->opens;
+        } else if (phase == Phase::PageRead && ++seen->pageReads == 1) {
+            if (duringRead ? !QFile::remove(path) : !rewrite(path, changed))
+                ++seen->failures;
+            *removed = duringRead;
+        } else if (phase == Phase::Polling && !removed->load()) {
+            // A helper may still be closing its copy; the next poll tries again.
+            *removed = QFile::remove(path);
         }
     });
     QSignalSpy hits(&search, &ContentSearch::hit);
     QSignalSpy done(&search, &ContentSearch::finished);
     search.start({path}, QStringLiteral("juniper"));
     QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+    std::lock_guard lock(seen->mutex);
     QVERIFY(removed->load());
-    QCOMPARE(failures->load(), 0);
-    QCOMPARE(opens->load(), removedInRead == 1 ? 2 : 3); // the reread after a removal finds no file
+    QCOMPARE(seen->failures, 0);
+    QCOMPARE(seen->opens, 1);
     QCOMPARE(hits.size(), 0);
     QVERIFY(!done[0][0].toBool());
+    QCOMPARE(done[0][1].toInt(), 0);
+}
+
+// The folder of a file stops answering lookups (no permission) while the search waits
+// for the file to settle. That says nothing about the file being gone, so the hit the
+// first read found counts.
+void TstContentSearch::failedLookupKeepsTheHit()
+{
+#ifndef Q_OS_UNIX
+    QSKIP("Takes the folder's permissions away, which needs Unix permissions.");
+#else
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QString folder = files.filePath(QStringLiteral("folder"));
+    QVERIFY(QDir().mkpath(folder));
+    const QString path = writePagesPdf(files, QStringLiteral("folder/locked.pdf"), termPages(true));
+    const QByteArray changed = pagesPdfBytes(files, QStringLiteral("changed.pdf"), termPages(false));
+    QVERIFY(!path.isEmpty() && !changed.isEmpty());
+    const auto permissions = QFile::permissions(folder);
+    const auto restore = qScopeGuard([folder, permissions] { QFile::setPermissions(folder, permissions); });
+    ContentSearch search;
+    settleQuickly(search);
+    auto seen = std::make_shared<Seen>();
+    ContentSearch::testing::observe(search, [=](auto phase, const QString &file) {
+        using Phase = ContentSearch::testing::Phase;
+        if (file != path)
+            return;
+        std::lock_guard lock(seen->mutex);
+        if (phase == Phase::PageRead && ++seen->pageReads == 1) {
+            if (!rewrite(path, changed))
+                ++seen->failures;
+        } else if (phase == Phase::Polling && ++seen->pollsInWait == 1) {
+            if (!QFile::setPermissions(folder, QFileDevice::Permissions()))
+                ++seen->failures;
+        }
+    });
+    QSignalSpy hits(&search, &ContentSearch::hit);
+    QSignalSpy done(&search, &ContentSearch::finished);
+    search.start({path}, QStringLiteral("juniper"));
+    QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+    std::lock_guard lock(seen->mutex);
+    QCOMPARE(seen->failures, 0);
+    QVERIFY(!QFileInfo(path).isReadable()); // the lookup really failed
+    QCOMPARE(hits.size(), 1);
+    QCOMPARE(hits[0][1].toInt(), 1);
+    QCOMPARE(hits[0][2].toString(), QStringLiteral("Short filler 1 with juniper"));
+#endif
+}
+
+// While the search waits for a changed file to settle, the file is removed and one of
+// Mervin's writers reserves its path. The file is known to be gone, so it is a miss,
+// although the writer keeps the search from reading the path.
+void TstContentSearch::removedFileHeldByAWriterIsAMiss()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QString path = writePagesPdf(files, QStringLiteral("held.pdf"), termPages(true));
+    const QByteArray changed = pagesPdfBytes(files, QStringLiteral("changed.pdf"), termPages(false));
+    QVERIFY(!path.isEmpty() && !changed.isEmpty());
+    ContentSearch search;
+    ContentSearch::testing::settleTiming(search, std::chrono::milliseconds(10),
+                                         std::chrono::milliseconds(200), std::chrono::milliseconds(0));
+    struct Steps : Seen
+    {
+        std::condition_variable changed;
+        bool waiting = false; // the search waits for the file to settle
+        bool held = false;    // the test removed the file and holds its path
+    };
+    auto steps = std::make_shared<Steps>();
+    ContentSearch::testing::observe(search, [=](auto phase, const QString &file) {
+        using Phase = ContentSearch::testing::Phase;
+        if (file != path)
+            return;
+        std::unique_lock lock(steps->mutex);
+        if (phase == Phase::PageRead && ++steps->pageReads == 1) {
+            if (!rewrite(path, changed))
+                ++steps->failures;
+        } else if (phase == Phase::Polling && !steps->waiting) {
+            steps->waiting = true;
+            steps->changed.notify_all();
+            if (!steps->changed.wait_for(lock, std::chrono::seconds(10), [&] { return steps->held; }))
+                ++steps->failures;
+        }
+    });
+    QSignalSpy hits(&search, &ContentSearch::hit);
+    QSignalSpy done(&search, &ContentSearch::finished);
+    search.start({path}, QStringLiteral("juniper"));
+    QTRY_VERIFY_WITH_TIMEOUT([&] { std::lock_guard lock(steps->mutex); return steps->waiting; }(), 10000);
+    QVERIFY(QFile::remove(path));
+    mervin::job::State writer;
+    const mervin::job::Scope scope(writer);
+    mervin::job::DestinationLock reserved(path);
+    QVERIFY(reserved.owns());
+    {
+        std::lock_guard lock(steps->mutex);
+        steps->held = true;
+        steps->changed.notify_all();
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+    std::lock_guard lock(steps->mutex);
+    QCOMPARE(steps->failures, 0);
+    QCOMPARE(hits.size(), 0);
     QCOMPARE(done[0][1].toInt(), 0);
 }
 
@@ -911,7 +1089,8 @@ void TstContentSearch::waitEndsWithTheSearch()
     const QString other = writePagesPdf(files, QStringLiteral("other.pdf"), termPages(true));
     QVERIFY(!path.isEmpty() && !rewritten.isEmpty() && !other.isEmpty());
     auto search = std::make_unique<ContentSearch>();
-    ContentSearch::testing::settleTiming(*search, std::chrono::seconds(5), std::chrono::seconds(20));
+    ContentSearch::testing::settleTiming(*search, std::chrono::seconds(5), std::chrono::seconds(20),
+                                         std::chrono::milliseconds(0));
     auto changed = std::make_shared<std::atomic<bool>>(false);
     auto settling = std::make_shared<std::atomic<int>>(0);
     auto failedWrites = std::make_shared<std::atomic<int>>(0);
@@ -952,7 +1131,8 @@ void TstContentSearch::brokenFileIsAMissAtOnce()
     const QString path = files.filePath(QStringLiteral("broken.pdf"));
     QVERIFY(rewrite(path, "%PDF-1.7\nnot a document\n"));
     ContentSearch search;
-    ContentSearch::testing::settleTiming(search, std::chrono::seconds(5), std::chrono::seconds(20));
+    ContentSearch::testing::settleTiming(search, std::chrono::seconds(5), std::chrono::seconds(20),
+                                         std::chrono::milliseconds(0));
     auto opens = std::make_shared<std::atomic<int>>(0);
     auto settling = std::make_shared<std::atomic<int>>(0);
     ContentSearch::testing::observe(search, [=](auto phase, const QString &) {
