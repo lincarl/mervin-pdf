@@ -164,6 +164,7 @@ void ExtractStrip::setSource(Document *doc, RenderEngine *engine)
     doc_ = doc;
     engine_ = engine;
     cache_.clear();
+    failed_.clear();
     renderTimer_->start(kRenderDebounceMs);
 }
 
@@ -184,6 +185,7 @@ ExtractPlan::Metrics ExtractStrip::metrics()
 void ExtractStrip::setContent(const Content &content, int currentFlat)
 {
     settingContent_ = true;
+    failed_.clear();
     model_->reset(content, kItemHeight, metrics().lead);
     int row = int(content.cells.size()) - 1;
     for (int i = 0; i < content.cells.size(); ++i) {
@@ -418,8 +420,10 @@ bool ExtractStrip::event(QEvent *event)
     // restarts the pump; its 10% growth check then re-renders at the new ratio.
     if (renderTimer_
         && (event->type() == QEvent::DevicePixelRatioChange
-            || event->type() == QEvent::ScreenChangeInternal))
+            || event->type() == QEvent::ScreenChangeInternal)) {
+        failed_.clear();
         renderTimer_->start(kRenderDebounceMs);
+    }
     return QListView::event(event);
 }
 
@@ -545,7 +549,7 @@ void ExtractStrip::pump()
     const qreal dpr = devicePixelRatioF();
     for (int row = 0; row < cells.size(); ++row) {
         const ExtractPlan::Cell &c = cells.at(row);
-        if (c.kind != ExtractPlan::Cell::Kind::Page
+        if (c.kind != ExtractPlan::Cell::Kind::Page || failed_.contains(c.page)
             || !visualRect(model_->index(row)).intersects(vp))
             continue;
         const QSizeF pts = doc_->pageSize(c.page);
@@ -561,10 +565,16 @@ void ExtractStrip::pump()
             renderTimer_->start(kBusyRetryMs);
             return;
         }
-        if (img.isNull())
-            continue;
-        cache_.put(c.page, QPixmap::fromImage(img));
-        updateRow(row);
+        if (img.isNull()) {
+            failed_.insert(c.page);
+        } else {
+            cache_.put(c.page, QPixmap::fromImage(img));
+            // A page can show in several cells.
+            for (int other = 0; other < cells.size(); ++other) {
+                if (cells.at(other).kind == ExtractPlan::Cell::Kind::Page && cells.at(other).page == c.page)
+                    updateRow(other);
+            }
+        }
         // One page per event-loop turn, so the worst stall is a single render. A
         // scroll, resize or edit restarts the debounce, which pauses the chain.
         renderTimer_->start(0);

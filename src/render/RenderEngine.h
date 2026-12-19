@@ -4,6 +4,7 @@
 
 #include <QObject>
 
+#include <functional>
 #include <memory>
 
 typedef struct fz_context fz_context;
@@ -57,6 +58,11 @@ public:
         static int pendingRequests(const RenderEngine &engine, quint64 requester);
         static int activeRequests(const RenderEngine &engine, quint64 requester);
         static int rasterizations(const RenderEngine &engine);
+        // renderPageImage() calls that rendered or failed, not counting refusals.
+        static int pageImages(const RenderEngine &engine);
+        // Makes renderPageImage() fail for the pages `fail` accepts, until called with an
+        // empty function. On the engine's thread.
+        static void failPageImages(RenderEngine &engine, std::function<bool(int pageNo)> fail);
         static int cacheTrims(const RenderEngine &engine);
     };
 

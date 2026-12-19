@@ -481,6 +481,8 @@ struct RenderEngine::Shared
     std::atomic<bool> stop{false};
     std::atomic<int> rasterizations{0};
     std::atomic<int> cacheTrims{0};
+    std::atomic<int> pageImages{0};
+    std::function<bool(int)> failPageImages; // on the engine's thread
     int activeWorkers = 0; // guarded by queueMutex, as are the trim flags
     bool trimPending = false;
     bool trimPosted = false;
@@ -736,6 +738,9 @@ QImage RenderEngine::renderPageImage(Document *doc, int pageNo, double scale, in
         return {};
     }
 
+    ++shared_->pageImages;
+    if (shared_->failPageImages && shared_->failPageImages(pageNo))
+        return {};
     // Serialize this document's object cache against worker and TextIndex reads.
     // This synchronous path uses the base context on the engine's thread. Shared
     // MuPDF cache and lcms allocator callbacks also reach it from worker threads.
@@ -835,6 +840,16 @@ int RenderEngine::testing::activeRequests(const RenderEngine &engine, quint64 re
 int RenderEngine::testing::rasterizations(const RenderEngine &engine)
 {
     return engine.shared_->rasterizations.load();
+}
+
+int RenderEngine::testing::pageImages(const RenderEngine &engine)
+{
+    return engine.shared_->pageImages.load();
+}
+
+void RenderEngine::testing::failPageImages(RenderEngine &engine, std::function<bool(int)> fail)
+{
+    engine.shared_->failPageImages = std::move(fail);
 }
 
 int RenderEngine::testing::cacheTrims(const RenderEngine &engine)

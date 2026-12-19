@@ -893,7 +893,10 @@ The thumbnail sidebar and the strip of the Extract and Delete Pages dialog rende
 the UI thread through the same guard. While a job holds the document, they try the
 pages in view again every 100 ms until they render or leave the view. These retries
 expect the refusal, so it is counted but not logged; other refused callers log a
-warning. A page that fails to render is not tried again until the rows next change.
+warning. The sidebar does not try a page that failed to render again until its rows next
+change, and the strip not until its source, its content or the display scale changes. A
+refusal while a job holds the document is not a failure. A page that shows in several
+strip cells fills all of them once rendered.
 `isPdf` and form presence are immutable facts resolved during document opening.
 
 Each render request carries the requesting viewer's identifier, view epoch, and
