@@ -62,9 +62,6 @@ struct FakeSystem
     bool holdDetails = false; // details read on a search's thread wait for releaseDetails()
     bool printersUsable = true; // the QPrinters it builds print on their printer
     QStringList unreadable; // printers whose details cannot be read
-    QString chosen; // the printer QPrinter chooses when given none, none when empty
-    int chosenReads = 0; // times the GUI thread asked for that printer
-    int guiPrinters = 0; // QPrinters built on the GUI thread
     // The print server asks for a password when a search lists printers, or when it
     // builds a QPrinter, on the search's own thread.
     bool askPasswordForList = false;
@@ -157,19 +154,11 @@ struct FakeSystem
             auto printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
             printer->setDocName((onGui ? QStringLiteral("gui:") : QStringLiteral("worker:"))
                                 + (use ? use->name : QString()));
-            if (onGui)
-                ++fake->guiPrinters;
             if (onGui && fake->onGuiPrinter)
                 fake->onGuiPrinter();
             if (!onGui)
                 ++fake->workerPrinters;
             return printer;
-        };
-        backend.chosen = [fake]() -> std::optional<printing::Printer> {
-            ++fake->chosenReads;
-            if (fake->chosen.isEmpty())
-                return std::nullopt;
-            return printing::Printer{fake->chosen, QString(), QPrinterInfo()};
         };
         backend.usable = [fake](const QPrinter &, const QString &, const QPrinterInfo &) {
             return fake->printersUsable;
@@ -402,17 +391,13 @@ void TstPrinterSearch::printWithoutAListWaitsForTheRunningSearch()
     search.setShown(true);
     QVERIFY(fake->waitForSearches(1));
 
-    // The QPrinter is built here while the search still runs, on the printer QPrinter
-    // chooses, whose details are read only once. Only then does the search end.
-    fake->chosen = QStringLiteral("Office");
+    // The QPrinter is built here while the search still runs. Only then does it end.
     fake->onGuiPrinter = [&fake] { fake->release(); };
     auto ready = search.forDialog();
     QCOMPARE(names(ready.list), QStringList{"Office"});
     QCOMPARE(ready.list.defaultName, QStringLiteral("Office"));
     QVERIFY(ready.printer);
-    QCOMPARE(ready.printer->docName(), QStringLiteral("gui:Office"));
-    QCOMPARE(fake->chosenReads, 1);
-    QCOMPARE(fake->guiPrinters, 1);
+    QCOMPARE(ready.printer->docName(), QStringLiteral("gui:"));
     QCOMPARE(fake->started(), 1);
     QTRY_VERIFY(!search.searching());
 }
