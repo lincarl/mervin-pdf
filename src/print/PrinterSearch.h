@@ -53,13 +53,14 @@ struct PrinterList
 // server create no queue for a printer it discovered on the network. It reads the
 // details only of the printer it prepares a QPrinter for. A QPrinter for a discovered
 // printer is kept until a dialog takes it or the default printer changes; one for a
-// printer with a permanent queue is built again by each search. A search refuses the
-// print server's password requests, which only Qt's password dialog on the GUI thread
-// can answer. When the latest search was refused a password while it made its list, that
-// list is dropped and forDialog() searches on the GUI thread instead of starting one.
-// Searches still run on their own, and the next one that makes its list without a
-// request ends this. A QPrinter refused a password is dropped, so forDialog() builds
-// the QPrinter for that list on the GUI thread.
+// printer with a permanent queue is built again by each search. When a dialog takes a
+// kept QPrinter while a search runs, another search follows that one and prepares the
+// next. A search refuses the print server's password requests, which only Qt's
+// password dialog on the GUI thread can answer. When the latest search was refused a
+// password while it made its list, that list is dropped and forDialog() searches on the
+// GUI thread instead of starting one. Searches still run on their own, and the next one
+// that makes its list without a request ends this. A QPrinter refused a password is
+// dropped, so forDialog() builds the QPrinter for that list on the GUI thread.
 //
 // Use it only where Qt's print devices may be searched for on another thread while
 // the GUI thread uses its own, as with CUPS on Linux.

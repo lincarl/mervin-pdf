@@ -188,6 +188,7 @@ private slots:
     void preparedPrinterFollowsTheListDefault();
     void intervalSearchesKeepTheQPrinterForADiscoveredPrinter();
     void intervalSearchesRebuildTheQPrinterForAQueue();
+    void takingAKeptQPrinterDuringASearchPreparesTheNext();
     void firstSearchWaitsForItsDelay();
     void printSearchesHereWhenTheSearchNeverBegins();
     void unnamedPrintersAreLeftOut();
@@ -518,6 +519,38 @@ void TstPrinterSearch::intervalSearchesRebuildTheQPrinterForAQueue()
         fake->hold = true;
     }
     QCOMPARE(search.forDialog().printer->docName(), QStringLiteral("worker:Office"));
+    QVERIFY(finishSearch(*fake, search));
+}
+
+void TstPrinterSearch::takingAKeptQPrinterDuringASearchPreparesTheNext()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    fake->found = printerList({"Office"}, "Office", true);
+    PrinterSearch search(FakeSystem::backend(fake));
+    search.setShown(true);
+    QTRY_VERIFY(!search.searching());
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->hold = true;
+    }
+    fake->now = PrinterSearch::kIntervalMs;
+    search.checkDue();
+    QVERIFY(fake->waitForSearches(2));
+
+    auto ready = search.forDialog();
+    QCOMPARE(ready.printer->docName(), QStringLiteral("worker:Office"));
+    QCOMPARE(fake->started(), 2);
+    fake->release();
+    QTRY_COMPARE(fake->workerPrinters.load(), 2);
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->started(), 3);
+
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->hold = true;
+    }
+    ready = search.forDialog();
+    QCOMPARE(ready.printer->docName(), QStringLiteral("worker:Office"));
     QVERIFY(finishSearch(*fake, search));
 }
 

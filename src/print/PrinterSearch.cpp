@@ -297,8 +297,6 @@ void PrinterSearch::take()
     }
     if (done) {
         // A refused list leaves the last one, and the QPrinter prepared for it, current.
-        // A kept QPrinter may have gone to a dialog meanwhile, and the next search
-        // prepares another.
         if (passwordNeeded) {
             passwordNeeded_ = true;
         } else if (!kept) {
@@ -307,6 +305,10 @@ void PrinterSearch::take()
             readyDetails_ = details;
         }
         job_.reset();
+        // A dialog took the kept QPrinter while this search ran, so another search
+        // prepares the next one.
+        if (kept && !ready_)
+            start(false);
         schedule();
     }
     if (list) {
