@@ -1787,7 +1787,10 @@ the search prepares a QPrinter for and does not keep one; it never reads the det
 any other discovered printer. The list carries the details read. Details refused a
 password stay unread. Before the first list exists, Print builds its QPrinter
 while the search runs, as it did before searches ran ahead, then waits for the search's
-list, details included, if it has begun. A search whose thread has not begun by then may never begin, so Print
+list, details included, if it has begun. It reads the details of the printer QPrinter
+would choose itself, the default printer, else the first one, builds the QPrinter from
+them and gives them to the dialog, so it builds two print devices, as Print did then,
+and none twice. A search whose thread has not begun by then may never begin, so Print
 searches itself instead, and the thread does nothing if it begins later.
 
 A listing that cannot ask the print server, as when the print service is stopped,

@@ -95,6 +95,18 @@ PrinterSearch::Backend PrinterSearch::system()
             : use->info ? *use->info : QPrinterInfo::printerInfo(use->name);
         return std::make_unique<QPrinter>(info, QPrinter::HighResolution);
     };
+    backend.chosen = []() -> std::optional<Printer> {
+        // As QPrinter finds a printer when it is given none.
+        QPrinterInfo info = QPrinterInfo::defaultPrinter();
+        if (info.isNull()) {
+            const QStringList names = QPrinterInfo::availablePrinterNames();
+            if (!names.isEmpty())
+                info = QPrinterInfo::printerInfo(names.first());
+        }
+        if (info.isNull())
+            return std::nullopt;
+        return Printer{info.printerName(), info.description(), info};
+    };
     backend.usable = [](const QPrinter &printer, const QString &name, const QPrinterInfo &details) {
         return printer.outputFormat() == QPrinter::NativeFormat && printer.printerName() == name
                && !details.isNull();
@@ -356,8 +368,10 @@ PrinterSearch::Ready PrinterSearch::forDialog()
         lastStart_ = backend_.now();
         schedule();
         searchHere();
-        if (!list_)
-            return {PrinterList(), backend_.printer(nullptr), QPrinterInfo()};
+        if (!list_) {
+            auto prepared = printerQtChooses();
+            return {PrinterList(), std::move(prepared.printer), prepared.details};
+        }
         auto prepared = printerForList();
         return {*list_, std::move(prepared.printer), prepared.details};
     }
@@ -369,7 +383,7 @@ PrinterSearch::Ready PrinterSearch::forDialog()
     if (!list_) {
         // Building a QPrinter can show Qt's password dialog for the print server, whose
         // event loop can take the search's result meanwhile, so read the state after it.
-        auto printer = backend_.printer(nullptr);
+        auto prepared = printerQtChooses();
         if (!list_) {
             // Without a list, the search either still runs or ended needing a password.
             const std::shared_ptr<Job> job = job_;
@@ -396,7 +410,7 @@ PrinterSearch::Ready PrinterSearch::forDialog()
                     searchHere();
             }
         }
-        return {list_.value_or(PrinterList()), std::move(printer), QPrinterInfo()};
+        return {list_.value_or(PrinterList()), std::move(prepared.printer), prepared.details};
     }
     // The list can change while the QPrinter is built, so read it after.
     auto prepared = printerForList();
@@ -419,6 +433,15 @@ PrinterSearch::Prepared PrinterSearch::printerForList()
     if (ready_ && readyFor_ == newest)
         return {std::move(ready_), readyDetails_};
     return buildPrinter(newest);
+}
+
+// A QPrinter on the printer it would choose itself, with that printer's details, so the
+// dialog need not read them again for that QPrinter.
+PrinterSearch::Prepared PrinterSearch::printerQtChooses()
+{
+    const std::optional<Printer> use = backend_.chosen();
+    auto printer = backend_.printer(use ? &*use : nullptr);
+    return {std::move(printer), use ? use->info.value_or(QPrinterInfo()) : QPrinterInfo()};
 }
 
 PrinterSearch::Prepared PrinterSearch::buildPrinter(const QString &name)

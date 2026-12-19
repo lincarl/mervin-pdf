@@ -799,6 +799,7 @@ void TstPrintOutput::printerSwitchSavesOnlyWithPrint()
     backend.printer = [](const printing::Printer *) {
         return std::make_unique<QPrinter>(QPrinter::HighResolution);
     };
+    backend.chosen = [] { return std::optional<printing::Printer>(); };
     backend.usable = [](const QPrinter &, const QString &, const QPrinterInfo &) { return true; };
     backend.now = [found] { return found->now; };
     backend.run = background::startUnawaited;

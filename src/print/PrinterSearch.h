@@ -91,6 +91,9 @@ public:
         // Any thread. Without a printer to use, QPrinter chooses one itself, which
         // searches when there is no default printer.
         std::function<std::unique_ptr<QPrinter>(const Printer *use)> printer;
+        // GUI thread. The printer QPrinter chooses when it is given none, with its
+        // details: the default printer, else the first one found. None without printers.
+        std::function<std::optional<Printer>()> chosen;
         // GUI thread, without asking the print server. Whether a QPrinter prepared for
         // the printer `name`, with the details read for it, prints on that printer.
         std::function<bool(const QPrinter &printer, const QString &name,
@@ -122,9 +125,9 @@ public:
     };
     // What a Print dialog opens with, for the default printer the last search found.
     // Starts a search unless one is running, and the interval starts again. Waits only
-    // while there is no list yet: builds the QPrinter here meanwhile, as Print did
-    // before searches ran ahead, then waits for the search if it has begun, or else
-    // searches here itself. The QPrinter is for the default printer of the list it
+    // while there is no list yet: builds the QPrinter here meanwhile on the printer
+    // QPrinter chooses, with that printer's details, as Print did before searches ran
+    // ahead, then waits for the search if it has begun, or else searches here itself. The QPrinter is for the default printer of the list it
     // returns, unless yet another list arrived while it was built.
     Ready forDialog();
 
@@ -154,6 +157,7 @@ private:
     };
     Prepared printerForList();
     Prepared buildPrinter(const QString &name);
+    Prepared printerQtChooses();
 
     Backend backend_;
     QTimer *timer_ = nullptr;
