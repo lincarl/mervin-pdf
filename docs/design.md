@@ -1943,8 +1943,9 @@ last use, and the lookup makes that queue again. Only when the lookup finds noth
 either does the job end as failed with a message that names the printer, and nothing is
 printed. When the server asks for a password, nothing is known and the job goes on as
 it did before this check. When no answer comes, as when the print
-service is stopped, restarting or out of reach, the job ends with "Could not start the
-print job.". Windows does not check, as Qt's Windows printers share an unlocked list
+service is stopped, restarting or out of reach, or the server answers with an error
+other than that it has no such queue, as when it refuses the request as forbidden, the
+job ends with "Could not start the print job.". Windows does not check, as Qt's Windows printers share an unlocked list
 that only the GUI thread uses.
 
 Print to file reserves and checks the destination against source and open tabs before
