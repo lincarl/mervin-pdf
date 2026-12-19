@@ -335,6 +335,12 @@ void ViewerWidget::submitFormEdit(int page, int field, std::optional<QString> va
     };
     auto result = std::make_shared<Result>();
     auto pages = queryPages_.keys();
+    // A page read again, as after an edit dropped its text, is out of queryPages_ until the
+    // read ends, while its editors still show field values this edit may change.
+    for (const FormEditor &editor : formEditors_)
+        if (!pages.contains(editor.page)) pages.append(editor.page);
+    for (const int requested : requestedPages_)
+        if (!pages.contains(requested)) pages.append(requested);
     if (!pages.contains(page)) pages.append(page);
     cancelQueryReads();
     ++pendingFormEdits_;

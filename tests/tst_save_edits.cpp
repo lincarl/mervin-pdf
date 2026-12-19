@@ -11,6 +11,7 @@
 #include "render/FormModel.h"
 #include "render/MeasureContent.h"
 #include "render/RenderEngine.h"
+#include "render/ViewerQueries.h"
 #include "recent/PathKey.h"
 #include "security/MeasureExport.h"
 #include "ui/FindCard.h"
@@ -38,6 +39,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QSemaphore>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -472,6 +474,67 @@ private slots:
             QCOMPARE(form.pageFields(page)[1].value, QStringLiteral("Green"));
         }
         QCOMPARE(form.pageFields(0)[2].value, QStringLiteral("Independent pending edit"));
+    }
+
+    // An edit that ends drops the edited pages' text, so the viewer reads those pages again.
+    // An edit of a shared field made while the other widget's page is still being read
+    // reaches that widget's editor too.
+    void siblingEditorFollowsAnEditMadeWhileItsPageIsRead()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("shared.pdf"));
+        writeSharedForm(path);
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 900);
+        tab.show();
+        QVERIFY(tab.open(path));
+        auto *viewer = tab.viewer();
+        viewer->setZoomEaseMs(0);
+        viewer->setLayoutMode({ViewLayout::Scroll::Continuous, false});
+        viewer->setScale(1);
+        viewer->setFormMode(true);
+        const auto byPosition = [](auto editors) {
+            std::sort(editors.begin(), editors.end(), [](QWidget *a, QWidget *b) { return a->y() < b->y(); });
+            return editors;
+        };
+        const auto lineEditors = [&] {
+            return byPosition(viewer->viewport()->findChildren<QLineEdit *>(Qt::FindDirectChildrenOnly));
+        };
+        const auto choiceEditors = [&] {
+            return byPosition(viewer->viewport()->findChildren<QComboBox *>(Qt::FindDirectChildrenOnly));
+        };
+        QTRY_COMPARE(lineEditors().size(), 3);
+        QTRY_COMPARE(choiceEditors().size(), 2);
+        QCOMPARE(viewer->pageUnder(choiceEditors()[1]->geometry().center()), 1);
+
+        // Holds the first read of page 1 after the text edit, which drops that page's text.
+        auto entered = std::make_shared<QSemaphore>();
+        auto release = std::make_shared<QSemaphore>();
+        auto armed = std::make_shared<std::atomic<bool>>(false);
+        ViewerQueries::testing::observe([entered, release, armed](bool edit, int page) {
+            if (!edit && page == 1 && armed->exchange(false)) {
+                entered->release();
+                release->tryAcquire(1, 10000);
+            }
+        });
+        const auto unblock = qScopeGuard([release] {
+            release->release(100);
+            ViewerQueries::testing::observe({});
+        });
+        armed->store(true);
+        lineEditors()[0]->setText(QStringLiteral("Changed shared text"));
+        QFocusEvent commit(QEvent::FocusOut);
+        QCoreApplication::sendEvent(lineEditors()[0], &commit);
+        QTRY_VERIFY(entered->available() > 0); // page 1 is being read again
+
+        auto choices = choiceEditors();
+        choices[0]->setCurrentIndex(1);
+        QVERIFY(QMetaObject::invokeMethod(choices[0], "activated", Qt::DirectConnection, Q_ARG(int, 1)));
+        release->release();
+        QTRY_COMPARE(choiceEditors()[1]->currentText(), QStringLiteral("Green"));
+        QCOMPARE(choiceEditors()[0]->currentText(), QStringLiteral("Green"));
     }
 
     // Checks that Save with edits keeps a stored blob Mervin could not read byte for byte,

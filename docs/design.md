@@ -884,7 +884,10 @@ closing the document. An edit owns this lifetime protection while its methods
 take their access locks, so text extraction never nests a nonrecursive lifetime
 gate. Pausing cancels reads but retains accepted edits. Dirty state includes
 accepted edits immediately. Worker results refresh sibling fields and rasters,
-while an editor's last synchronized value protects newer uncommitted typing.
+while an editor's last synchronized value protects newer uncommitted typing. A form
+edit reads back the fields of every page whose data the viewer holds, that has an
+editor, or that is being read again (an edit drops the edited pages' text, so they are
+read again), so a shared field's editor on a page still being read follows the edit.
 
 Legacy synchronous model callers retain `Document::ScreenQuery` refusal while
 another job holds or waits for the document. The viewer uses cache-only model
