@@ -139,6 +139,8 @@ const TextIndex::PageText &TextIndex::ensure(int pageNo)
     };
     std::vector<WidgetPart> parts;
     std::unordered_map<const fz_stext_char *, int> owners;
+    fz_var(parts);
+    fz_var(owners);
     // Text extraction loads the page and parses its content stream, both of
     // which touch the document's (non-thread-safe) object cache. Serialize
     // against the render workers via the document's access lock. Iterating the
@@ -161,11 +163,15 @@ const TextIndex::PageText &TextIndex::ensure(int pageNo)
         stext = fz_new_stext_page(ctx_, bound);
         device = fz_new_stext_device(ctx_, stext, &opts);
         cancelDevice = cancellablePageDevice(ctx_, device, &cookie);
-        // fz_run_page() in its three parts, so the text is the same; the widgets run one by one
-        // to see which text each adds.
-        fz_run_page_contents(ctx_, page, cancelDevice, fz_identity, &cookie);
-        fz_run_page_annots(ctx_, page, cancelDevice, fz_identity, &cookie);
-        if (pdf_page *ppage = pdf_page_from_fz_page(ctx_, page)) {
+        // An index without geometry, as Find's search uses, needs no widget ownership. With
+        // geometry, fz_run_page() runs in its three parts, so the text is the same, and the
+        // widgets one by one to see which text each adds.
+        pdf_page *ppage = geometry_ ? pdf_page_from_fz_page(ctx_, page) : nullptr;
+        if (!geometry_) {
+            fz_run_page(ctx_, page, cancelDevice, fz_identity, &cookie);
+        } else if (ppage) {
+            fz_run_page_contents(ctx_, page, cancelDevice, fz_identity, &cookie);
+            fz_run_page_annots(ctx_, page, cancelDevice, fz_identity, &cookie);
             // As fz_run_page_widgets(): an abort ends the widgets' part and goes no further, and
             // any other error is passed on.
             fz_try(ctx_) {
@@ -184,7 +190,7 @@ const TextIndex::PageText &TextIndex::ensure(int pageNo)
                 fz_ignore_error(ctx_);
             }
         } else {
-            fz_run_page_widgets(ctx_, page, cancelDevice, fz_identity, &cookie);
+            fz_run_page(ctx_, page, cancelDevice, fz_identity, &cookie);
         }
         if (!parts.empty()) {
             // Characters are added at the end of the text, so before the close the text is in

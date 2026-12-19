@@ -75,7 +75,7 @@ public:
     std::vector<QRectF> rangeRects(int pageNo, int start, int length);
     // The position in the page's widget list of the form widget whose appearance holds the
     // character at `offset` of page `pageNo`, or -1 when the page's content or another
-    // annotation does.
+    // annotation does. An index without geometry does not track widgets and gives -1.
     int widgetAt(int pageNo, int offset);
     struct WidgetSpan
     {
