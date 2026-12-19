@@ -461,6 +461,7 @@ void ViewerWidget::runFind()
 
 void ViewerWidget::applyFindResults(std::vector<TextMatch> matches)
 {
+    const bool highlighted = !matches_.empty();
     matches_ = std::move(matches);
     findSearching_ = false;
     const FindTarget target = findTarget_.value_or(FindTarget{FindTarget::Kind::Index});
@@ -491,7 +492,10 @@ void ViewerWidget::applyFindResults(std::vector<TextMatch> matches)
     }
     }
     emit findStatusChanged(currentMatch_ + 1, n);
-    viewport()->update();
+    // A search that finds nothing where nothing was highlighted repaints nothing; the
+    // repaint would otherwise run within the next search's wait for its matches.
+    if (highlighted || n > 0)
+        viewport()->update();
     formMatchesStale_ = true;
     syncFormEditorMatches();
 }
