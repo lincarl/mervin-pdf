@@ -23,6 +23,7 @@ private slots:
     void pdfLinkAnnotationHitTestReturnsUri();
     void pdfInternalLinkAnnotationResolvesTargetPage();
     void pdfJavaScriptPropertiesHitTestReturnsValues();
+    void rightToLeftFieldTextBelongsToItsWidget();
 };
 
 namespace {
@@ -93,6 +94,50 @@ QByteArray makeSearchPdf()
         objs << "<< /Length " + QByteArray::number(content.size()) + " >>\nstream\n"
                     + content + "\nendstream";
     }
+    return assemblePdf(objs);
+}
+
+QByteArray pdfStream(const QByteArray &dictionary, const QByteArray &data)
+{
+    return "<< " + dictionary + " /Length " + QByteArray::number(data.size()) + " >>\nstream\n" + data
+           + "\nendstream";
+}
+
+// A page with printed text, a stamp, and two text fields whose appearances show `first` and
+// `second`, drawn left to right as given. The fields' font maps A to H to the Hebrew letters
+// alef to het, so text in that range is right-to-left drawn in visual order.
+QByteArray makeFieldsPdf(const QByteArray &first, const QByteArray &second)
+{
+    const auto appearance = [](const QByteArray &text) {
+        return pdfStream("/Type /XObject /Subtype /Form /BBox [0 0 260 20] /Resources << /Font << /F2 11 0 R >> >>",
+                         "/Tx BMC BT /F2 12 Tf 2 5 Td (" + text + ") Tj ET EMC");
+    };
+    const QByteArray stamp = "0 0 1 rg 0 0 100 40 re f";
+    const QByteArray toUnicode =
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
+        "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n"
+        "/CMapName /Mervin-Test def /CMapType 2 def\n"
+        "1 begincodespacerange <00> <FF> endcodespacerange\n"
+        "1 beginbfrange <41> <48> <05D0> endbfrange\n"
+        "endcmap CMapName currentdict /CMap defineresource pop end end";
+    QList<QByteArray> objs;
+    objs << "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R 8 0 R] >> >>";
+    objs << "<< /Type /Pages /Kids [3 0 R] /Count 1 >>";
+    objs << "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 4 0 R >> >> "
+            "/Contents 5 0 R /Annots [10 0 R 6 0 R 8 0 R] >>";
+    objs << "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+    objs << pdfStream("", "BT /F1 12 Tf 20 260 Td (Printed words) Tj ET");
+    objs << "<< /Type /Annot /Subtype /Widget /FT /Tx /T (first) /F 4 /Rect [20 200 280 220] /P 3 0 R "
+            "/AP << /N 7 0 R >> >>";
+    objs << appearance(first);
+    objs << "<< /Type /Annot /Subtype /Widget /FT /Tx /T (second) /F 4 /Rect [20 160 280 180] /P 3 0 R "
+            "/AP << /N 9 0 R >> >>";
+    objs << appearance(second);
+    objs << "<< /Type /Annot /Subtype /Stamp /Name /MervinTest /F 4 /Rect [20 60 120 100] /P 3 0 R "
+            "/AP << /N 12 0 R >> >>";
+    objs << "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 13 0 R >>";
+    objs << pdfStream("/Type /XObject /Subtype /Form /BBox [0 0 100 40]", stamp);
+    objs << pdfStream("", toUnicode);
     return assemblePdf(objs);
 }
 
@@ -350,5 +395,29 @@ void TstTextIndex::pdfJavaScriptPropertiesHitTestReturnsValues()
     QCOMPARE(props->values.at(2), QStringLiteral("https://example.com/components/42"));
     QVERIFY(doc->itemPropertiesAt(0, QPointF(140, 80)) == std::nullopt);
 }
+
+// MuPDF turns right-to-left text drawn in visual order around when the page's text is complete,
+// after the fields ran, so each word must still belong to the field that drew it.
+void TstTextIndex::rightToLeftFieldTextBelongsToItsWidget()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    RenderEngine engine;
+    // Visual order of "alef bet, space, gimel dalet" and "he vav, space, zayin het".
+    const auto doc = openTempPdf(engine, dir, QStringLiteral("rtl.pdf"),
+                                 makeFieldsPdf("DC BA", "HG FE"));
+    QVERIFY(doc);
+    TextIndex index(engine.baseContext(), doc.get());
+    const QString text = index.pageText(0);
+    const int alefBet = text.indexOf(QString::fromUtf16(u"\u05D0\u05D1 \u05D2\u05D3"));
+    const int heVav = text.indexOf(QString::fromUtf16(u"\u05D4\u05D5 \u05D6\u05D7"));
+    QVERIFY2(alefBet >= 0 && heVav >= 0, qPrintable(text));
+    QCOMPARE(index.widgetAt(0, alefBet), 0);
+    QCOMPARE(index.widgetAt(0, alefBet + 3), 0); // gimel dalet
+    QCOMPARE(index.widgetAt(0, heVav), 1);
+    QCOMPARE(index.widgetAt(0, heVav + 3), 1); // zayin het
+    QCOMPARE(index.widgetAt(0, text.indexOf(QStringLiteral("Printed"))), -1);
+}
+
 QTEST_GUILESS_MAIN(TstTextIndex)
 #include "tst_text_index.moc"

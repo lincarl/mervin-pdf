@@ -730,15 +730,15 @@ void ViewerWidget::syncFormEditorMatches()
     formMatchesStale_ = false;
     if (matches_.empty() && !formMatchTinted_ && matchInEditor_.empty())
         return;
-    // The editor of each widget, by page and widget object number.
+    // The editor of each widget, by page and the widget's position in the page's widget list.
     std::map<std::pair<int, int>, std::size_t> editorOf;
     for (std::size_t e = 0; e < formEditors_.size(); ++e) {
         const FormEditor &editor = formEditors_[e];
         if (!editor.widget || !formModel_)
             continue;
         const std::vector<FormField> &fields = formModel_->pageFields(editor.page);
-        if (editor.fieldIndex < static_cast<int>(fields.size()) && fields[editor.fieldIndex].object > 0)
-            editorOf[{editor.page, fields[editor.fieldIndex].object}] = e;
+        if (editor.fieldIndex < static_cast<int>(fields.size()) && fields[editor.fieldIndex].widget >= 0)
+            editorOf[{editor.page, fields[editor.fieldIndex].widget}] = e;
     }
     std::vector<QByteArray> states(formEditors_.size());
     std::vector<bool> inEditor(matches_.size(), false);

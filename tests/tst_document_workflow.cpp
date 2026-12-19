@@ -96,6 +96,50 @@ QLineEdit *fieldEditor(ViewerWidget &viewer, const QString &value)
     return shown ? field : nullptr;
 }
 
+// Writes a one-page PDF of 300 x 300 points with Helvetica as /F1, the page content
+// `content`, the annotations `annots` written into the page's /Annots array, and the form
+// fields `fields`. `objects` follow as objects 6 on, such as widgets and appearance streams.
+bool writeFormPdf(const QString &path, const QByteArray &content, const QByteArray &annots,
+                  const QByteArray &fields, const QList<QByteArray> &objects)
+{
+    const auto stream = [](const QByteArray &dictionary, const QByteArray &data) {
+        return "<< " + dictionary + " /Length " + QByteArray::number(data.size()) + " >>\nstream\n"
+               + data + "\nendstream";
+    };
+    QList<QByteArray> bodies;
+    bodies << "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [" + fields + "] /DA (/F1 12 Tf 0 g) "
+              "/DR << /Font << /F1 3 0 R >> >> >> >>";
+    bodies << "<< /Type /Pages /Kids [4 0 R] /Count 1 >>";
+    bodies << "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+    bodies << "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 3 0 R >> >> "
+              "/Contents 5 0 R /Annots [" + annots + "] >>";
+    bodies << stream("", content);
+    bodies += objects;
+    QByteArray pdf = "%PDF-1.7\n";
+    QList<qsizetype> offsets;
+    for (int i = 0; i < bodies.size(); ++i) {
+        offsets << pdf.size();
+        pdf += QByteArray::number(i + 1) + " 0 obj\n" + bodies[i] + "\nendobj\n";
+    }
+    const qsizetype xref = pdf.size();
+    pdf += "xref\n0 " + QByteArray::number(bodies.size() + 1) + "\n0000000000 65535 f \n";
+    for (const qsizetype offset : offsets)
+        pdf += QByteArray::number(offset).rightJustified(10, '0') + " 00000 n \n";
+    pdf += "trailer\n<< /Size " + QByteArray::number(bodies.size() + 1) + " /Root 1 0 R >>\nstartxref\n"
+           + QByteArray::number(xref) + "\n%%EOF\n";
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(pdf) == pdf.size();
+}
+
+// An appearance stream for a field `width` points wide that shows `text` at 2 points in.
+QByteArray fieldAppearance(const QByteArray &text, int width)
+{
+    const QByteArray data = "/Tx BMC BT /F1 12 Tf 2 5 Td (" + text + ") Tj ET EMC";
+    return "<< /Type /XObject /Subtype /Form /BBox [0 0 " + QByteArray::number(width)
+           + " 20] /Resources << /Font << /F1 3 0 R >> >> /Length " + QByteArray::number(data.size())
+           + " >>\nstream\n" + data + "\nendstream";
+}
+
 // Steps with Next until match `number` (1-based) is current.
 bool goToMatch(ViewerWidget &viewer, int number)
 {
@@ -2815,6 +2859,37 @@ private slots:
         }
         QVERIFY2(highlighted == 0, qPrintable(QStringLiteral("%1 highlight pixels at ratio %2")
                                                   .arg(highlighted).arg(ratio)));
+        viewer.setDocument(nullptr);
+    }
+
+    // A field whose widget is written into the page's annotation list has no object number
+    // of its own; a match in its text still tints its editor.
+    void formEditorTintFindsAWidgetWrittenInThePage()
+    {
+        QTemporaryDir files;
+        const QString path = files.filePath(QStringLiteral("inline.pdf"));
+        QVERIFY(writeFormPdf(path, "BT /F1 12 Tf 20 260 Td (Printed) Tj ET",
+                             "<< /Type /Annot /Subtype /Widget /FT /Tx /T (inline) /V (Juniper) /F 4 "
+                             "/Rect [20 200 220 220] /AP << /N 6 0 R >> >> 7 0 R",
+                             "7 0 R",
+                             {fieldAppearance("Juniper", 200),
+                              "<< /Type /Annot /Subtype /Widget /FT /Tx /T (listed) /V (Other) /F 4 "
+                              "/Rect [20 150 220 170] /AP << /N 8 0 R >> >>",
+                              fieldAppearance("Other", 200)}));
+        RenderEngine engine;
+        auto doc = engine.openDocument(path);
+        QVERIFY(doc);
+        ViewerWidget viewer(&engine);
+        viewer.resize(900, 1000);
+        viewer.setDocument(doc.get());
+        viewer.show();
+        viewer.setScale(1.0);
+        viewer.setFormMode(true);
+        QLineEdit *field = fieldEditor(viewer, QStringLiteral("Juniper"));
+        QVERIFY(field);
+        viewer.startFind(QStringLiteral("Juniper"), false, false);
+        QTRY_COMPARE(viewer.matchCount(), 1);
+        QTRY_COMPARE(field->property("mervinFindMatch").toByteArray(), QByteArray("current"));
         viewer.setDocument(nullptr);
     }
 

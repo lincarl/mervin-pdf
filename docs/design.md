@@ -1002,9 +1002,12 @@ In Fill Forms mode the opaque editors over editable text and choice fields cover
 page's find highlights. So the viewer tints the editor of each field whose widget holds
 a match, with the find match colour blended over the editor surface, and the current
 match's editor with the current-match colour. The text index knows which widget each
-character comes from: it runs a PDF page in `fz_run_page()`'s order (content,
-annotations, widgets) and notes where each widget's text begins, so a match belongs to
-its field however far its text runs past the field. The page does not paint the
+character comes from: it runs a PDF page in `fz_run_page()`'s three parts (content,
+annotations, widgets), with the same error handling, so the text is the same, and runs the
+widgets one by one to note the characters each adds, by character so that the
+right-to-left reordering at the end of the page keeps them. A widget is known by its
+position in the page's widget list, which every widget has. So a match belongs to its
+field however far its text runs past the field. The page does not paint the
 highlight of a match that a tinted editor shows; the paint only reads the set of such
 matches the tint update keeps. The tint is worked out again only when the matches, the
 current match, the editors or a page's text changed, not on every scroll step, and not

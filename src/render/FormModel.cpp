@@ -177,11 +177,12 @@ const std::vector<FormField> &FormModel::pageFields(int pageNo) const
             // [0,w]x[0,h], the space pageSize() and the viewer use) is just a
             // shift by the page bound's origin. No matrix inversion needed.
             const fz_rect bound = fz_bound_page(ctx, fzpage);
+            int position = 0;
             for (pdf_annot *w = pdf_first_widget(ctx, ppage); w;
-                 w = pdf_next_widget(ctx, w)) {
+                 w = pdf_next_widget(ctx, w), ++position) {
                 FormField f;
                 f.page = pageNo;
-                f.object = pdf_to_num(ctx, pdf_annot_obj(ctx, w));
+                f.widget = position;
                 f.type = mapType(pdf_widget_type(ctx, w));
                 const fz_rect r = pdf_bound_widget(ctx, w);
                 f.rect = QRectF(r.x0 - bound.x0, r.y0 - bound.y0, r.x1 - r.x0,
