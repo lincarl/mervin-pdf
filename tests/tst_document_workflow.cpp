@@ -3092,6 +3092,44 @@ private slots:
         viewer->setDocument(nullptr);
     }
 
+    // In single-page mode a search finds `value-2` on page 3. With the card closed and page 1
+    // shown, page 1's field gets `value-2` too, and the card opens again (F3) while the field
+    // still has focus. The reopened search's matches describe the document before the edit; the
+    // view stays on page 1, and the match in the edited field becomes current.
+    void reopenedSearchStaysOnTheEditedFieldsPage()
+    {
+        SearchDeliveries deliveries;
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 900);
+        tab.show();
+        QVERIFY(tab.open(QStringLiteral(MERVIN_FORM_PDF)));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setLayoutMode({ViewLayout::Scroll::Single, false});
+        viewer->setFormMode(true);
+        tab.findCard()->open(QStringLiteral("value-2"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents(); // the result, which also keeps the small document's text
+        QCOMPARE(viewer->matchCount(), 1);
+        QCOMPARE(viewer->currentPage(), 2);
+        tab.findCard()->dismiss();
+        viewer->goToPage(0);
+        QLineEdit *field = fieldEditor(*viewer, QStringLiteral("value-0"));
+        QVERIFY(field);
+        QSignalSpy pages(viewer, &ViewerWidget::pageChanged);
+        field->setText(QStringLiteral("value-2"));
+        tab.findCard()->open(); // what F3 does with the card closed
+        QFocusEvent focusOut(QEvent::FocusOut); // the card took the focus: the value is committed
+        QCoreApplication::sendEvent(field, &focusOut);
+        QTRY_COMPARE(viewer->matchCount(), 2);
+        QTRY_COMPARE(viewer->currentMatchNumber(), 1);
+        QCOMPARE(viewer->currentPage(), 0);
+        for (const QList<QVariant> &change : pages)
+            QCOMPARE(change.at(0).toInt(), 1); // never another page
+        viewer->setDocument(nullptr);
+    }
+
     // A match whose text two fields drew, as MuPDF joins adjacent fields on one line, tints
     // both editors and paints no page highlight. A match that also takes in printed text
     // tints the field's editor and keeps the page highlight. Printed text under a field, such

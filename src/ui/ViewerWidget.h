@@ -819,7 +819,7 @@ private:
     // edit or the query meanwhile.
     std::optional<FindTarget> findTarget_;
     bool findSearching_ = false; // the search for findTarget_ is on its way
-    bool findTargetHeld_ = false; // matches arrived while a form edit waited; findTarget_ kept
+    bool findSearchOwed_ = false; // matches arrived while a form edit waited and were dropped
     QString findQuery_;
     bool findCaseSensitive_ = false;
     bool findWholeWord_ = false;

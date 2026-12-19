@@ -978,8 +978,9 @@ recovery file or another document opened in the tab); or a place, given as page 
 offset. Restoring replaces the target and starts that function. An edit starts it with
 the target that waits, or, when none waits, with a place (see below); resuming after an
 operation runs the search the pause stopped, with its target. Matches that arrive while a
-form edit waits to reach the document do not use the target up, since the edit searches
-again when it ends; an edit that changed nothing or failed runs that search too. Next
+form edit waits to reach the document describe the document as it was, so they are
+dropped: the matches shown, the current match, the target and the view stay as they are,
+and the edit runs the search once when it ends, also when it changed nothing or failed. Next
 and Previous while a search runs replace the target and start nothing, so the step
 stands when the matches arrive. A later request never undoes an earlier one. A match at
 exactly the place of a place target is current, also one that an edit removed and a

@@ -458,6 +458,7 @@ void ViewerWidget::runFind()
         findTarget_.reset();
         return;
     }
+    findSearchOwed_ = false;
     documentSearch_->start(doc_, findQuery_, findCaseSensitive_, findWholeWord_,
                            [this](std::vector<TextMatch> matches) { applyFindResults(std::move(matches)); });
     findSearching_ = doc_ != nullptr;
@@ -465,15 +466,18 @@ void ViewerWidget::runFind()
 
 void ViewerWidget::applyFindResults(std::vector<TextMatch> matches)
 {
+    // Matches worked out before a form edit reached the document describe the document as it
+    // was. The edit searches again when it ends, so they are dropped, and the matches shown,
+    // the target and the view wait for that search.
+    if (pendingFormEdits_ > 0) {
+        findSearchOwed_ = true;
+        return;
+    }
     const bool highlighted = !matches_.empty();
     matches_ = std::move(matches);
     findSearching_ = false;
     const FindTarget target = findTarget_.value_or(FindTarget{FindTarget::Kind::Index});
-    // A form edit accepted but not in the document yet searches again when it ends, so these
-    // matches do not use the target up.
-    findTargetHeld_ = findTarget_ && pendingFormEdits_ > 0;
-    if (!findTargetHeld_)
-        findTarget_.reset();
+    findTarget_.reset();
     const int n = static_cast<int>(matches_.size());
     pendingMatchScroll_ = -1;
     findPlace_ = {-1, 0, 0};
@@ -623,7 +627,7 @@ void ViewerWidget::setDocument(Document *doc)
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
     findTarget_.reset();
-    findTargetHeld_ = false;
+    findSearchOwed_ = false;
     findSearching_ = false;
     findQuery_.clear();
     emit findStatusChanged(0, 0);
@@ -2346,7 +2350,7 @@ void ViewerWidget::clearFind()
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
     findTarget_.reset();
-    findTargetHeld_ = false;
+    findSearchOwed_ = false;
     findSearching_ = false;
     formMatchesStale_ = true;
     syncFormEditorMatches();

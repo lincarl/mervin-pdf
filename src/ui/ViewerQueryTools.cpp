@@ -371,8 +371,9 @@ void ViewerWidget::submitFormEdit(int page, int field, std::optional<QString> va
         editedFormPages_.clear();
         formModel_->setChangedFields(std::move(affected));
         applyFormFieldChange(page);
-        // An edit that changed no page searched nothing again, so the kept target is used now.
-        if (std::exchange(findTargetHeld_, false) && findTarget_ && !findSearching_)
+        // Matches dropped while the edit waited are owed a search; one the edit's page changes
+        // started has paid it.
+        if (findSearchOwed_)
             runFind();
         viewport()->update();
         emit formEditsChanged();
