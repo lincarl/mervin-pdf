@@ -1749,8 +1749,8 @@ list and starts a new search, or joins the one already running, and the interval
 starts again. A running search that has already begun its listing may miss a printer
 added just before Print, so one more search follows it at once, also after several
 Prints, and the interval counts from that one. A search whose thread has not begun
-lists after Print anyway and needs none, nor does one refused a password while Print
-waits for its first list, as Print then lists the printers itself, as below. One
+lists after Print anyway and needs none, nor does one when Print lists the printers
+itself after a search was refused a password, as below. One
 search runs at a time, so a search that
 never returns holds one thread and stops later ones.
 

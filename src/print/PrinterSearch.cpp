@@ -373,7 +373,11 @@ PrinterSearch::Ready PrinterSearch::forDialog()
         // thread would be refused again, as CUPS keeps the answer on this thread's
         // connection, so this one counts as the search Print starts.
         lastStart_ = backend_.now();
-        followRunning();
+        if (job_) {
+            const std::lock_guard<std::mutex> lock(job_->mutex);
+            if (!job_->begun)
+                job_->keep.reset();
+        }
         schedule();
         searchHere();
         if (!list_)

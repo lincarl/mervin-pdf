@@ -57,7 +57,7 @@ struct FakeSystem
     PrinterList found;       // what the next search finds
     QList<PrinterList> next; // what the next searches find in turn, before found
     bool unreachable = false; // searches cannot ask the print server and find no list
-    bool hold = false;       // searches wait for release()
+    bool hold = false;       // searches on a search's thread wait for release()
     bool holdPrinters = false; // QPrinters built on a search's thread wait for releasePrinters()
     bool holdDetails = false; // details read on a search's thread wait for releaseDetails()
     bool printersUsable = true; // the QPrinters it builds print on their printer
@@ -124,7 +124,8 @@ struct FakeSystem
                 passwordAsked = true;
             ++fake->searches;
             fake->changed.notify_all();
-            fake->changed.wait(lock, [&fake] { return !fake->hold; });
+            if (QThread::currentThread() != gui)
+                fake->changed.wait(lock, [&fake] { return !fake->hold; });
             ++fake->finished;
             if (fake->unreachable)
                 return std::nullopt;
@@ -1008,27 +1009,35 @@ void TstPrinterSearch::passwordRequestDropsOnlyThatList()
     QCOMPARE(names(*search.list()), QStringList{"Office"});
     QCOMPARE(search.dueAt(), 2 * PrinterSearch::kIntervalMs);
 
-    // Print searches here, and starts no search on another thread.
+    // Print searches here, and starts no search on another thread, also when one
+    // runs on its own meanwhile.
     {
         const std::lock_guard<std::mutex> lock(fake->mutex);
         fake->found = printerList({"Office", "Home"}, "Home");
+        fake->hold = true;
     }
-    fake->now = PrinterSearch::kIntervalMs + 1000;
+    fake->now = 2 * PrinterSearch::kIntervalMs;
+    search.checkDue();
+    QVERIFY(fake->waitForSearches(3));
+    fake->now = 2 * PrinterSearch::kIntervalMs + 1000;
     auto ready = search.forDialog();
     QCOMPARE(fake->guiSearches, 1);
-    QCOMPARE(fake->started(), 3);
-    QVERIFY(!search.searching());
+    QCOMPARE(fake->started(), 4);
     QCOMPARE(names(ready.list), (QStringList{"Office", "Home"}));
     QCOMPARE(ready.printer->docName(), QStringLiteral("gui:Home"));
     QCOMPARE(found.size(), 2);
-    QCOMPARE(search.dueAt(), 2 * PrinterSearch::kIntervalMs + 1000);
+    fake->release();
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->started(), 4);
+    QCOMPARE(found.size(), 2);
+    QCOMPARE(search.dueAt(), 3 * PrinterSearch::kIntervalMs + 1000);
 
     // The next search makes its list without a request, which ends this.
     {
         const std::lock_guard<std::mutex> lock(fake->mutex);
         fake->askPasswordForList = false;
     }
-    fake->now = 2 * PrinterSearch::kIntervalMs + 1000;
+    fake->now = 3 * PrinterSearch::kIntervalMs + 1000;
     search.checkDue();
     QTRY_VERIFY(!search.searching());
     QCOMPARE(found.size(), 3);
