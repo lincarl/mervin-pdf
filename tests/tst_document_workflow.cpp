@@ -165,23 +165,31 @@ bool writeCornersPdf(const QString &path)
                         "[0 0 612 792]");
 }
 
-// The bounds of the find highlights the viewer paints in `area`: what its own paint loses
-// when the search ends. Ends the search.
-QRect highlightAfterClearing(ViewerWidget &viewer, const QRect &area)
+// The bounds of what `step` changes in the viewer's own paint within `area`, such as a
+// highlight that Next turns from the current match's colour to the others'.
+QRect paintChange(ViewerWidget &viewer, const QRect &area, const std::function<void()> &step)
 {
-    const QImage found = ownPaint(viewer);
-    viewer.clearFind();
-    const QImage cleared = ownPaint(viewer);
-    const qreal ratio = found.devicePixelRatio();
+    const QImage before = ownPaint(viewer);
+    step();
+    const QImage after = ownPaint(viewer);
+    const qreal ratio = before.devicePixelRatio();
     QRect bounds;
-    for (int y = 0; y < found.height(); ++y) {
-        for (int x = 0; x < found.width(); ++x) {
+    for (int y = 0; y < before.height(); ++y) {
+        for (int x = 0; x < before.width(); ++x) {
             const QPoint at(static_cast<int>(x / ratio), static_cast<int>(y / ratio));
-            if (area.contains(at) && found.pixel(x, y) != cleared.pixel(x, y))
+            if (area.contains(at) && before.pixel(x, y) != after.pixel(x, y))
                 bounds |= QRect(at, QSize(1, 1));
         }
     }
     return bounds;
+}
+
+// The find card sits in the viewport's bottom-right corner, with the insets of `usual`.
+bool cardInTheCorner(const QWidget *card, const QRect &usual)
+{
+    const QRect at = card->geometry();
+    return at.right() == usual.right()
+           && card->parentWidget()->height() - 1 - at.bottom() == usual.top();
 }
 
 // Steps with Next until match `number` (1-based) is current.
@@ -3091,11 +3099,10 @@ private slots:
         card->next(); // as Enter does
         QCOMPARE(viewer->currentMatchNumber(), 2);
 
+        QTRY_VERIFY(cardInTheCorner(card, usual));
         QCOMPARE(viewer->verticalScrollBar()->maximum(), 0);
         QCOMPARE(viewer->horizontalScrollBar()->maximum(), 0);
         const QRect moved = card->geometry();
-        QCOMPARE(moved.right(), usual.right());
-        QCOMPARE(viewer->viewport()->height() - 1 - moved.bottom(), usual.top());
         auto *field = card->findChild<QLineEdit *>(QStringLiteral("findField"));
         QVERIFY(field->hasFocus());
         QCOMPARE(field->text(), QStringLiteral("Cedar"));
@@ -3106,10 +3113,12 @@ private slots:
             QCOMPARE(editor->property("mervinFindMatch").toByteArray(), QByteArray("current"));
             match = editor->geometry();
         } else {
-            // The upper half holds only the field's match.
+            // The upper half holds only the field's match, which Next stops showing as current.
             const QRect upper(0, 0, viewer->viewport()->width(), viewer->viewport()->height() / 2);
-            match = highlightAfterClearing(*viewer, upper);
-            card->dismiss();
+            match = paintChange(*viewer, upper, [card] { card->next(); });
+            card->prev();
+            QCOMPARE(viewer->currentMatchNumber(), 2);
+            QTRY_VERIFY(cardInTheCorner(card, usual));
         }
         const QString where = QStringLiteral("match %1,%2 %3x%4, card %5,%6 %7x%8 before, %9,%10 after")
                                   .arg(match.x()).arg(match.y()).arg(match.width()).arg(match.height())
@@ -3120,9 +3129,9 @@ private slots:
         if (fillForms) {
             QWidget *top = viewer->viewport()->childAt(moved.center());
             QVERIFY(top == card || card->isAncestorOf(top));
-            card->dismiss();
         }
-        QCOMPARE(card->geometry(), usual);
+        card->dismiss();
+        QTRY_COMPARE(card->geometry(), usual);
         viewer->setDocument(nullptr);
     }
 
@@ -3155,20 +3164,20 @@ private slots:
         QCOMPARE(card->geometry(), usual);
         card->next();
         QCOMPARE(viewer->currentMatchNumber(), 2);
-        QVERIFY(card->geometry() != usual);
+        QTRY_VERIFY(cardInTheCorner(card, usual));
 
         card->next();
         QCOMPARE(viewer->currentMatchNumber(), 1);
-        QCOMPARE(card->geometry(), usual);
+        QTRY_COMPARE(card->geometry(), usual);
         card->prev();
         QCOMPARE(viewer->currentMatchNumber(), 2);
-        QVERIFY(card->geometry() != usual);
+        QTRY_VERIFY(cardInTheCorner(card, usual));
 
         card->open(QStringLiteral("absent"));
         QVERIFY(deliveries.wait());
         QCoreApplication::sendPostedEvents();
         QCOMPARE(viewer->matchCount(), 0);
-        QCOMPARE(card->geometry(), usual);
+        QTRY_COMPARE(card->geometry(), usual);
         viewer->setDocument(nullptr);
     }
 
@@ -3208,7 +3217,7 @@ private slots:
         card->next();
         QCOMPARE(viewer->currentMatchNumber(), 2);
 
-        QVERIFY(viewer->verticalScrollBar()->value() != scrolled);
+        QTRY_VERIFY(viewer->verticalScrollBar()->value() != scrolled);
         QCOMPARE(card->geometry(), usual);
         QCOMPARE(editor->property("mervinFindMatch").toByteArray(), QByteArray("current"));
         QVERIFY(viewer->viewport()->rect().contains(editor->geometry()));
