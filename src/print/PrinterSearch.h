@@ -52,8 +52,9 @@ struct PrinterList
 // without reading their details, so it sends nothing to the printers and makes the print
 // server create no queue for a printer it discovered on the network. It reads the
 // details only of the printer it prepares a QPrinter for. A QPrinter for a discovered
-// printer is kept until a dialog takes it or the default printer changes; one for a
-// printer with a permanent queue is built again by each search. When a dialog takes a
+// printer is kept until a dialog takes it or the default printer changes, if it prints
+// on that printer; one for a printer with a permanent queue is built again by each
+// search. When a dialog takes a
 // kept QPrinter while a search runs, another search follows that one and prepares the
 // next. A search refuses the print server's password requests, which only Qt's
 // password dialog on the GUI thread can answer. When the latest search was refused a
@@ -84,6 +85,10 @@ public:
         // Any thread. Without a printer to use, QPrinter chooses one itself, which
         // searches when there is no default printer.
         std::function<std::unique_ptr<QPrinter>(const Printer *use)> printer;
+        // GUI thread, without asking the print server. Whether a QPrinter prepared for
+        // the printer `name`, with the details read for it, prints on that printer.
+        std::function<bool(const QPrinter &printer, const QString &name,
+                           const QPrinterInfo &details)> usable;
         // Milliseconds on a clock that keeps counting while the computer is suspended.
         std::function<qint64()> now;
         // Starts work on a background thread, which may never start it.

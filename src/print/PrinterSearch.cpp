@@ -94,6 +94,10 @@ PrinterSearch::Backend PrinterSearch::system()
             : use->info ? *use->info : QPrinterInfo::printerInfo(use->name);
         return std::make_unique<QPrinter>(info, QPrinter::HighResolution);
     };
+    backend.usable = [](const QPrinter &printer, const QString &name, const QPrinterInfo &details) {
+        return printer.outputFormat() == QPrinter::NativeFormat && printer.printerName() == name
+               && !details.isNull();
+    };
     backend.now = [] {
 #ifdef Q_OS_LINUX
         // The steady clock stops while the computer is suspended.
@@ -188,7 +192,9 @@ void PrinterSearch::start(bool keepPrepared)
     }
     lastStart_ = backend_.now();
     auto job = std::make_shared<Job>();
-    if (ready_ && keepPrepared)
+    // Without its printer's details, as when the printer could not be found, a QPrinter
+    // is on another printer or on PDF output.
+    if (ready_ && keepPrepared && backend_.usable(*ready_, readyFor_, readyDetails_))
         job->keep = readyFor_;
     job_ = job;
     const QPointer<QObject> self(this);

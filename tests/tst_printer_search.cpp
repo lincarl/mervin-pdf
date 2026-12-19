@@ -58,6 +58,7 @@ struct FakeSystem
     bool hold = false;       // searches wait for release()
     bool holdPrinters = false; // QPrinters built on a search's thread wait for releasePrinters()
     bool holdDetails = false; // details read on a search's thread wait for releaseDetails()
+    bool printersUsable = true; // the QPrinters it builds print on their printer
     // The print server asks for a password when a search lists printers, or when it
     // builds a QPrinter, on the search's own thread.
     bool askPasswordForList = false;
@@ -150,6 +151,9 @@ struct FakeSystem
                 ++fake->workerPrinters;
             return printer;
         };
+        backend.usable = [fake](const QPrinter &, const QString &, const QPrinterInfo &) {
+            return fake->printersUsable;
+        };
         backend.now = [fake] { return fake->now; };
         backend.run = [fake](std::function<void()> work) {
             if (fake->run)
@@ -210,6 +214,7 @@ private slots:
     void preparedPrinterFollowsTheListDefault();
     void intervalSearchesKeepTheQPrinterForADiscoveredPrinter();
     void intervalSearchesRebuildTheQPrinterForAQueue();
+    void intervalSearchesRebuildAQPrinterNotOnItsPrinter();
     void takingAKeptQPrinterDuringASearchPreparesTheNext();
     void firstSearchWaitsForItsDelay();
     void printSearchesHereWhenTheSearchNeverBegins();
@@ -543,6 +548,25 @@ void TstPrinterSearch::intervalSearchesRebuildTheQPrinterForAQueue()
     }
     QCOMPARE(search.forDialog().printer->docName(), QStringLiteral("worker:Office"));
     QVERIFY(finishSearch(*fake, search));
+}
+
+// A QPrinter whose printer's details could not be read is on another printer or on PDF
+// output, so it is not kept for a discovered printer.
+void TstPrinterSearch::intervalSearchesRebuildAQPrinterNotOnItsPrinter()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    fake->found = printerList({"Office"}, "Office", true);
+    fake->printersUsable = false;
+    PrinterSearch search(FakeSystem::backend(fake));
+    search.setShown(true);
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->workerPrinters.load(), 1);
+
+    fake->now = PrinterSearch::kIntervalMs;
+    search.checkDue();
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->workerPrinters.load(), 2);
+    QCOMPARE(fake->detailReads.load(), 2);
 }
 
 void TstPrinterSearch::takingAKeptQPrinterDuringASearchPreparesTheNext()

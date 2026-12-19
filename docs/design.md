@@ -1760,7 +1760,9 @@ details when the printer has a permanent queue, which asks only the print server
 printer the print server discovered on the network without a permanent queue, it keeps
 a prepared QPrinter while its list wants the same printer and builds nothing, so the
 search does not ask that printer; the search Print starts, or a changed default printer,
-builds the next one. When Print takes the kept QPrinter while such a search runs, that
+builds the next one. It keeps only a QPrinter that prints on that printer and was built
+with its details: one built when they could not be read is on another printer or on PDF
+output, and the next search builds it again. When Print takes the kept QPrinter while such a search runs, that
 search ends with nothing prepared, so another search follows it at once and builds the
 next one. A second Print before the next search ends builds one for the printer the
 list gives, which reads that printer's details from the server.
