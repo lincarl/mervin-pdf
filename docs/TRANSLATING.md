@@ -322,7 +322,12 @@ no break opportunities. Polish the message box before measuring its font, then
 use `elidedLabelText` to shorten only the filename in the middle to a conservative
 share of the available screen width. Keep its bidirectional isolate and the full
 translated question. Check the real message box with an unbroken filename, since
-a wrapped-label check alone does not establish that the question fits. A folder in
+a wrapped-label check alone does not establish that the question fits. A printer
+name is shortened in the same way, to half the screen width, as in the print job's
+message about a printer that is gone: CUPS queue names contain no spaces, so they
+have no break opportunities either. Check it with an unbroken queue name wider than
+the screen. The Print dialog's preview notice shortens the name in the middle to the
+preview's minimum width instead. A folder in
 a message box, as in Split's replacement question, goes through `fitFileSentence`
 with the same half-screen width. It marks where the folder may wrap and shortens
 only a folder name that is still too wide.

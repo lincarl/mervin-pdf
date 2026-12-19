@@ -356,6 +356,10 @@ add_library(mervin_app STATIC
     src/dialogs/PrintDialog.h
     src/print/PrintPreviewWidget.cpp
     src/print/PrintPreviewWidget.h
+    src/print/PrintServer.cpp
+    src/print/PrintServer.h
+    src/print/PrinterSearch.cpp
+    src/print/PrinterSearch.h
     src/dialogs/SettingsDialog.cpp
     src/dialogs/SettingsDialog.h
     src/dialogs/SecurityDialog.cpp
@@ -404,6 +408,24 @@ endif()
 target_link_libraries(MervinPDF PRIVATE mervin_app)
 target_link_libraries(mervin_app PUBLIC mervin_viewer mervin_core mervin_icons Qt6::Widgets Qt6::Network
     Qt6::PrintSupport)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Only Qt's private print support API creates the print support without asking
+    # the print server (printing::loadPrintSupport). Its header includes only public
+    # headers, while the Qt6::PrintSupportPrivate target also requires the CUPS
+    # development package, so only the header directory is added.
+    get_target_property(_mervin_print_include Qt6::PrintSupport INTERFACE_INCLUDE_DIRECTORIES)
+    list(GET _mervin_print_include 0 _mervin_print_include)
+    set(_mervin_print_qpa "${_mervin_print_include}/${Qt6PrintSupport_VERSION}/QtPrintSupport")
+    if(NOT EXISTS "${_mervin_print_qpa}/qpa/qplatformprintplugin.h")
+        message(FATAL_ERROR "Qt's private print support headers are missing from ${_mervin_print_qpa}. "
+                            "Install them, for example with qt6-base-private-dev on Ubuntu.")
+    endif()
+    target_include_directories(mervin_app PRIVATE "${_mervin_print_qpa}")
+    # Printer searches and print jobs find CUPS's functions in the libcups that Qt's
+    # print support loads (printing::refusingPasswords, printing::queueState), so they
+    # need no CUPS development package either.
+    target_link_libraries(mervin_app PRIVATE ${CMAKE_DL_LIBS})
+endif()
 
 # The Linux package this build is for, which is how the in-app updater knows to
 # install a new .deb or .rpm (Windows installs and AppImages are recognised at

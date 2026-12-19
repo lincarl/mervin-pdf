@@ -47,6 +47,10 @@ class RenderEngine;
 class TabPage;
 class CloseFlow;
 
+namespace printing {
+class PrinterSearch;
+} // namespace printing
+
 // Owns the shared RenderEngine, windows, recent history and view state. The primary process
 // routes IPC opens and owns the tray. Shutdown workers before freeing final
 // documents, and keep the MuPDF base context alive until every document is destroyed.
@@ -200,6 +204,12 @@ public:
     // Persist a tab's current view state (called on tab/window close).
     void saveViewState(const QString &canonicalPath, const ViewState &state);
     void saveViewStates(const QList<QPair<QString, ViewState>> &states);
+
+    // Keeps `search` informed whether any window is open and not minimized, so it
+    // searches for printers ahead of Print while one is. Call once.
+    void searchPrinters(std::unique_ptr<printing::PrinterSearch> search);
+    // Null until searchPrinters().
+    printing::PrinterSearch *printerSearch() const { return printerSearch_.get(); }
 
     // Returns the file's choices last accepted with Print, if it has a saved record.
     std::optional<printing::Preferences> printPreferences(const QString &canonicalPath) const;
@@ -407,6 +417,8 @@ private:
     // skips, leaving the chrome on the old theme until the next restart.
     void scheduleThemeRefresh();
     void updateTrayAvailability();
+    // Tells printerSearch_ on the next turn whether any window is shown.
+    void postWindowsShown();
 
     // Declared first so it is destroyed LAST (after all windows/Documents).
     std::unique_ptr<RenderEngine> engine_;
@@ -458,6 +470,8 @@ private:
     bool tabScanPending_ = false;      // ...and another was asked for meanwhile
     std::function<void()> tabScanQueuedObserver_; // testing, copied before each worker starts
     bool tabChangesPosted_ = false;    // postTabChanges has a run on its way
+    bool windowsShownPosted_ = false;  // postWindowsShown has a run on its way
+    std::unique_ptr<printing::PrinterSearch> printerSearch_;
     bool stagedStepPosted_ = false;
     bool stagedSessionPaused_ = false;
     bool reopenSessionPaused_ = false;

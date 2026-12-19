@@ -9,6 +9,8 @@
 #include "io/JobContext.h"
 #include "print/PageRange.h"
 #include "print/PrintLayout.h"
+#include "print/PrintServer.h"
+#include "print/PrinterSearch.h"
 #include "render/Document.h"
 #include "render/MeasureContent.h"
 #include "render/MeasureMath.h"
@@ -73,12 +75,15 @@ namespace {
 
 using mervin::PageOps;
 
-// Shows a message that blocks only `window`, so the other windows stay usable.
+// Shows a message that blocks only `window`, so the other windows stay usable. A
+// `name`, such as a printer's, takes the place of %1 in `text`.
 void tellInWindow(QWidget *window, QMessageBox::Icon icon, const QString &title,
-                  const QString &text)
+                  const QString &text, const QString &name = {})
 {
     const QPointer<QMessageBox> box(new QMessageBox(icon, title, text, QMessageBox::Ok, window));
     box->setWindowModality(Qt::WindowModal);
+    if (!name.isEmpty())
+        mervin::setTextWithName(*box, text, name);
     box->exec();
     delete box.data(); // a Quit in another window may already have deleted its parent
 }
@@ -114,7 +119,8 @@ struct PreparedPrintDocument
 // Carries printer start, page and final submission failures to GUI reporting.
 struct PrintResult
 {
-    enum class Failure { None, DestinationOpen, TemporaryFile, Start, NextPage, Render, End, Write };
+    enum class Failure { None, DestinationOpen, TemporaryFile, Start, PrinterGone, NextPage, Render,
+                         End, Write };
     Failure failure = Failure::None;
     QString error;
     int page = 0;
@@ -144,6 +150,32 @@ void printPages(QPrinter &printer, const std::shared_ptr<mervin::DocumentLifetim
         result.failure = PrintResult::Failure::Start;
         return;
     }
+#ifndef Q_OS_WIN
+    // Qt's CUPS engine ignores the print server's refusal of a job, so a queue removed
+    // after the dialog chose it would lose the job without a word. Asking here keeps a
+    // server that does not answer under the job's waiting notice. Windows is not asked:
+    // Qt's Windows printers share an unlocked list, which only the GUI thread uses.
+    // A server that asks for a password gives no answer here, so the job goes on as it
+    // did before this check.
+    if (printer.outputFormat() == QPrinter::NativeFormat) {
+        const QString queue = printer.printerName();
+        auto state = printing::QueueState::Unavailable;
+        printing::testing::checkpoint({printing::testing::Phase::CheckPrinter, 0, 0, queue},
+                                      [&queue, &state] {
+            state = printing::queueState(queue);
+            return state != printing::QueueState::Unavailable;
+        });
+        if (state == printing::QueueState::Gone) {
+            result.failure = PrintResult::Failure::PrinterGone;
+            result.error = queue;
+            return;
+        }
+        if (state == printing::QueueState::Unavailable) {
+            result.failure = PrintResult::Failure::Start;
+            return;
+        }
+    }
+#endif
     const int resolution = printer.resolution();
     const int renderDpi = qMin(resolution, qMax(72, settings.qualityDpi));
     const QRectF printable = printer.pageLayout().paintRect(QPageLayout::Point);
@@ -2401,21 +2433,51 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         return;
     Document *document = request->prepared ? request->prepared->document.get()
                                            : tab->viewer()->document();
-    auto search = PrintDialog::findPrinters();
-    auto printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
-    QList<QPrinterInfo> printers = search.get();
+    mervin::printing::PrinterSearch *search = wm_ ? wm_->printerSearch() : nullptr;
+    std::unique_ptr<QPrinter> printer;
+    mervin::printing::PrinterList list;
+    QPrinterInfo details;
+    if (search) {
+        auto ready = search->forDialog();
+        printer = std::move(ready.printer);
+        list = std::move(ready.list);
+        details = ready.details;
+    } else {
+        auto found = PrintDialog::findPrinters();
+        printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
+        list.printers = mervin::printing::printersFrom(found.get());
+        // QPrinter chose the default printer, or the first one when there is none.
+        if (printer->outputFormat() == QPrinter::NativeFormat)
+            list.defaultName = printer->printerName();
+    }
+    mervin::printing::Printers &printers = list.printers;
     if (printer->outputFormat() == QPrinter::NativeFormat) {
         const auto info = std::ranges::find(printers, printer->printerName(),
-                                            &QPrinterInfo::printerName);
-        const QPageSize defaultSize =
-            (info != printers.cend() ? *info : QPrinterInfo(*printer)).defaultPageSize();
+                                            &mervin::printing::Printer::name);
+        // Of the printers discovered on the network, a search reads the details only of
+        // the one it prepares the QPrinter for.
+        QPrinterInfo selected = info != printers.cend() && info->info ? *info->info
+            : details.printerName() == printer->printerName() ? details
+                                                              : QPrinterInfo(*printer);
+        if (info != printers.end())
+            info->info = selected;
+        // A default printer added since the last search joins the list it opens with.
+        if (search && info == printers.cend() && !selected.isNull())
+            printers.append({selected.printerName(), selected.description(), selected});
+        const QPageSize defaultSize = selected.defaultPageSize();
         if (defaultSize.isValid())
             printer->setPageSize(defaultSize);
     }
     printer->setPageOrientation(request->orientation);
     const QPointer<PrintDialog> dialog(new PrintDialog(
         printer.get(), engine_, document, request->rotation, request->orientation,
-        request->currentPage + 1, request->baseName, this, {}, std::move(printers)));
+        request->currentPage + 1, request->baseName, this, {}, std::move(list)));
+    if (search) {
+        connect(search, &mervin::printing::PrinterSearch::found, dialog.data(),
+                &PrintDialog::updatePrinters);
+        connect(search, &mervin::printing::PrinterSearch::endedWithoutList, dialog.data(),
+                &PrintDialog::searchEndedWithoutList);
+    }
     if (wm_) {
         if (const auto saved = wm_->printPreferences(request->sourceKey))
             dialog->restorePreferences(*saved);
@@ -2562,6 +2624,7 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         if (!page || result->failure == PrintResult::Failure::None)
             return;
         QString message;
+        QString printer;
         switch (result->failure) {
         case PrintResult::Failure::None:
             return;
@@ -2576,6 +2639,10 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             break;
         case PrintResult::Failure::Start:
             message = tr("Could not start the print job.");
+            break;
+        case PrintResult::Failure::PrinterGone:
+            message = QCoreApplication::translate("PrintDialog", "The printer %1 is no longer available.");
+            printer = result->error;
             break;
         case PrintResult::Failure::NextPage:
             message = tr("Could not start the next printed page.");
@@ -2594,39 +2661,41 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             message += QStringLiteral("\n\n")
                 + tr("Pages sent to the printer may already have printed.");
         }
-        deliverPrintFailure(page, message);
+        deliverPrintFailure(page, message, printer);
     };
     page->startOperation(std::move(print));
 }
 
 // Reports terminal printer failure through the current owner after queued tab changes.
-void MainWindow::deliverPrintFailure(TabPage *tab, const QString &message)
+void MainWindow::deliverPrintFailure(TabPage *tab, const QString &message, const QString &printer)
 {
     const QPointer<TabPage> page(tab);
     auto *window = page ? qobject_cast<MainWindow *>(page->window()) : nullptr;
     if (!window)
         return;
-    const auto discarded = connect(window, &QObject::destroyed, tab, [page, message] {
-        QTimer::singleShot(0, page, [page, message] {
+    const auto discarded = connect(window, &QObject::destroyed, tab, [page, message, printer] {
+        QTimer::singleShot(0, page, [page, message, printer] {
             if (page)
-                deliverPrintFailure(page, message);
+                deliverPrintFailure(page, message, printer);
         });
     });
-    window->whenTabsCanChange([page, owner = QPointer<MainWindow>(window), message, discarded] {
+    window->whenTabsCanChange([page, owner = QPointer<MainWindow>(window), message, printer,
+                               discarded] {
         disconnect(discarded);
         auto *current = page ? qobject_cast<MainWindow *>(page->window()) : nullptr;
         if (!current)
             return;
         if (current != owner) {
-            deliverPrintFailure(page, message);
+            deliverPrintFailure(page, message, printer);
             return;
         }
         //: Title of the print dialog and of messages about printing.
         const QString title = tr("Print");
         if (!current->hiddenToTray_)
-            tellInWindow(current, QMessageBox::Warning, title, message);
+            tellInWindow(current, QMessageBox::Warning, title, message, printer);
         else if (current->wm_)
-            current->wm_->notifyInTray(title, message);
+            current->wm_->notifyInTray(title, printer.isEmpty() ? message
+                : message.arg(QChar(0x2068) + printer + QChar(0x2069)));
     });
 }
 

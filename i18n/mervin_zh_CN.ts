@@ -898,6 +898,11 @@ Button: starts printing.</extracomment>
         <translation>下一预览页</translation>
     </message>
     <message>
+        <source>The printer %1 is no longer available.</source>
+        <extracomment>Says that a printer no longer exists, for example because it was removed or left the network. %1 is the printer&apos;s name. Shown in the print preview area after Print or the system dialogue button found it gone, when the dialog has already selected another printer, or Print to file when none is left. Also shown in a message after a print job found it gone, when nothing was printed.</extracomment>
+        <translation>打印机 %1 已不可用。</translation>
+    </message>
+    <message>
         <source>Copies per sheet: %1</source>
         <extracomment>%1 is rows times columns, for example 8. Each source page is repeated this many times on its own sheet. The Copies control separately repeats the whole job.</extracomment>
         <translation>每张纸的份数：%1</translation>

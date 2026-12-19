@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QClipboard>
 #include <QDir>
 #include <QFileInfo>
 #include <QFontDatabase>
@@ -23,6 +24,7 @@
 #include "ocr/OcrLanguageMapping.h"
 #include "ocr/OcrProvisioner.h"
 #include "ocr/TessdataManager.h"
+#include "print/PrinterSearch.h"
 #include "ui/Icons.h"
 #include "ui/MainWindow.h"
 #include "mervin_version.h"
@@ -384,6 +386,20 @@ int runUi(QApplication &app, const CliOptions &cli, const QStringList &cliPaths,
     else
         restored({});
 
+#ifdef Q_OS_LINUX
+    // Print then opens with the printers found ahead of it. Only CUPS lets a search
+    // run on another thread while the GUI thread uses its own printers: Qt's Windows
+    // printers share a list without a lock. The first search loads Qt's print support
+    // on this thread, which takes a few milliseconds, so like the update check it waits
+    // until the first document has normally been shown, unless Print needs it sooner.
+    {
+        auto printerSearch = std::make_unique<mervin::printing::PrinterSearch>(
+            mervin::printing::PrinterSearch::system());
+        printerSearch->delayFirstSearch(2500);
+        wm.searchPrinters(std::move(printerSearch));
+    }
+#endif
+
     // The first-run picker applies its language live, so no restart is needed.
     // Start once the main window can paint and stop with this process.
     mervin::ocr::OcrProvisioner ocrProvisioner;
@@ -487,6 +503,19 @@ int main(int argc, char *argv[])
         }
         if (!mervin::relaunch::startIfDue(saved))
             std::fprintf(stderr, "MervinPDF: could not start the next copy\n");
+        // Destroying the application frees Qt's print support, which a printer search
+        // still inside Qt would go on using. The search stops at its next step; if it
+        // does not get there in time, leave as below, without destroying the
+        // application. On X11, destroying it also hands text this application copied
+        // to the system's clipboard manager, so that wait is longer there while it owns
+        // the clipboard. The single-instance lock is normally released by now.
+        const bool handsOverClipboard = QGuiApplication::platformName() == QLatin1String("xcb")
+            && QGuiApplication::clipboard()->ownsClipboard();
+        if (!mervin::background::settleUnawaited(handsOverClipboard ? 3000 : 200)) {
+            std::fflush(stdout);
+            std::fflush(stderr);
+            std::_Exit(code);
+        }
         app.reset();
         // Background work told to stop gets a moment. Work still running then is
         // stuck on a drive that stopped answering and holds its threads, and static

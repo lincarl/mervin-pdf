@@ -7,6 +7,7 @@
 #include "io/JobContext.h"
 #include "dialogs/PrintDialog.h"
 #include "print/PrintLayout.h"
+#include "print/PrinterSearch.h"
 #include "print/PrintPreviewWidget.h"
 #include "render/Document.h"
 #include "render/AnnotModel.h"
@@ -509,6 +510,9 @@ private slots:
     void selectedPagesReachOutput_data();
     void selectedPagesReachOutput();
     void printPreferencesPersistOnlyAfterPrint();
+#ifdef Q_OS_LINUX
+    void printerSwitchSavesOnlyWithPrint();
+#endif
     void activeFormTextAndAnnotationEditsReachOutput();
     void laterBandFailureStartsNoSheet();
     void stopDuringPrinterStart_data();
@@ -755,6 +759,120 @@ void TstPrintOutput::printPreferencesPersistOnlyAfterPrint()
         }
     }
 }
+
+#ifdef Q_OS_LINUX
+// A printer search that removes the saved printer while Print is open switches the
+// dialog, which is remembered only if the user then prints, as a choice by hand is.
+// Only Linux searches for printers on another thread.
+void TstPrintOutput::printerSwitchSavesOnlyWithPrint()
+{
+    const QString previousProfile = ConfigPaths::overrideDir();
+    ConfigPaths::setOverrideDir(files_.filePath("printer-switch-profile"));
+    const auto restoreProfile = qScopeGuard([&] {
+        appfiles::flush(10000);
+        ConfigPaths::setOverrideDir(previousProfile);
+    });
+    Settings settings;
+    settings.autoUpdate = false;
+    settings.closeToTray = false;
+    QVERIFY(settings.save());
+
+    struct Found
+    {
+        std::mutex mutex;
+        QStringList names;
+        qint64 now = 0;
+    };
+    auto found = std::make_shared<Found>();
+    found->names = {"Office", "Home"};
+    printing::PrinterSearch::Backend backend;
+    // The QPrinters below are real, so Qt's print support is too.
+    backend.loadSupport = printing::loadPrintSupport;
+    backend.search = [found] {
+        printing::PrinterList list;
+        const std::lock_guard<std::mutex> lock(found->mutex);
+        for (const QString &name : std::as_const(found->names))
+            list.printers.append({name, QString(), QPrinterInfo()});
+        return list;
+    };
+    backend.details = [](const QString &) { return QPrinterInfo(); };
+    backend.printer = [](const printing::Printer *) {
+        return std::make_unique<QPrinter>(QPrinter::HighResolution);
+    };
+    backend.usable = [](const QPrinter &, const QString &, const QPrinterInfo &) { return true; };
+    backend.now = [found] { return found->now; };
+    backend.run = background::startUnawaited;
+    backend.refusingPasswords = [](const std::function<void()> &work) {
+        work();
+        return false;
+    };
+    // Runs a search as the interval would, with the given printers.
+    const auto searchNow = [found](printing::PrinterSearch &search, const QStringList &names) {
+        {
+            const std::lock_guard<std::mutex> lock(found->mutex);
+            found->names = names;
+        }
+        QVERIFY(QTest::qWaitFor([&search] { return !search.searching(); }, 10000));
+        found->now += printing::PrinterSearch::kIntervalMs;
+        search.checkDue();
+        QVERIFY(QTest::qWaitFor([&search, names] {
+            return !search.searching() && search.list()
+                && search.list()->printers.size() == names.size();
+        }, 10000));
+    };
+
+    {
+        WindowManager manager;
+        manager.searchPrinters(std::make_unique<printing::PrinterSearch>(backend));
+        printing::PrinterSearch *search = manager.printerSearch();
+        MainWindow *window = manager.createWindow();
+        QVERIFY(testing::openAndWait(*window, sourcePath_));
+        QTRY_VERIFY(search->list());
+        const QString output = files_.filePath("printer-switch-output.pdf");
+        {
+            PrintInteraction dialogs(*window, output, {}, [](PrintDialog &dialog) {
+                auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+                QVERIFY(printers);
+                printers->setCurrentIndex(printers->findData(QStringLiteral("Office")));
+            });
+            QVERIFY(QMetaObject::invokeMethod(window, "printDocument"));
+            auto *tab = window->findChild<TabPage *>();
+            QVERIFY(tab);
+            QTRY_VERIFY_WITH_TIMEOUT(!tab->isBusy(), 10000);
+            QVERIFY2(dialogs.messages.isEmpty(), qPrintable(dialogs.messages.join('\n')));
+        }
+        QCOMPARE(manager.printPreferences(sourcePath_)->printerName, QStringLiteral("Office"));
+
+        QVERIFY(inspectPrintAndCancel(*window, [&](PrintDialog &dialog) {
+            auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+            QVERIFY(printers);
+            QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+            searchNow(*search, {"Home"});
+            QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
+        }));
+        QCOMPARE(manager.printPreferences(sourcePath_)->printerName, QStringLiteral("Office"));
+
+        searchNow(*search, {"Office", "Home"});
+        {
+            PrintInteraction dialogs(*window, output, {}, [&](PrintDialog &dialog) {
+                auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+                QVERIFY(printers);
+                QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+                searchNow(*search, {"Home"});
+                QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
+            });
+            QVERIFY(QMetaObject::invokeMethod(window, "printDocument"));
+            auto *tab = window->findChild<TabPage *>();
+            QTRY_VERIFY_WITH_TIMEOUT(!tab->isBusy(), 10000);
+            QVERIFY2(dialogs.messages.isEmpty(), qPrintable(dialogs.messages.join('\n')));
+            QVERIFY(dialogs.saved);
+        }
+        QCOMPARE(manager.printPreferences(sourcePath_)->printerName, QStringLiteral("Home"));
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(background::running(), 0, 10000);
+    QVERIFY(Document::waitForCloses(10000));
+}
+#endif
 
 void TstPrintOutput::applicationPrintPlacement_data()
 {

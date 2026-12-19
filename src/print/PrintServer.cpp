@@ -1,0 +1,196 @@
+#include "print/PrintServer.h"
+
+#include <QPrinterInfo>
+
+#ifdef Q_OS_LINUX
+#include <QByteArray>
+#include <QScopeGuard>
+#include <QUrl>
+#include <dlfcn.h>
+#endif
+
+namespace mervin::printing {
+
+namespace {
+
+constexpr int kIppNotFound = 0x0406;
+
+#ifdef Q_OS_LINUX
+// libcups comes with Qt's print support, which loadPrintSupport() loads first, so its
+// headers and library are not needed to build. Qt loads plugins without making their
+// libraries' symbols global, so ask libcups itself.
+void *cupsSymbol(const char *name)
+{
+    static void *const cups = dlopen("libcups.so.2", RTLD_NOW | RTLD_NOLOAD);
+    return cups ? dlsym(cups, name) : nullptr;
+}
+#endif
+
+} // namespace
+
+bool refusingPasswords(const std::function<void()> &work)
+{
+#ifdef Q_OS_LINUX
+    using Callback = const char *(*)(const char *prompt, void *http, const char *method,
+                                     const char *resource, void *userData);
+    using SetCallback = void (*)(Callback callback, void *userData);
+    static const auto setCallback = reinterpret_cast<SetCallback>(cupsSymbol("cupsSetPasswordCB2"));
+    if (!setCallback) {
+        work();
+        return false;
+    }
+    bool asked = false;
+    setCallback([](const char *, void *, const char *, const char *, void *userData)
+                    -> const char * {
+        *static_cast<bool *>(userData) = true;
+        return nullptr;
+    }, &asked);
+    // CUPS cannot report the callback it had. On these threads it is its own default,
+    // which null restores.
+    const auto restore = qScopeGuard([] { setCallback(nullptr, nullptr); });
+    work();
+    return asked;
+#else
+    work();
+    return false;
+#endif
+}
+
+std::optional<PrinterList> listPrinters()
+{
+    PrinterList list;
+#ifdef Q_OS_LINUX
+    struct Option
+    {
+        char *name;
+        char *value;
+    };
+    struct Destination
+    {
+        char *name;
+        char *instance;
+        int isDefault;
+        int optionCount;
+        Option *options;
+    };
+    using GetDestinations = int (*)(Destination **destinations);
+    using FreeDestinations = void (*)(int count, Destination *destinations);
+    static const auto getDestinations =
+        reinterpret_cast<GetDestinations>(cupsSymbol("cupsGetDests"));
+    static const auto freeDestinations =
+        reinterpret_cast<FreeDestinations>(cupsSymbol("cupsFreeDests"));
+    using LastError = int (*)();
+    static const auto lastError = reinterpret_cast<LastError>(cupsSymbol("cupsLastError"));
+    if (getDestinations && freeDestinations) {
+        Destination *destinations = nullptr;
+        const int count = getDestinations(&destinations);
+        // A print server without printers answers that it found none. Any other failure,
+        // as from a stopped or unreachable server, leaves no list.
+        if (count == 0 && lastError) {
+            const int status = lastError();
+            if (status > 0x00ff && status != kIppNotFound) {
+                freeDestinations(count, destinations);
+                return std::nullopt;
+            }
+        }
+        for (int i = 0; i < count; ++i) {
+            const Destination &destination = destinations[i];
+            // Qt names a destination and its instance as QCupsPrinterSupport does.
+            QString name = QString::fromLocal8Bit(destination.name);
+            if (destination.instance)
+                name += QLatin1Char('/') + QString::fromLocal8Bit(destination.instance);
+            QString description;
+            // A printer found through DNS-SD comes without the print server's queue URI.
+            bool queued = false;
+            bool temporary = false;
+            for (int j = 0; j < destination.optionCount; ++j) {
+                const Option &option = destination.options[j];
+                if (qstrcmp(option.name, "printer-info") == 0)
+                    description = QString::fromLocal8Bit(option.value);
+                else if (qstrcmp(option.name, "printer-uri-supported") == 0)
+                    queued = true;
+                else if (qstrcmp(option.name, "printer-is-temporary") == 0)
+                    temporary = qstrcmp(option.value, "true") == 0;
+            }
+            list.printers.append({name, description, std::nullopt, !queued || temporary});
+        }
+        freeDestinations(count, destinations);
+        // cupsGetDests() marks no default when lpoptions has options for the server's
+        // default printer, or when PRINTER names an instance, while Qt still finds one.
+        // QPrinter and the print dialogs use Qt's.
+        list.defaultName = QPrinterInfo::defaultPrinterName();
+        return list;
+    }
+    for (const QString &name : QPrinterInfo::availablePrinterNames())
+        list.printers.append({name, QString(), std::nullopt});
+    list.defaultName = QPrinterInfo::defaultPrinterName();
+#else
+    list.defaultName = QPrinterInfo::defaultPrinterName();
+    list.printers = printersFrom(QPrinterInfo::availablePrinters());
+#endif
+    return list;
+}
+
+QueueState queueStateFrom(std::optional<int> ippStatus, bool passwordRequested,
+                          bool printerFound)
+{
+    if (passwordRequested)
+        return QueueState::Unknown;
+    if (!ippStatus)
+        return QueueState::Unavailable;
+    if (*ippStatus >= 0 && *ippStatus <= 0x00ff) // the successful statuses
+        return QueueState::Exists;
+    if (*ippStatus != kIppNotFound)
+        return QueueState::Unavailable;
+    return printerFound ? QueueState::Exists : QueueState::Gone;
+}
+
+QueueState queueState(const QString &printerName)
+{
+#ifdef Q_OS_LINUX
+    using NewRequest = void *(*)(int operation);
+    using AddString = void *(*)(void *ipp, int group, int valueTag, const char *name,
+                                const char *language, const char *value);
+    using DoRequest = void *(*)(void *http, void *request, const char *resource);
+    using StatusCode = int (*)(void *ipp);
+    using Delete = void (*)(void *ipp);
+    static const auto newRequest = reinterpret_cast<NewRequest>(cupsSymbol("ippNewRequest"));
+    static const auto addString = reinterpret_cast<AddString>(cupsSymbol("ippAddString"));
+    static const auto doRequest = reinterpret_cast<DoRequest>(cupsSymbol("cupsDoRequest"));
+    static const auto statusCode = reinterpret_cast<StatusCode>(cupsSymbol("ippGetStatusCode"));
+    static const auto deleteIpp = reinterpret_cast<Delete>(cupsSymbol("ippDelete"));
+    if (!newRequest || !addString || !doRequest || !statusCode || !deleteIpp)
+        return QueueState::Unknown;
+    constexpr int kGetPrinterAttributes = 0x000b;
+    constexpr int kOperationGroup = 0x01;
+    constexpr int kUriTag = 0x45;
+    constexpr int kKeywordTag = 0x44;
+    // Qt names an instance of a queue "queue/instance". CUPS finds classes at this
+    // path too, and needs only the path, as lpstat does.
+    const QString queue = printerName.section(QLatin1Char('/'), 0, 0);
+    const QByteArray uri = "ipp://localhost/printers/" + QUrl::toPercentEncoding(queue);
+    std::optional<int> status;
+    bool asked = refusingPasswords([&] {
+        void *request = newRequest(kGetPrinterAttributes);
+        addString(request, kOperationGroup, kUriTag, "printer-uri", nullptr, uri.constData());
+        addString(request, kOperationGroup, kKeywordTag, "requested-attributes", nullptr,
+                  "printer-name");
+        // cupsDoRequest() frees the request, and a null response means no answer came.
+        if (void *response = doRequest(nullptr, request, "/")) {
+            status = statusCode(response);
+            deleteIpp(response);
+        }
+    });
+    bool found = false;
+    if (!asked && status == kIppNotFound) {
+        asked = refusingPasswords([&printerName, &found] {
+            found = !QPrinterInfo::printerInfo(printerName).isNull();
+        });
+    }
+    return queueStateFrom(status, asked, found);
+#else
+    return QPrinterInfo::printerInfo(printerName).isNull() ? QueueState::Gone : QueueState::Exists;
+#endif
+}
+
+} // namespace mervin::printing

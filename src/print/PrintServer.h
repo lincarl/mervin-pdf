@@ -1,0 +1,51 @@
+#pragma once
+
+#include "print/PrinterSearch.h"
+
+#include <QString>
+
+#include <functional>
+#include <optional>
+
+namespace mervin::printing {
+
+// Runs work on the calling thread with the print server's password requests refused
+// without asking anyone, and returns whether one came. CUPS asks through a callback it
+// keeps per thread, and Qt registers its password dialog only on the thread that loads
+// its print support, the GUI thread. On other threads CUPS would prompt on the
+// terminal, which can stop a process started in the background, or fail. Elsewhere
+// than Linux it only runs work.
+bool refusingPasswords(const std::function<void()> &work);
+
+// The printers and the default printer, with their names, descriptions and default as Qt
+// gives them and, on Linux, which ones the print server discovered on the network without a
+// permanent queue, but without their details, which only a print device gives. Building
+// one per printer, as QPrinterInfo::availablePrinters() does, makes the print server
+// create a temporary queue for each printer it discovered on the network, which asks
+// that printer. On Linux the list comes from libcups's destinations, which ask only the
+// print server and the local DNS-SD service, and there is no list when the print server
+// could not be asked, as when the print service is stopped, restarting or out of reach.
+std::optional<PrinterList> listPrinters();
+
+enum class QueueState {
+    Exists,
+    Gone,        // CUPS cannot find the printer and the print server has no such queue
+    Unknown,     // the print server asked for a password, or could not be asked
+    Unavailable, // no answer, as when the print service is stopped or out of reach
+};
+
+// The state the answers mean: the IPP status of the print server's answer about the
+// queue, or none when none came, and when it has no such queue, whether CUPS still found
+// the printer.
+QueueState queueStateFrom(std::optional<int> ippStatus, bool passwordRequested,
+                          bool printerFound);
+
+// Asks the print server about the queue a QPrinter names, on the calling thread with
+// password requests refused. One request tells a queue that exists from one that is gone,
+// a server that does not answer and a password request, which Qt's lookup cannot. A
+// printer CUPS discovered on the network has no queue while the print server has not made
+// or has removed its temporary one, so when the server has no such queue, Qt's lookup
+// decides: it finds such a printer, and makes that queue again.
+QueueState queueState(const QString &printerName);
+
+} // namespace mervin::printing
