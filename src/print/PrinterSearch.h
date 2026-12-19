@@ -18,8 +18,10 @@ struct Printer
 {
     QString name;
     QString description;
-    // Its details, when read, which builds a print device. Null for a printer a test
-    // supplies by name only.
+    // Its details, when read, which builds a print device. A search reads them before
+    // it delivers its list for every printer with a permanent queue, and for a
+    // discovered printer only when it prepares a QPrinter for it. Null for a printer a
+    // test supplies by name only.
     std::optional<QPrinterInfo> info;
     // The print server discovered it on the network and has no permanent queue for it,
     // so reading its details makes the server create a temporary queue that asks the
@@ -48,15 +50,16 @@ struct PrinterList
 // setShown(true) after delayFirstSearch(), every kIntervalMs while a window is shown,
 // and at each forDialog(). A search that never returns holds its thread and stops
 // further searches. The GUI thread never asks the print server anything, except when
-// forDialog() has no list or no prepared QPrinter to give. A search lists printers
-// without reading their details, so it sends nothing to the printers and makes the print
-// server create no queue for a printer it discovered on the network. It reads the
-// details only of the printer it prepares a QPrinter for. A QPrinter for a discovered
-// printer is kept until a dialog takes it or the default printer changes, if it prints
-// on that printer; one for a printer with a permanent queue is built again by each
-// search. When a dialog takes a
-// kept QPrinter while a search runs, another search follows that one and prepares the
-// next. A search refuses the print server's password requests, which only Qt's
+// forDialog() has no list or no prepared QPrinter to give. A search lists printers,
+// then reads the details of every printer with a permanent queue, which asks only the
+// print server, before it delivers the list with them. Of the printers the print server
+// discovered on the network, it reads only the details of the one it prepares a QPrinter
+// for, as reading them makes the server create a temporary queue that asks the printer.
+// A QPrinter for a discovered printer is kept until a dialog takes it or the default
+// printer changes, if it prints on that printer, and its details are then not read
+// again; one for a printer with a permanent queue is built again by each search. When a
+// dialog takes a kept QPrinter while a search runs, another search follows that one and
+// prepares the next. A search refuses the print server's password requests, which only Qt's
 // password dialog on the GUI thread can answer. When the latest search was refused a
 // password while it made its list, that list is dropped and forDialog() searches on the
 // GUI thread instead of starting one. Searches still run on their own, and the next one

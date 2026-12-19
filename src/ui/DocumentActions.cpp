@@ -2454,7 +2454,8 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     if (printer->outputFormat() == QPrinter::NativeFormat) {
         const auto info = std::ranges::find(printers, printer->printerName(),
                                             &mervin::printing::Printer::name);
-        // A search reads the details of the printer it prepares the QPrinter for only.
+        // Of the printers discovered on the network, a search reads the details only of
+        // the one it prepares the QPrinter for.
         QPrinterInfo selected = info != printers.cend() && info->info ? *info->info
             : details.printerName() == printer->printerName() ? details
                                                               : QPrinterInfo(*printer);

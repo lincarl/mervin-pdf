@@ -78,12 +78,14 @@ public:
     // Applies a newer search to the open dialog without resizing it. Added printers
     // join the list and removed ones leave it, and when the selected printer is gone,
     // the dialog switches to the default printer, the first one left, or Print to file,
-    // as choosing it by hand would. Printers whose details changed have their paper
-    // sizes read again. A list with no changes changes nothing. Until the user's first
-    // input in the dialog, and while every choice is still as the dialog opened, the
-    // first search also shows what the dialog would have opened with when it opened
-    // without printers, and restores the saved choices when it opened without their
-    // printer. While Print or the system dialogue button is
+    // as choosing it by hand would. The details a list brings replace those read
+    // earlier, and the selected printer's paper list changes when they give other paper
+    // sizes. Without details in the list, the selected printer keeps its own and another
+    // printer has them read again when it is chosen. A list with no changes changes
+    // nothing shown. Until the user's first input in the dialog, and while every choice
+    // is still as the dialog opened, the first search also shows what the dialog would
+    // have opened with when it opened without printers, and restores the saved choices
+    // when it opened without their printer. While Print or the system dialogue button is
     // handled, the newest search waits and applies only if the dialog stays open.
     void updatePrinters(const mervin::printing::PrinterList &list);
 

@@ -217,6 +217,7 @@ private slots:
     void unreachableServerLeavesTheLastList();
     void printWithoutAListOpensWhileTheServerIsUnreachable();
     void preparedPrinterFollowsTheListDefault();
+    void listsBringTheDetailsOfQueuesOnly();
     void intervalSearchesKeepTheQPrinterForADiscoveredPrinter();
     void intervalSearchesRebuildTheQPrinterForAQueue();
     void intervalSearchesRebuildAQPrinterNotOnItsPrinter();
@@ -550,6 +551,49 @@ void TstPrinterSearch::preparedPrinterFollowsTheListDefault()
 // Each print device built can make the print server ask a printer it discovered on the
 // network, so a search builds the QPrinter for the next dialog, and reads its printer's
 // details, only when none is kept for the printer its list wants.
+// Reading a discovered printer's details makes the print server ask that printer, so a
+// search reads those only of the printer it prepares a QPrinter for. Printers with a
+// permanent queue have theirs read by every search, before it delivers its list.
+void TstPrinterSearch::listsBringTheDetailsOfQueuesOnly()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    for (const QString &name : {QStringLiteral("Office"), QStringLiteral("Home"),
+                                QStringLiteral("Lab")}) {
+        fake->found.printers.append({name, QString(), std::nullopt,
+                                     name != QStringLiteral("Office")});
+    }
+    fake->found.defaultName = QStringLiteral("Home");
+    fake->holdDetails = true;
+    PrinterSearch search(FakeSystem::backend(fake));
+    QSignalSpy found(&search, &PrinterSearch::found);
+    const auto read = [](const PrinterList &list) {
+        QStringList names;
+        for (const auto &printer : list.printers) {
+            if (printer.info)
+                names.append(printer.name);
+        }
+        return names;
+    };
+    search.setShown(true);
+    QVERIFY(fake->waitForDetailReads(1));
+    QCoreApplication::processEvents();
+    QCOMPARE(found.size(), 0);
+    fake->releaseDetails();
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(found.size(), 1);
+    QCOMPARE(read(found.last().first().value<PrinterList>()), (QStringList{"Office", "Home"}));
+    QCOMPARE(fake->detailReads.load(), 2);
+
+    // A search that keeps Home's QPrinter does not read Home's details again.
+    fake->now = PrinterSearch::kIntervalMs;
+    search.checkDue();
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(found.size(), 2);
+    QCOMPARE(read(found.last().first().value<PrinterList>()), QStringList{"Office"});
+    QCOMPARE(fake->detailReads.load(), 3);
+    QCOMPARE(fake->workerPrinters.load(), 1);
+}
+
 void TstPrinterSearch::intervalSearchesKeepTheQPrinterForADiscoveredPrinter()
 {
     auto fake = std::make_shared<FakeSystem>();
@@ -601,14 +645,14 @@ void TstPrinterSearch::intervalSearchesRebuildTheQPrinterForAQueue()
     search.setShown(true);
     QTRY_VERIFY(!search.searching());
     QCOMPARE(fake->workerPrinters.load(), 1);
-    QCOMPARE(fake->detailReads.load(), 1);
+    QCOMPARE(fake->detailReads.load(), 2);
 
     fake->now = PrinterSearch::kIntervalMs;
     search.checkDue();
     QTRY_VERIFY(!search.searching());
     QCOMPARE(fake->started(), 2);
     QCOMPARE(fake->workerPrinters.load(), 2);
-    QCOMPARE(fake->detailReads.load(), 2);
+    QCOMPARE(fake->detailReads.load(), 4);
     {
         const std::lock_guard<std::mutex> lock(fake->mutex);
         fake->hold = true;
@@ -949,8 +993,8 @@ void TstPrinterSearch::exitLeavesARunningSearchBehind()
     // Nothing is prepared for a dialog that can no longer open.
     QCOMPARE(fake->workerPrinters.load(), 0);
 
-    // Nor when the search was reading the printer's details.
-    fake->found = printerList({"Office"}, "Office");
+    // Nor when the search was reading a printer's details, and it reads no others.
+    fake->found = printerList({"Office", "Home"}, "Office");
     fake->holdDetails = true;
     {
         PrinterSearch search(FakeSystem::backend(fake));
@@ -960,6 +1004,7 @@ void TstPrinterSearch::exitLeavesARunningSearchBehind()
     fake->releaseDetails();
     QVERIFY(background::settleUnawaited(10000));
     QCOMPARE(fake->workerPrinters.load(), 0);
+    QCOMPARE(fake->detailReads.load(), 1);
 }
 
 void TstPrinterSearch::windowStatesPauseAndResumeSearches()

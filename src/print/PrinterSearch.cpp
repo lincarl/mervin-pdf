@@ -225,12 +225,28 @@ void PrinterSearch::start(bool keepPrepared)
             background::post(self, take);
             return;
         }
-        const PrinterList &list = *found;
+        PrinterList &list = *found;
         const QString wanted = wantedPrinter(list.defaultName, list.printers);
-        // Its own copy, as the GUI thread takes the list before this thread is done.
+        const Printer *chosen = findPrinter(list.printers, wanted);
+        const bool keep = chosen && chosen->discovered && job->keep == wanted;
+        // Reading a discovered printer's details makes the print server ask that printer,
+        // so of those only the printer a QPrinter is prepared for is read. Details refused
+        // a password stay unread, and the GUI thread, where Qt's dialog can answer, reads
+        // them when it needs them.
+        for (Printer &each : list.printers) {
+            if (each.discovered && (keep || each.name != wanted))
+                continue;
+            if (job->abandoned)
+                return;
+            QPrinterInfo read;
+            if (!refusing([&read, &details, &each] { read = details(each.name); }))
+                each.info = read;
+        }
+        // Its own copy, as the GUI thread takes the list before this thread is done. Found
+        // again, as reading the details can detach the list from data it shared.
         std::optional<Printer> use;
-        if (const Printer *found = findPrinter(list.printers, wanted))
-            use = *found;
+        if (const Printer *read = findPrinter(list.printers, wanted))
+            use = *read;
         {
             const std::lock_guard<std::mutex> lock(job->mutex);
             job->list = list;
@@ -239,7 +255,7 @@ void PrinterSearch::start(bool keepPrepared)
         background::post(self, take);
         if (job->abandoned)
             return;
-        if (use && use->discovered && job->keep == wanted) {
+        if (keep) {
             {
                 const std::lock_guard<std::mutex> lock(job->mutex);
                 job->kept = true;
@@ -249,24 +265,16 @@ void PrinterSearch::start(bool keepPrepared)
             return;
         }
         std::unique_ptr<QPrinter> prepared;
-        QPrinterInfo read;
-        // A QPrinter made while a password was refused may lack the printer's details,
-        // so the GUI thread builds that one, where Qt's dialog can answer.
-        if (refusing([&] {
-                if (use) {
-                    read = details(use->name);
-                    use->info = read;
-                }
-                if (!job->abandoned)
-                    prepared = printer(use ? &*use : nullptr);
-            })) {
-            prepared.reset();
-            read = QPrinterInfo();
+        // A QPrinter made without the printer's details, or while a password was refused,
+        // may lack them, so the GUI thread builds that one.
+        if (!use || use->info) {
+            if (refusing([&prepared, &printer, &use] { prepared = printer(use ? &*use : nullptr); }))
+                prepared.reset();
         }
         {
             const std::lock_guard<std::mutex> lock(job->mutex);
+            job->details = prepared && use ? use->info.value_or(QPrinterInfo()) : QPrinterInfo();
             job->printer = std::move(prepared);
-            job->details = read;
             job->printerFor = wanted;
             job->done = true;
         }

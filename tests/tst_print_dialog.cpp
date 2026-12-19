@@ -2594,9 +2594,9 @@ void TstPrintDialog::searchesWaitWhilePrintIsCarriedOut()
     QVERIFY(toFile->isChecked());
 }
 
-// A search lists printers without their details, which only a print device gives. The
-// selected printer keeps the paper sizes read for it, and another printer has its
-// details read again when it is chosen.
+// A search's list lacks the details of discovered printers, as reading them asks the
+// printer. The selected printer keeps the paper sizes read for it, and another printer
+// has its details read again when it is chosen.
 void TstPrintDialog::listsWithoutDetailsKeepTheSelectedPaperSizes()
 {
     RenderEngine engine;
