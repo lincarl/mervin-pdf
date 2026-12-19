@@ -72,7 +72,7 @@ struct PrinterSearch::Job
     std::optional<PrinterList> list; // guarded by mutex
     bool listTaken = false;          // guarded by mutex
     // The printer a QPrinter prepared earlier is for, which is kept when the list
-    // still wants it.
+    // still wants it and the print server discovered it.
     std::optional<QString> keep;
     std::unique_ptr<QPrinter> printer; // guarded by mutex
     QPrinterInfo details;            // guarded by mutex
@@ -229,7 +229,7 @@ void PrinterSearch::start(bool keepPrepared)
         background::post(self, take);
         if (job->abandoned)
             return;
-        if (job->keep == wanted) {
+        if (use && use->discovered && job->keep == wanted) {
             {
                 const std::lock_guard<std::mutex> lock(job->mutex);
                 job->kept = true;

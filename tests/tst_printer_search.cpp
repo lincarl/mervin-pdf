@@ -27,11 +27,12 @@ using printing::PrinterSearch;
 
 namespace {
 
-PrinterList printerList(const QStringList &names, const QString &defaultName)
+PrinterList printerList(const QStringList &names, const QString &defaultName,
+                        bool discovered = false)
 {
     PrinterList list;
     for (const QString &name : names)
-        list.printers.append({name, QString(), QPrinterInfo()});
+        list.printers.append({name, QString(), QPrinterInfo(), discovered});
     list.defaultName = defaultName;
     return list;
 }
@@ -185,7 +186,8 @@ private slots:
     void printWithoutAListWaitsForTheRunningSearch();
     void printWithoutAListOrSearchSearchesAtOnce();
     void preparedPrinterFollowsTheListDefault();
-    void intervalSearchesKeepThePreparedPrinter();
+    void intervalSearchesKeepTheQPrinterForADiscoveredPrinter();
+    void intervalSearchesRebuildTheQPrinterForAQueue();
     void firstSearchWaitsForItsDelay();
     void printSearchesHereWhenTheSearchNeverBegins();
     void unnamedPrintersAreLeftOut();
@@ -453,10 +455,10 @@ void TstPrinterSearch::preparedPrinterFollowsTheListDefault()
 // Each print device built can make the print server ask a printer it discovered on the
 // network, so a search builds the QPrinter for the next dialog, and reads its printer's
 // details, only when none is kept for the printer its list wants.
-void TstPrinterSearch::intervalSearchesKeepThePreparedPrinter()
+void TstPrinterSearch::intervalSearchesKeepTheQPrinterForADiscoveredPrinter()
 {
     auto fake = std::make_shared<FakeSystem>();
-    fake->found = printerList({"Office", "Home"}, "Office");
+    fake->found = printerList({"Office", "Home"}, "Office", true);
     PrinterSearch search(FakeSystem::backend(fake));
     search.setShown(true);
     QTRY_VERIFY(!search.searching());
@@ -479,7 +481,7 @@ void TstPrinterSearch::intervalSearchesKeepThePreparedPrinter()
     // A changed default printer gets its own.
     {
         const std::lock_guard<std::mutex> lock(fake->mutex);
-        fake->found = printerList({"Office", "Home"}, "Home");
+        fake->found = printerList({"Office", "Home"}, "Home", true);
     }
     fake->now = 2 * PrinterSearch::kIntervalMs;
     search.checkDue();
@@ -492,6 +494,30 @@ void TstPrinterSearch::intervalSearchesKeepThePreparedPrinter()
     }
     ready = search.forDialog();
     QCOMPARE(ready.printer->docName(), QStringLiteral("worker:Home"));
+    QVERIFY(finishSearch(*fake, search));
+}
+
+void TstPrinterSearch::intervalSearchesRebuildTheQPrinterForAQueue()
+{
+    auto fake = std::make_shared<FakeSystem>();
+    fake->found = printerList({"Office", "Home"}, "Office");
+    PrinterSearch search(FakeSystem::backend(fake));
+    search.setShown(true);
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->workerPrinters.load(), 1);
+    QCOMPARE(fake->detailReads.load(), 1);
+
+    fake->now = PrinterSearch::kIntervalMs;
+    search.checkDue();
+    QTRY_VERIFY(!search.searching());
+    QCOMPARE(fake->started(), 2);
+    QCOMPARE(fake->workerPrinters.load(), 2);
+    QCOMPARE(fake->detailReads.load(), 2);
+    {
+        const std::lock_guard<std::mutex> lock(fake->mutex);
+        fake->hold = true;
+    }
+    QCOMPARE(search.forDialog().printer->docName(), QStringLiteral("worker:Office"));
     QVERIFY(finishSearch(*fake, search));
 }
 

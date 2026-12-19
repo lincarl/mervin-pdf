@@ -21,6 +21,10 @@ struct Printer
     // Its details, when read, which builds a print device. Null for a printer a test
     // supplies by name only.
     std::optional<QPrinterInfo> info;
+    // The print server discovered it on the network and has no permanent queue for it,
+    // so reading its details makes the server create a temporary queue that asks the
+    // printer.
+    bool discovered = false;
 };
 using Printers = QList<Printer>;
 
@@ -47,10 +51,11 @@ struct PrinterList
 // forDialog() has no list or no prepared QPrinter to give. A search lists printers
 // without reading their details, so it sends nothing to the printers and makes the print
 // server create no queue for a printer it discovered on the network. It reads the
-// details only of the printer it prepares a QPrinter for, which is kept until a dialog
-// takes it or the default printer changes. A search refuses the print
-// server's password requests, which only Qt's password dialog on the GUI thread can
-// answer. When the latest search was refused a password while it made its list, that
+// details only of the printer it prepares a QPrinter for. A QPrinter for a discovered
+// printer is kept until a dialog takes it or the default printer changes; one for a
+// printer with a permanent queue is built again by each search. A search refuses the
+// print server's password requests, which only Qt's password dialog on the GUI thread
+// can answer. When the latest search was refused a password while it made its list, that
 // list is dropped and forDialog() searches on the GUI thread instead of starting one.
 // Searches still run on their own, and the next one that makes its list without a
 // request ends this. A QPrinter refused a password is dropped, so forDialog() builds

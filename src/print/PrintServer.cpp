@@ -89,13 +89,21 @@ PrinterList listPrinters()
             if (destination.instance)
                 name += QLatin1Char('/') + QString::fromLocal8Bit(destination.instance);
             QString description;
+            // A printer found through DNS-SD comes without the print server's queue URI.
+            bool queued = false;
+            bool temporary = false;
             for (int j = 0; j < destination.optionCount; ++j) {
-                if (qstrcmp(destination.options[j].name, "printer-info") == 0)
-                    description = QString::fromLocal8Bit(destination.options[j].value);
+                const Option &option = destination.options[j];
+                if (qstrcmp(option.name, "printer-info") == 0)
+                    description = QString::fromLocal8Bit(option.value);
+                else if (qstrcmp(option.name, "printer-uri-supported") == 0)
+                    queued = true;
+                else if (qstrcmp(option.name, "printer-is-temporary") == 0)
+                    temporary = qstrcmp(option.value, "true") == 0;
             }
             if (destination.isDefault)
                 list.defaultName = name;
-            list.printers.append({name, description, std::nullopt});
+            list.printers.append({name, description, std::nullopt, !queued || temporary});
         }
         freeDestinations(count, destinations);
         return list;

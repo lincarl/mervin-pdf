@@ -1755,24 +1755,28 @@ search therefore builds on its thread the QPrinter for the next dialog, with tha
 printer's details: for the default printer it found, else the first printer found, else
 Print to file. Print and its dialog take the default printer from the last list and do
 not ask the print server, which may be a remote one that does not answer. Each prepared
-QPrinter serves one dialog. A search started on its own keeps a prepared QPrinter while
-its list wants the same printer, and builds nothing then; the search Print starts, or a
-changed default printer, builds the next one. A second Print before the next search ends
-builds one for the printer the list gives, which reads that printer's details from the
-server.
+QPrinter serves one dialog. A search started on its own builds it again with fresh
+details when the printer has a permanent queue, which asks only the print server. For a
+printer the print server discovered on the network without a permanent queue, it keeps
+a prepared QPrinter while its list wants the same printer and builds nothing, so the
+search does not ask that printer; the search Print starts, or a changed default printer,
+builds the next one. A second Print before the next search ends builds one for the
+printer the list gives, which reads that printer's details from the server.
 
 A search lists the printers without their details, from libcups's destinations: their
 names, descriptions and the default printer, which ask only the print server and the
 local DNS-SD service (`printing::listPrinters()`). Reading a printer's details builds a
 print device, and for a printer CUPS discovered on the network without a queue, as a
 driverless printer on a desktop without cups-browsed, that makes the print server create
-a temporary queue and ask the printer, so `QPrinterInfo::availablePrinters()`, which
-builds one for every printer, would ask every such printer at every search. Before this
-search existed, that happened each time the Print dialog opened. Before the first list
-exists, Print builds its QPrinter while the search runs, as it did before searches ran
-ahead, then waits for the search if it has begun. A search whose thread has not begun
-by then may never begin, so Print searches itself instead, and the thread does nothing
-if it begins later.
+a temporary queue and ask the printer. Its destination lacks the queue URI
+(`printer-uri-supported`) the print server gives its own queues, also while the
+temporary queue exists, and one marked `printer-is-temporary` counts as discovered too.
+`QPrinterInfo::availablePrinters()` builds a print device for every printer, so it would
+ask every such printer at every search. Before this search existed, that happened each
+time the Print dialog opened. Before the first list exists, Print builds its QPrinter
+while the search runs, as it did before searches ran ahead, then waits for the search
+if it has begun. A search whose thread has not begun by then may never begin, so Print
+searches itself instead, and the thread does nothing if it begins later.
 
 A print server can ask for a password. CUPS asks through a callback it keeps per
 thread, and Qt registers its password dialog only on the GUI thread, so on a search's
