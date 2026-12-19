@@ -2541,6 +2541,18 @@ void TstPrintDialog::firstSearchShowsWhatAFreshListWouldShow()
         QVERIFY(toFile->isChecked());
     }
     {
+        // So does a search that ended without a list, and the one after it.
+        QPrinter printer;
+        auto dialog = open(printer);
+        auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+        auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+        QVERIFY(printers && toFile);
+        dialog->searchEndedWithoutList();
+        dialog->updatePrinters({namedPrinters({"Office", "Home"}), "Home"});
+        QVERIFY(toFile->isChecked());
+        QCOMPARE(printers->count(), 2);
+    }
+    {
         // So does pressing Print, even when the file picker is cancelled.
         QPrinter printer;
         auto dialog = open(printer);

@@ -1882,7 +1882,9 @@ mouse button press, a wheel turn, touch, a tablet press or input method text in 
 dialog or in one of its popups, such as an open list. Input ends this even before it
 changes a value, as when Copies is cleared to type another number. A key held down and
 repeating, as the Ctrl+P that opened the dialog, and a modifier key alone are no input.
-Choices changed without input, as by code, still end it through the comparison. When the dialog opened without printers and the search finds some, it shows
+Choices changed without input, as by code, still end it through the comparison. A
+search that ends without a list, refused a password or unable to ask the print server,
+ends it too, so the search after it changes no more than any other. When the dialog opened without printers and the search finds some, it shows
 what it would have opened with: the default printer, else the first, with the
 defaults a new QPrinter on it has, read by the same code as when the dialog opens,
 and then the file's saved choices. Print to file is cleared unless the saved choices

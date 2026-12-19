@@ -435,9 +435,11 @@ void TstPrinterSearch::unreachableServerLeavesTheLastList()
     fake->found = printerList({"Office"}, "Office");
     PrinterSearch search(FakeSystem::backend(fake));
     QSignalSpy found(&search, &PrinterSearch::found);
+    QSignalSpy ended(&search, &PrinterSearch::endedWithoutList);
     search.setShown(true);
     QTRY_VERIFY(!search.searching());
     QCOMPARE(found.size(), 1);
+    QCOMPARE(ended.size(), 0);
 
     fake->unreachable = true;
     fake->now = PrinterSearch::kIntervalMs;
@@ -445,6 +447,7 @@ void TstPrinterSearch::unreachableServerLeavesTheLastList()
     QVERIFY(fake->waitForSearches(2));
     QTRY_VERIFY(!search.searching());
     QCOMPARE(found.size(), 1);
+    QCOMPARE(ended.size(), 1);
     QCOMPARE(names(*search.list()), QStringList{"Office"});
     QCOMPARE(search.dueAt(), 2 * PrinterSearch::kIntervalMs);
     {
@@ -463,6 +466,7 @@ void TstPrinterSearch::unreachableServerLeavesTheLastList()
     }
     QVERIFY(finishSearch(*fake, search));
     QCOMPARE(found.size(), 2);
+    QCOMPARE(ended.size(), 1);
     QCOMPARE(names(*search.list()), (QStringList{"Office", "Home"}));
 }
 
@@ -986,6 +990,7 @@ void TstPrinterSearch::passwordRequestDropsOnlyThatList()
     fake->found = printerList({"Office"}, "Office");
     PrinterSearch search(FakeSystem::backend(fake));
     QSignalSpy found(&search, &PrinterSearch::found);
+    QSignalSpy ended(&search, &PrinterSearch::endedWithoutList);
     search.setShown(true);
     QTRY_VERIFY(!search.searching());
     QCOMPARE(found.size(), 1);
@@ -999,6 +1004,7 @@ void TstPrinterSearch::passwordRequestDropsOnlyThatList()
     QTRY_VERIFY(!search.searching());
     QCOMPARE(fake->started(), 2);
     QCOMPARE(found.size(), 1);
+    QCOMPARE(ended.size(), 1);
     QCOMPARE(names(*search.list()), QStringList{"Office"});
     QCOMPARE(search.dueAt(), 2 * PrinterSearch::kIntervalMs);
 

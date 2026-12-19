@@ -733,6 +733,11 @@ void PrintDialog::showNoPrinters()
     printerCombo_->addItem(tr("No printers available"));
 }
 
+void PrintDialog::searchEndedWithoutList()
+{
+    endOpening();
+}
+
 void PrintDialog::updatePrinters(const mervin::printing::PrinterList &list)
 {
     if (committing_) {

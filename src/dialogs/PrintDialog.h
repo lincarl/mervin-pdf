@@ -92,6 +92,8 @@ public:
     // when it opened without their printer. While Print or the system dialogue button is
     // handled, the newest search waits and applies only if the dialog stays open.
     void updatePrinters(const mervin::printing::PrinterList &list);
+    // A search ended without a list, so the next one changes no more than any other.
+    void searchEndedWithoutList();
 
     // Each search can wait for network discovery. On Linux it runs on another thread,
     // so a caller can construct its QPrinter in the meantime. Elsewhere, and when no
@@ -179,7 +181,8 @@ private:
     QString defaultName_; // the default printer of the newest search
     QString unswitchable_; // the printer Qt last could not switch the QPrinter to
     // The choices the dialog opened with, and the saved choices restored then, until
-    // the first search arrives, the user's first input in the dialog or Print.
+    // the first search arrives or ends without a list, the user's first input in the
+    // dialog or Print.
     struct Opening
     {
         mervin::printing::Preferences shown;

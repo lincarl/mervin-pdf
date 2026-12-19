@@ -2475,6 +2475,8 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     if (search) {
         connect(search, &mervin::printing::PrinterSearch::found, dialog.data(),
                 &PrintDialog::updatePrinters);
+        connect(search, &mervin::printing::PrinterSearch::endedWithoutList, dialog.data(),
+                &PrintDialog::searchEndedWithoutList);
     }
     if (wm_) {
         if (const auto saved = wm_->printPreferences(request->sourceKey))

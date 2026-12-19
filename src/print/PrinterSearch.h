@@ -143,6 +143,9 @@ public:
 signals:
     // A search has finished its list.
     void found(const mervin::printing::PrinterList &list);
+    // A search ended without a list, refused a password or unable to ask the print
+    // server.
+    void endedWithoutList();
 
 private:
     struct Job;

@@ -361,6 +361,8 @@ void PrinterSearch::take()
         passwordNeeded_ = false;
         setList(std::move(*list));
     }
+    if (passwordNeeded || failed)
+        emit endedWithoutList();
 }
 
 PrinterSearch::Ready PrinterSearch::forDialog()
