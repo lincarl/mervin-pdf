@@ -469,7 +469,11 @@ void ViewerWidget::applyFindResults(std::vector<TextMatch> matches)
     matches_ = std::move(matches);
     findSearching_ = false;
     const FindTarget target = findTarget_.value_or(FindTarget{FindTarget::Kind::Index});
-    findTarget_.reset();
+    // A form edit accepted but not in the document yet searches again when it ends, so these
+    // matches do not use the target up.
+    findTargetHeld_ = findTarget_ && pendingFormEdits_ > 0;
+    if (!findTargetHeld_)
+        findTarget_.reset();
     const int n = static_cast<int>(matches_.size());
     pendingMatchScroll_ = -1;
     findPlace_ = {-1, 0, 0};
@@ -619,6 +623,7 @@ void ViewerWidget::setDocument(Document *doc)
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
     findTarget_.reset();
+    findTargetHeld_ = false;
     findSearching_ = false;
     findQuery_.clear();
     emit findStatusChanged(0, 0);
@@ -2341,6 +2346,7 @@ void ViewerWidget::clearFind()
     currentMatch_ = -1;
     findPlace_ = {-1, 0, 0};
     findTarget_.reset();
+    findTargetHeld_ = false;
     findSearching_ = false;
     formMatchesStale_ = true;
     syncFormEditorMatches();

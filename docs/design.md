@@ -974,7 +974,11 @@ leaves one target that stays until a search delivers matches for it: the first m
 from the current page on, scrolled to (a new query, also one whose matches had not
 arrived when the tab was saved or unloaded); a match index (a document reopened from a
 recovery file or another document opened in the tab); or a place, given as page and text
-offset. Edits, restoring and resuming replace the target and start that function. Next
+offset. Restoring replaces the target and starts that function. An edit starts it with
+the target that waits, or, when none waits, with a place (see below); resuming after an
+operation runs the search the pause stopped, with its target. Matches that arrive while a
+form edit waits to reach the document do not use the target up, since the edit searches
+again when it ends; an edit that changed nothing or failed runs that search too. Next
 and Previous while a search runs replace the target and start nothing, so the step
 stands when the matches arrive. A later request never undoes an earlier one. A match at
 exactly the place of a place target is current, also one that an edit removed and a

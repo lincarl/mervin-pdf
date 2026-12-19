@@ -3062,6 +3062,36 @@ private slots:
         viewer.setDocument(nullptr);
     }
 
+    // With the find card closed after a search that found nothing, the query is typed into a
+    // field and the card opened again (F3) while the field still has focus. The reopened search
+    // runs before the focus loss commits the value; the match the edit adds becomes current.
+    void reopenedSearchMakesTheMatchOfAnUncommittedValueCurrent()
+    {
+        SearchDeliveries deliveries;
+        RenderEngine engine;
+        TabPage tab(&engine);
+        tab.setAttribute(Qt::WA_DontShowOnScreen);
+        tab.resize(900, 900);
+        tab.show();
+        QVERIFY(tab.open(QStringLiteral(MERVIN_FORM_PDF)));
+        ViewerWidget *viewer = tab.viewer();
+        viewer->setFormMode(true);
+        QLineEdit *field = fieldEditor(*viewer, QStringLiteral("value-0"));
+        QVERIFY(field);
+        tab.findCard()->open(QStringLiteral("Cedar"));
+        QVERIFY(deliveries.wait());
+        QCoreApplication::sendPostedEvents(); // the result, which also keeps the small document's text
+        QCOMPARE(viewer->matchCount(), 0);
+        tab.findCard()->dismiss();
+        field->setText(QStringLiteral("Cedar"));
+        tab.findCard()->open(); // what F3 does with the card closed
+        QFocusEvent focusOut(QEvent::FocusOut); // the card took the focus: the value is committed
+        QCoreApplication::sendEvent(field, &focusOut);
+        QTRY_COMPARE(viewer->matchCount(), 1);
+        QTRY_COMPARE(viewer->currentMatchNumber(), 1);
+        viewer->setDocument(nullptr);
+    }
+
     // A match whose text two fields drew, as MuPDF joins adjacent fields on one line, tints
     // both editors and paints no page highlight. A match that also takes in printed text
     // tints the field's editor and keeps the page highlight. Printed text under a field, such
