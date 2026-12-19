@@ -18,6 +18,7 @@
 #include "ui/MainWindow.h"
 #include "ui/TabPage.h"
 #include "ui/ViewerWidget.h"
+#include "ui/WaitBar.h"
 #include "security/MeasureExport.h"
 #include "Stalls.h"
 
@@ -54,10 +55,13 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <condition_variable>
 #include <mutex>
+#include <thread>
 
 using namespace mervin;
 
@@ -528,6 +532,7 @@ private slots:
     void stoppedFileOutputKeepsDestination();
     void printEndFailureIsReported();
     void refusedPrintServerPasswordEndsTheJob();
+    void openPasswordRequestShowsNoWaitNotice();
     void measuredPreparationRunsInBackground();
     void stoppedMeasuredPreparationRemovesItsFiles();
     void editorCommitCanDeletePrintOwner();
@@ -2085,6 +2090,61 @@ void TstPrintOutput::refusedPrintServerPasswordEndsTheJob()
     QVERIFY(first->password == typed);
     QVERIFY(!second);
     QVERIFY(!QFileInfo::exists(output));
+}
+
+// A job waits for the printer long enough to show its wait notice, and then for the user
+// to answer the print server's password request. While the request is open, the tab does
+// not say that the printer is not answering.
+void TstPrintOutput::openPasswordRequestShowsNoWaitNotice()
+{
+    RenderEngine engine;
+    MainWindow window(&engine, nullptr);
+    QVERIFY(mervin::testing::openAndWait(window, sourcePath_));
+    auto *tab = window.findChild<TabPage *>();
+    auto *bar = tab ? tab->findChild<WaitBar *>() : nullptr;
+    QVERIFY(bar);
+    TabPage::setSlowDelayForTesting(50);
+    const auto restoreDelay = qScopeGuard([] { TabPage::setSlowDelayForTesting(TabPage::kSlowMs); });
+    std::atomic<bool> noticeShown{false};
+    printing::testing::setHook([&](const printing::testing::Event &event,
+                                  const printing::testing::PrinterCall &call) {
+        if (event.phase == printing::testing::Phase::FinishJob) {
+            for (int i = 0; i < 1000 && !noticeShown; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            printing::testing::requestPassword(QStringLiteral("print-user"));
+            printing::testing::refuseLastRequest();
+        }
+        return !call || call();
+    });
+    const auto clearHook = qScopeGuard([] { printing::testing::setHook({}); });
+    // The request's dialog runs its own event loop, so a timer answers it. It looks at
+    // the bar well past the delay after which a job without progress shows its notice.
+    bool busyWhileAsked = false;
+    bool barHiddenWhileAsked = false;
+    QElapsedTimer asked;
+    QTimer answering;
+    QObject::connect(&answering, &QTimer::timeout, &window, [&] {
+        auto *dialog = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        if (!asked.isValid())
+            asked.start();
+        if (asked.elapsed() < 300)
+            return;
+        busyWhileAsked = tab->isBusy();
+        barHiddenWhileAsked = bar->isHidden();
+        dialog->reject();
+    });
+    answering.start(10);
+    PrintInteraction dialogs(window, files_.filePath("waiting-password.pdf"));
+    QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
+    // The window is not shown, so the bar's own state says whether the tab shows it.
+    QTRY_VERIFY_WITH_TIMEOUT(!bar->isHidden(), 10000);
+    noticeShown = true;
+    QTRY_COMPARE_WITH_TIMEOUT(dialogs.messages,
+                              QStringList{"The print server did not accept the print job."}, 10000);
+    QVERIFY(busyWhileAsked);
+    QVERIFY(barHiddenWhileAsked);
 }
 
 // Checks measured preparation returns while held and produces a real flattened preview.

@@ -227,10 +227,17 @@ bool State::beginHolding()
     return true;
 }
 
+void State::setWaitingForUser(bool on)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    waitingForUser_ = on;
+}
+
 State::Snapshot State::snapshot() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    return {step_, path_, ticks_.load(std::memory_order_relaxed), holding_, stopped_};
+    return {step_, path_, ticks_.load(std::memory_order_relaxed), holding_, stopped_,
+            waitingForUser_};
 }
 
 Scope::Scope(State &state)
@@ -313,6 +320,12 @@ void endHolding()
 {
     if (current)
         current->setHolding(false);
+}
+
+void waitingForUser(bool on)
+{
+    if (current)
+        current->setWaitingForUser(on);
 }
 
 bool reading(const QString &file)

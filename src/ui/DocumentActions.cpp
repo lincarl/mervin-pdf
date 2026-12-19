@@ -2728,6 +2728,8 @@ struct MainWindow::PrintPasswordAsk
 std::optional<mervin::printing::Credentials> MainWindow::askPrintPassword(
     QPointer<TabPage> page, const QString &printer, const mervin::printing::PasswordRequest &request)
 {
+    mervin::job::waitingForUser(true);
+    const auto answered = qScopeGuard([] { mervin::job::waitingForUser(false); });
     auto ask = std::make_shared<PrintPasswordAsk>();
     const auto reply = ask->reply;
     mervin::background::post(page, [page, printer, request, ask = std::move(ask)] {

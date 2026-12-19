@@ -1995,7 +1995,9 @@ the request to the tab's current window and waits for the answer. That window as
 window-modal "Password required" dialog with the user name CUPS would send, which the user
 can change, and the password. It asks once the window's queued tab changes are done, and
 follows a moved tab. A window in the tray, a closed tab or a stopped job refuses the
-request. When the server refuses an answer, CUPS asks again and the dialog says so.
+request. While the request is open, the tab shows no wait notice, as the job waits for
+the user rather than the printer, and the time without progress after which the notice
+appears counts again from the answer. When the server refuses an answer, CUPS asks again and the dialog says so.
 Afterwards the worker reads CUPS's status of the last request on its thread, after
 clearing any earlier one, and a job the server refused, including after Cancel in the
 dialog, ends with "The print server did not accept the print job." The password is kept

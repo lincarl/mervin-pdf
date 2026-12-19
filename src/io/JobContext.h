@@ -70,6 +70,9 @@ public:
     // Reserve document use before taking Document::Hold. Stop and this reservation
     // share the mutex, so a stopped job cannot begin using the restored viewer.
     bool beginHolding();
+    // The job waits for the user to answer a question, such as the print server's
+    // request for a password, rather than for a drive or a printer.
+    void setWaitingForUser(bool on);
 
     struct Snapshot
     {
@@ -78,6 +81,7 @@ public:
         quint64 ticks = 0; // progressed() calls so far
         bool holding = false;
         bool stopped = false;
+        bool waitingForUser = false;
     };
     // For the tab's poll.
     Snapshot snapshot() const;
@@ -100,6 +104,7 @@ private:
     QString path_;                    // guarded by mutex_
     bool committing_ = false;         // guarded by mutex_
     bool holding_ = false;            // guarded by mutex_
+    bool waitingForUser_ = false;     // guarded by mutex_
     int scopes_ = 0;                  // guarded by mutex_: scopes open on this state
     bool ended_ = false;              // guarded by mutex_: the last of them closed
     QSet<QString> destinations_;      // guarded by mutex_: owned output reservations
@@ -164,6 +169,9 @@ bool destinationInUse(const QString &key);
 // Document::Hold before endHolding(), so Stop keeps the still picture until then.
 bool beginHolding();
 void endHolding();
+// The current job waits for the user's answer while `on`, and its tab says nothing about
+// a drive or printer that does not answer meanwhile.
+void waitingForUser(bool on);
 
 // Report a step of the current job, before it starts. Each returns whether to go on,
 // which is false once the job stopped or when a test made the step fail
