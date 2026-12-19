@@ -1223,8 +1223,6 @@ void TstExtractDialog::aPageListedTwiceShowsInBothCells()
     ExtractDialog::Source input = source(path);
     input.seedPage.reset();
     input.viewerPageCount = 2;
-    input.doc = document.get();
-    input.engine = &engine;
     ExtractDialog dialog(input);
     prepare(dialog);
     ExtractStrip *thumbnails = strip(dialog);
@@ -1242,12 +1240,12 @@ void TstExtractDialog::aPageListedTwiceShowsInBothCells()
         }
     } spy;
     spy.engine = &engine;
-    spy.rendersBefore = mervin::RenderEngine::testing::pageImages(engine);
     type(rows(dialog).at(0), QStringLiteral("2,2"));
     QCOMPARE(thumbnails->model()->rowCount(), 2);
-    spy.repainted = QRegion();
+    // The strip renders nothing before it has a source, so no render can come before the spy.
     spy.rendersBefore = mervin::RenderEngine::testing::pageImages(engine);
     thumbnails->viewport()->installEventFilter(&spy);
+    thumbnails->setSource(document.get(), &engine);
     QTRY_VERIFY(mervin::RenderEngine::testing::pageImages(engine) > spy.rendersBefore);
     for (int row = 0; row < 2; ++row) {
         const QPoint center = thumbnails->visualRect(thumbnails->model()->index(row, 0)).center();

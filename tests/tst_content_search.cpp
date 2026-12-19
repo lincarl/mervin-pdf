@@ -988,6 +988,12 @@ void TstContentSearch::failedLookupKeepsTheHit()
     QVERIFY(!path.isEmpty() && !changed.isEmpty());
     const auto permissions = QFile::permissions(folder);
     const auto restore = qScopeGuard([folder, permissions] { QFile::setPermissions(folder, permissions); });
+    // A user whom permissions do not stop, such as root, still reads the file.
+    QVERIFY(QFile::setPermissions(folder, QFileDevice::Permissions()));
+    const bool blocked = !QFile(path).open(QIODevice::ReadOnly);
+    QVERIFY(QFile::setPermissions(folder, permissions));
+    if (!blocked)
+        QSKIP("Folder permissions do not stop this user from reading the file.");
     ContentSearch search;
     settleQuickly(search);
     auto seen = std::make_shared<Seen>();
