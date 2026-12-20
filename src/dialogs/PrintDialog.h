@@ -201,6 +201,8 @@ private:
     PrinterPreparer preparer_;
     std::unique_ptr<QPrinter> prepared_;
     QSet<QString> reread_; // printers whose details were dropped, to be prepared anew
+    // The printer whose default paper waits for its details, chosen under Print to file.
+    QString defaultPaperFor_;
     QSet<QString> preparing_;
     // What waits for the selected printer's QPrinter, in the order it would have run.
     std::function<void()> whenReady_;

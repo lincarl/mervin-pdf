@@ -1979,7 +1979,11 @@ The rules above keep their outcomes; only when a choice takes effect changes. Wh
 needs the printer's QPrinter or details waits for them, in the order it would have run:
 the paper sizes, the printer's default paper, the saved paper of restored choices with
 the preview and the system dialogue's saved layout, and what the first search shows for a
-dialog that opened without printers. Everything else applies at once. Meanwhile the
+dialog that opened without printers. Everything else applies at once. Under Print to
+file nothing waits for the selected printer, so a printer chosen then, whose details the
+dialog has not read, keeps the paper as it is; its default paper applies once a
+preparation of it brings its details, while it is still selected and the user has picked
+no other paper or printer, which is when the choice would have applied it. Meanwhile the
 paper list, the system dialogue button and Print are disabled, and the preview keeps
 what it showed. When the answer takes longer than 300 ms, the preview says "Waiting for
 the print server to give the settings of %1." with the printer's name. The printer list,
@@ -2007,7 +2011,9 @@ the QPrinter on the GUI thread as before.
 
 The GUI thread can still ask the print server in these places, and a server that does
 not answer then holds the dialog: on Windows, wherever a printer is chosen or Print or
-the system dialogue button asks again; when Print finds no prepared QPrinter for the list's
+the system dialogue button asks again; when Print opens on a default printer whose details
+neither the list nor the prepared QPrinter brings, as it reads them to open on it; when
+Print finds no prepared QPrinter for the list's
 default printer or no list yet; and when Print searches on the GUI thread after a search
 was refused a password.
 

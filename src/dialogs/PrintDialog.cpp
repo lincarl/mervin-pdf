@@ -581,11 +581,22 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
         }
         printerSelectionChanged_ = true;
         unswitchable_.clear();
+        defaultPaperFor_.clear();
         endUnwantedPassword();
         // QPrinter can carry the previous device's paper size across setPrinterName().
         // Select the driver's default before any refresh applies the dialog's options.
         whenReady([this] {
             printerSelectionChanged_ = true;
+            // Under Print to file nothing waits for the printer, whose details may be
+            // unread, and reading them here would ask the print server on this thread. The
+            // paper stays, and its default applies once they arrive (see prepared()).
+            const QString name = printerCombo_->currentData().toString();
+            if (preparer_ && printToFile_->isChecked() && !name.isEmpty()
+                && !printers_.contains(name)) {
+                defaultPaperFor_ = name;
+                schedulePreview();
+                return;
+            }
             const QPageSize defaultSize = selectedPrinterDefaultPageSize();
             refreshPaperSizes(defaultSize.isValid() ? defaultSize
                 : paperSizeCombo_->currentData().value<QPageSize>());
@@ -639,6 +650,8 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
         });
     });
     connect(twoSidedCheck_, &QCheckBox::toggled, this, &PrintDialog::schedulePreview);
+    // A paper the user picks replaces a printer's default that waits for its details.
+    connect(paperSizeCombo_, &QComboBox::activated, this, [this] { defaultPaperFor_.clear(); });
     connect(previousButton_, &QPushButton::clicked, this, [this] {
         if (previewIndex_ > 0) {
             --previewIndex_;
@@ -1185,6 +1198,16 @@ void PrintDialog::prepared(const QString &name, std::shared_ptr<Preparation> res
 {
     preparing_.remove(name);
     const bool opened = openedWith_ && openedWith_->printer == name;
+    // The printer's default paper that waited for its details, while the user picked no
+    // other paper or printer, applies as it would have at the choice.
+    if (defaultPaperFor_ == name && printerCombo_->currentData().toString() == name) {
+        defaultPaperFor_.clear();
+        if (!printers_.contains(name))
+            printers_.insert(name, result->details);
+        const QPageSize defaultSize = selectedPrinterDefaultPageSize();
+        if (defaultSize.isValid())
+            refreshPaperSizes(defaultSize);
+    }
     if (!wanted(name)) {
         if (opened) {
             openedWith_.reset();
