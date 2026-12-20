@@ -1553,10 +1553,12 @@ pending reads, the password and the Save as field stay below it beside the butto
 nothing that explains or holds back the action can scroll out of view. The rows scroll
 only when the window is shorter than their minimum, because `ContentScroll` asks the
 scroll area for the content's minimum height for its width rather than the preferred
-one, so the list gives up its spare height first. Count and Output columns grow to fit
-their actual displayed values, with matching header widths. Merge refreshes filename
-elision when the labels resize, so shrinking the dialog or adding a scrollbar keeps
-the range and removal controls visible.
+one, so the list gives up its spare height first. The dialogs' minimum sizes give way
+to a work area smaller than them, as `followLayoutMinimum` keeps every floor within
+the work area of the window's screen. Count and Output columns grow to fit their
+actual displayed values, with matching header widths. Merge refreshes filename elision
+when the labels resize, so shrinking the dialog or adding a scrollbar keeps the range
+and removal controls visible.
 
 Extract and Delete first probe the source in a tab job, then open their dialog with
 the returned page count and password state. Their constructors do no source I/O.
