@@ -1990,7 +1990,10 @@ arrives after the dialog closed. What the first search shows waits only while th
 gives no input, as before. A printer whose QPrinter could not be prepared counts as one Qt
 cannot switch to, as above: the preview stays on the previous QPrinter, Print is
 available, and Print or the system dialogue button asks once more by preparing it again,
-waits for that answer with Print disabled, and goes on as above once it arrives. A choice
+waits for that answer with Print disabled, and goes on as above once it arrives. Its
+details count as unread; when a later preparation reads them, they replace the missing
+ones, with the paper sizes and default paper read from them, as a list with new details
+does, and a Print that waited stays open when the chosen paper changed. A choice
 of printer or of Print to file meanwhile ends that Print. A new list prepares again for a
 selected printer that could not be prepared. A password request of the print server
 while a printer is prepared goes, as for a print job (`printing::answeringPasswords()`),

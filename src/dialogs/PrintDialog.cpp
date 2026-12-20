@@ -1198,8 +1198,21 @@ void PrintDialog::prepared(const QString &name, std::shared_ptr<Preparation> res
         }
         return;
     }
-    if (!printers_.contains(name))
+    if (!printers_.contains(name)) {
         printers_.insert(name, result->details);
+    } else if (printers_.value(name).isNull() && !result->details.isNull()) {
+        // Details read now replace none read before, as when an earlier preparation of the
+        // printer failed, with the paper sizes and default paper read from those, as a list
+        // with new details does. A paper the printer does not offer ends a Print that
+        // waited, so the change shows first.
+        const QPageSize chosen = paperSizeCombo_->currentData().value<QPageSize>();
+        refreshCapabilities({{name, QString(), result->details}});
+        const QPageSize now = paperSizeCombo_->currentData().value<QPageSize>();
+        if (resume_ != Resume::None && !(now == chosen)) {
+            resume_ = Resume::None;
+            finishCommitting(false);
+        }
+    }
     reread_.remove(name);
     const bool usable = result->printer && onPrinter(*result->printer, name);
     if (usable) {
@@ -1656,9 +1669,12 @@ PrintDialog::PrinterPreparer PrintDialog::backgroundPreparer()
                         result->printer = std::make_unique<QPrinter>(result->details,
                                                                      QPrinter::HighResolution);
                 });
-            // Without the password, Qt may have built it without the print server's answers.
-            if (declined)
+            // Without the password, Qt may have built it, and read its details, without the
+            // print server's answers.
+            if (declined) {
                 result->printer.reset();
+                result->details = QPrinterInfo();
+            }
             // A dialog that is gone drops it, which destroys its QPrinter.
             mervin::background::post(context, [done, result] { done(result); });
         });
