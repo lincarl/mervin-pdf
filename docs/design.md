@@ -1488,7 +1488,7 @@ or 127 bytes for AES-256.
 Its sections scroll above Close in a `ContentScroll` (`dialogs/ContentScroll`) when the
 work area is too short for them. `ContentScroll` reports its whole content as its size
 hint and keeps the content's minimum width plus the vertical scroll bar, so the
-content never scrolls sideways. Its minimum height is at most eight lines of text. It
+content never scrolls sideways. Its minimum height is at most four lines of text. It
 grows the window toward the work area when the window opens and when the content
 itself needs more height. Text that wraps further because the window became narrower
 or the scroll bar appeared scrolls instead, so a window the user made smaller keeps
@@ -1545,12 +1545,14 @@ shorten the output.
 
 The list refits row widgets after Qt updates its viewport width. Row layout changes,
 including status badges, update the minimum the content needs, and with it the
-dialog's minimum width. Both dialogs keep their buttons below a `ContentScroll`, as
-Security keeps Close. It scrolls the rows, the result summary and the Save as field
-only when the window is shorter than their minimum, because it asks the scroll area
-for the content's minimum height for its width rather than the preferred one, so the
-list gives up its spare height first. Count and Output columns grow to fit their
-actual displayed values, with matching header widths. Merge refreshes filename
+dialog's minimum width. Both dialogs keep their rows in a `ContentScroll`, as Security
+keeps its sections. The result summary, the encryption note, the line for errors and
+pending reads, the password and the Save as field stay below it beside the buttons, so
+nothing that explains or holds back the action can scroll out of view. The rows scroll
+only when the window is shorter than their minimum, because `ContentScroll` asks the
+scroll area for the content's minimum height for its width rather than the preferred
+one, so the list gives up its spare height first. Count and Output columns grow to fit
+their actual displayed values, with matching header widths. Merge refreshes filename
 elision when the labels resize, so shrinking the dialog or adding a scrollbar keeps
 the range and removal controls visible.
 

@@ -124,6 +124,25 @@ void settle()
     QCoreApplication::processEvents(QEventLoop::AllEvents, 1000);
 }
 
+// Whether all of `child` shows in `window`: isVisible() is also true for a widget
+// that a scroll area holds outside its viewport.
+bool inView(const QWidget &window, const QWidget &child)
+{
+    if (!child.isVisibleTo(&window))
+        return false;
+    QRect rect = child.geometry();
+    for (const QWidget *parent = child.parentWidget(); parent; parent = parent->parentWidget()) {
+        const auto *scroll = qobject_cast<const QAbstractScrollArea *>(parent->parentWidget());
+        if (((scroll && scroll->viewport() == parent) || parent == &window)
+            && !parent->rect().contains(rect))
+            return false;
+        if (parent == &window)
+            return true;
+        rect.translate(parent->pos());
+    }
+    return false;
+}
+
 // Every new compiled catalog automatically enters the same layout matrix.
 void addLanguageMatrix()
 {
@@ -1298,12 +1317,15 @@ void TstTranslationLayout::extract()
         QTest::keyClicks(output, QStringLiteral("x"));
         QTRY_COMPARE(error->text(), mervin::SaveCheck::checkingText());
         inspect(dialog, QStringLiteral("Extract checking the folder"));
+        QVERIFY(inView(dialog, *error));
     }
     QTRY_VERIFY(!dialog.findChild<mervin::SaveCheck *>()->pending());
     range->selectAll();
     QTest::keyClicks(range, QStringLiteral("999999"));
     QVERIFY(!error->text().isEmpty());
     inspect(dialog, QStringLiteral("Extract invalid range"));
+    QVERIFY(inView(dialog, *error));
+    QVERIFY(inView(dialog, *dialog.findChild<QPushButton *>(QStringLiteral("extractAccept"))));
     range->selectAll();
     QTest::keyClick(range, Qt::Key_Delete);
     QVERIFY(range->text().isEmpty());
@@ -1380,6 +1402,7 @@ void TstTranslationLayout::deletePages()
     QTest::keyClicks(field(0), QStringLiteral("999999"));
     QVERIFY(!error->text().isEmpty());
     inspect(dialog, QStringLiteral("Delete pages invalid range"));
+    QVERIFY(inView(dialog, *error));
     // Each row's ✕ removes it on the next event-loop turn, and the rows are rebuilt.
     for (int left = rows->count(); left > 0; --left) {
         auto *x = rows->itemWidget(rows->item(0))->findChild<QToolButton *>(
@@ -1506,6 +1529,7 @@ void TstTranslationLayout::merge()
         inspect(reading, QStringLiteral("Merge reading a long input file name"));
         const auto *reason = reading.findChild<QLabel *>(QStringLiteral("mergeError"));
         QVERIFY(reason);
+        QVERIFY(inView(reading, *reason));
         // Elision may shorten the name, but its identity and direction stay visible.
         QVERIFY(reason->text().contains(QChar(0x2068)));
         QVERIFY(reason->text().contains(QChar(0x2069)));
@@ -1554,6 +1578,9 @@ void TstTranslationLayout::merge()
             QVERIFY(output && remove);
             QCOMPARE(output->text(), growing.plan().outputText(index));
             for (QWidget *control : {static_cast<QWidget *>(output), static_cast<QWidget *>(remove)}) {
+                // At the smallest size the rows also scroll with the dialog's content.
+                growing.findChild<QScrollArea *>(QStringLiteral("mergeContent"))
+                    ->ensureWidgetVisible(control, 0, 0);
                 const QRect bounds(control->mapTo(rows->viewport(), QPoint()), control->size());
                 QVERIFY(rows->viewport()->rect().contains(bounds));
                 QVERIFY(control->visibleRegion().contains(control->rect()));
@@ -1609,8 +1636,10 @@ void TstTranslationLayout::merge()
         mixed.addPaths({plain_});
         QTRY_VERIFY(!mixed.reading());
         inspect(mixed, QStringLiteral("Merge encrypted and plain documents"));
+        // The warning shows beside Merge at every size, since Merge writes without asking.
         const auto *note = mixed.findChild<QLabel *>(QStringLiteral("mergeEncryptionNote"));
-        QVERIFY(note && note->isVisible());
+        QVERIFY(note && inView(mixed, *note));
+        QVERIFY(inView(mixed, *mixed.findChild<QPushButton *>(QStringLiteral("mergeAccept"))));
     }
     {
         // Combined measurements too large to save replace the write summary.
@@ -1667,6 +1696,7 @@ void TstTranslationLayout::merge()
         QTest::keyClicks(output, QStringLiteral("x"));
         QTRY_COMPARE(error->text(), mervin::SaveCheck::checkingText());
         inspect(dialog, QStringLiteral("Merge checking the folder"));
+        QVERIFY(inView(dialog, *error));
     }
     QTRY_VERIFY(!dialog.findChild<mervin::SaveCheck *>()->pending());
     auto *range = dialog.findChild<QLineEdit *>(QStringLiteral("mergeRowSpec"));
@@ -1674,6 +1704,7 @@ void TstTranslationLayout::merge()
     range->selectAll();
     QTest::keyClicks(range, QStringLiteral("999999"));
     inspect(dialog, QStringLiteral("Merge invalid range"));
+    QVERIFY(inView(dialog, *dialog.findChild<QLabel *>(QStringLiteral("mergeError"))));
     inspectMessage(dialog, QStringLiteral("Merge unreadable-file warning"), [&] {
         dialog.addPaths({encrypted_, profile_.filePath(QStringLiteral("missing-source.pdf"))});
         QVERIFY(QTest::qWaitFor([&dialog] { return !dialog.reading(); }, 5000));

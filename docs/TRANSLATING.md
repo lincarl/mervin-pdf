@@ -441,7 +441,9 @@ its minimum width from General's controls and the available screen width. Its
 pages scroll when the work area cannot hold their contents. Security, Extract,
 Delete and Merge put their controls above the footer in a `ContentScroll`
 (`src/dialogs/ContentScroll.h`), which scrolls them when the work area cannot hold
-them and grows the window toward the work area otherwise. Include scrollbar width
+them and grows the window toward the work area otherwise. Keep every message that
+explains, warns about or holds back the footer's action outside the scrolling part,
+beside the action, so it cannot scroll out of view. Include scrollbar width
 when sizing a navigation list or a page that can gain a scrollbar, so a shorter
 window does not hide a label or a dropdown arrow.
 

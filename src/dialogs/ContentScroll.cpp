@@ -15,7 +15,7 @@ namespace mervin {
 namespace {
 
 // The shortest view of the content a user can resize the window to, in lines of text.
-constexpr int kMinimumLines = 8;
+constexpr int kMinimumLines = 4;
 
 // QScrollArea keeps wrapping content at its preferred height for the width, so a
 // list would keep its preferred height and the content would scroll first. This

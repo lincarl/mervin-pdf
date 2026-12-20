@@ -215,10 +215,16 @@ MergeDialog::MergeDialog(const QString &initialPath, int initialPageCount,
     dup->setContext(Qt::WidgetWithChildrenShortcut);
     connect(dup, &QShortcut::activated, this, &MergeDialog::duplicateCurrent);
 
+    // The rows scroll when the work area is too short for them. The result, its
+    // warnings and the destination stay beside the buttons.
+    auto *scroll = new ContentScroll(content, this);
+    scroll->setObjectName(QStringLiteral("mergeContent"));
+    outer->addWidget(scroll, 1);
+
     // ── Summary, error, output ───────────────────────────────────────────────
     summary_ = new QLabel(this);
     summary_->setObjectName(QStringLiteral("mergeSummary"));
-    layout->addWidget(summary_);
+    outer->addWidget(summary_);
 
     //: Shown below the merge result when the files include an encrypted one, with
     //: an open password or only permission restrictions, and more than one file is
@@ -227,7 +233,7 @@ MergeDialog::MergeDialog(const QString &initialPath, int initialPageCount,
     encryptionNote_->setObjectName(QStringLiteral("mergeEncryptionNote"));
     encryptionNote_->setWordWrap(true);
     encryptionNote_->hide();
-    layout->addWidget(encryptionNote_);
+    outer->addWidget(encryptionNote_);
 
     error_ = new QLabel(this);
     error_->setObjectName(QStringLiteral("mergeError"));
@@ -238,7 +244,7 @@ MergeDialog::MergeDialog(const QString &initialPath, int initialPageCount,
     // Reserve the line even when empty so the buttons below never jump as the
     // user types a range in and out of validity.
     error_->setMinimumHeight(error_->fontMetrics().lineSpacing());
-    layout->addWidget(error_);
+    outer->addWidget(error_);
 
     auto *outRow = new QHBoxLayout;
     outRow->setContentsMargins(0, 0, 0, 0);
@@ -262,11 +268,7 @@ MergeDialog::MergeDialog(const QString &initialPath, int initialPageCount,
     auto *browse = new QPushButton(tr("Browse…"), this);
     connect(browse, &QPushButton::clicked, this, &MergeDialog::browseForOutput);
     outRow->addWidget(browse, 0);
-    layout->addLayout(outRow);
-    // The rows scroll when the work area is too short for them, keeping the buttons in view.
-    auto *scroll = new ContentScroll(content, this);
-    scroll->setObjectName(QStringLiteral("mergeContent"));
-    outer->addWidget(scroll, 1);
+    outer->addLayout(outRow);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
     //: Button: writes the merged PDF.

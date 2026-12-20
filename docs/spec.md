@@ -367,9 +367,10 @@ choosing where to save, and the matching check above applies only to passwords t
 chosen algorithm can store. AES-256 accepts any character.
 
 When the screen is too short for the Security, Extract Pages, Delete Pages or Merge
-PDFs window, as with a large font, the window fills the available height and its
-contents scroll above the buttons, which stay visible. As in Settings, scrolling over
-a closed dropdown there scrolls the window's contents without changing the choice.
+PDFs window, as with a large font, the window fills the available height and the
+upper part scrolls. The result, its warnings and errors, the destination and the
+buttons stay visible below it. As in Settings, scrolling over a closed dropdown there
+scrolls that part without changing the choice.
 
 Saving supports these workflows:
 
