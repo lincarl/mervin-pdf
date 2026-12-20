@@ -423,6 +423,7 @@ private slots:
     void firstSearchWaitsForThePrinterItShows();
     void printerWithDroppedDetailsIsPreparedAgain();
     void stepsThatWaitedRunWhenTheWaitEndsOtherwise();
+    void printPressedWhileTheSystemDialogueWaitsChangesNothing();
 
 private:
     QTemporaryDir files_;
@@ -3219,6 +3220,38 @@ void TstPrintDialog::stepsThatWaitedRunWhenTheWaitEndsOtherwise()
     toFile->setChecked(false);
     fake.answer(QStringLiteral("Home"));
     QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::A4);
+}
+
+// With Print to file selected, the system dialogue button waits for the selected printer's
+// QPrinter. Print pressed meanwhile does nothing, and the button goes on once it arrives.
+void TstPrintDialog::printPressedWhileTheSystemDialogueWaitsChangesNothing()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+    auto *print = dialog->findChild<QPushButton *>("printConfirm");
+    auto *system = dialog->findChild<QPushButton *>("printSystemDialog");
+    QVERIFY(printers && toFile && print && system);
+    dialog->show();
+    QVERIFY(toFile->isChecked());
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    QVERIFY(fake.requested.isEmpty());
+    system->click();
+    QCOMPARE(fake.requested, QStringList{"Home"});
+    QTRY_VERIFY(print->isEnabled());
+    print->click();
+    QVERIFY(dialog->isVisible());
+    fake.answer(QStringLiteral("Home"));
+    QCOMPARE(dialog->result(), int(QDialog::Accepted));
+    QVERIFY(dialog->useSystemDialog());
+    const auto chosen = dialog->takePrinter();
+    QVERIFY(chosen);
+    QCOMPARE(fake.on.value(chosen.get()), QStringLiteral("Home"));
 }
 
 QTEST_MAIN(TstPrintDialog)

@@ -1001,7 +1001,10 @@ PrintDialog::Use PrintDialog::useSelectedPrinter(QString *gone)
 
 void PrintDialog::useSystemDialogue()
 {
-    const bool resumed = std::exchange(resume_, Resume::None) == Resume::SystemDialogue;
+    // A press ignored while Print or this button waits must not take the other's turn.
+    const bool resumed = resume_ == Resume::SystemDialogue;
+    if (resumed)
+        resume_ = Resume::None;
     if (!resumed && (committing_ || waiting()))
         return;
     endOpening();
@@ -1171,6 +1174,12 @@ void PrintDialog::prepared(const QString &name, std::shared_ptr<Preparation> res
         if (opened) {
             openedWith_.reset();
             endOpening();
+        }
+        // Print or the system dialogue button waits for no other answer, so it ends.
+        if (resume_ != Resume::None
+            && !preparing_.contains(printerCombo_->currentData().toString())) {
+            resume_ = Resume::None;
+            finishCommitting(false);
         }
         return;
     }
@@ -1843,7 +1852,9 @@ void PrintDialog::updateNavigation()
 
 void PrintDialog::accept()
 {
-    const bool resumed = std::exchange(resume_, Resume::None) == Resume::Print;
+    const bool resumed = resume_ == Resume::Print;
+    if (resumed)
+        resume_ = Resume::None;
     if (!resumed && (!ignorePrintUntil_.hasExpired() || committing_ || waiting()))
         return;
     // Pressing Print is the user's choice, which a later search must not redo.
