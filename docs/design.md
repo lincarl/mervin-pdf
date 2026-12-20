@@ -2038,9 +2038,15 @@ follows a moved tab. A window in the tray, a closed tab or a stopped job refuses
 request. While the request is open, the tab shows no wait notice, as the job waits for
 the user rather than the printer, and the time without progress after which the notice
 appears counts again from the answer. When the server refuses an answer, CUPS asks again and the dialog says so.
+After Cancel, CUPS's further requests in the same job are refused without asking.
 Afterwards the worker reads CUPS's status of the last request on its thread, after
-clearing any earlier one, and a job the server refused, including after Cancel in the
-dialog, ends with "The print server did not accept the print job." The password is kept
+clearing any earlier one (`printing::submissionFrom()`). A job the server refused before
+it took anything, with a client error (IPP status 0x0400 to 0x04ff) or one of CUPS's own
+authentication statuses (from 0x1000), and a job whose password request got no answer, as
+after Cancel, end with "The print server did not accept the print job." Any other
+failure, such as a server error or an answer CUPS could not read, after which the server
+may have taken the job, ends with "Could not finish the print job." and, for a printer,
+the warning that pages sent may already have printed. The password is kept
 only until CUPS has sent it, and is never logged. As worker threads are reused, also by
 printer searches, the thread then closes its CUPS connection, which holds the credentials
 sent, and forgets a changed user name. The queue check before the job still refuses

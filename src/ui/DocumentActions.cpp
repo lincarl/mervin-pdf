@@ -2610,7 +2610,7 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         }
         // Qt's CUPS engine sends the job from here, where CUPS would ask on the terminal
         // for a password the print server wants, and reports no refusal.
-        const bool accepted = mervin::printing::answeringPasswords(
+        const auto submission = mervin::printing::answeringPasswords(
             [page, printerName](const mervin::printing::PasswordRequest &asked) {
                 return askPrintPassword(page, printerName, asked);
             },
@@ -2618,8 +2618,12 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
                 printPages(*printer, lifetime, pages, request->rotation, settings, printerName,
                            !request->prepared, *result);
             });
-        if (!accepted && result->failure == PrintResult::Failure::None)
-            result->failure = PrintResult::Failure::Refused;
+        // A failure other than a refusal may come after the server took the job, so it
+        // keeps the warning that submitted pages may have printed.
+        using mervin::printing::Submission;
+        if (submission != Submission::Accepted && result->failure == PrintResult::Failure::None)
+            result->failure = submission == Submission::Refused ? PrintResult::Failure::Refused
+                                                                : PrintResult::Failure::End;
         // QPrinter can keep the PDF engine's file open until destruction on Windows.
         printer.reset();
         mervin::printing::testing::checkpoint({mervin::printing::testing::Phase::PrinterClosed,

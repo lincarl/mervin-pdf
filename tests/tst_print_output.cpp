@@ -534,6 +534,8 @@ private slots:
     void refusedPrintServerPasswordEndsTheJob();
     void openPasswordRequestShowsNoWaitNotice();
     void cancelledPasswordRequestIsNotAskedAgain();
+    void printServerFailuresAfterTheJob_data();
+    void printServerFailuresAfterTheJob();
     void measuredPreparationRunsInBackground();
     void stoppedMeasuredPreparationRemovesItsFiles();
     void editorCommitCanDeletePrintOwner();
@@ -2186,6 +2188,54 @@ void TstPrintOutput::cancelledPasswordRequestIsNotAskedAgain()
     auto *tab = window.findChild<TabPage *>();
     QVERIFY(tab);
     QTRY_VERIFY_WITH_TIMEOUT(!tab->isBusy(), 10000);
+}
+
+void TstPrintOutput::printServerFailuresAfterTheJob_data()
+{
+    QTest::addColumn<int>("status");
+    QTest::addColumn<QStringList>("messages");
+    const QStringList refused{"The print server did not accept the print job."};
+    QTest::newRow("accepted") << 0x0000 << QStringList();
+    QTest::newRow("forbidden") << 0x0401 << refused;
+    QTest::newRow("not authorized") << 0x0403 << refused;
+    QTest::newRow("authentication canceled") << 0x1000 << refused;
+    // CUPS gives its internal error also when it could not read the server's answer.
+    QTest::newRow("internal error") << 0x0500 << QStringList{"Could not finish the print job."};
+    QTest::newRow("service unavailable") << 0x0502
+                                         << QStringList{"Could not finish the print job."};
+}
+
+// After the job, the print server's status tells a refusal, before the server took the
+// job, from another failure, after which it may have taken it.
+void TstPrintOutput::printServerFailuresAfterTheJob()
+{
+    QFETCH(int, status);
+    QFETCH(QStringList, messages);
+    RenderEngine engine;
+    MainWindow window(&engine, nullptr);
+    QVERIFY(mervin::testing::openAndWait(window, sourcePath_));
+    const QString output = files_.filePath("status-%1.pdf").arg(status);
+    std::atomic<bool> finished{false};
+    printing::testing::setHook([&](const printing::testing::Event &event,
+                                  const printing::testing::PrinterCall &call) {
+        const bool ok = !call || call();
+        if (event.phase == printing::testing::Phase::FinishJob) {
+            printing::testing::setLastStatus(status);
+            finished = true;
+        }
+        return ok;
+    });
+    const auto clearHook = qScopeGuard([] { printing::testing::setHook({}); });
+    PrintInteraction dialogs(window, output);
+    QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
+    QTRY_VERIFY_WITH_TIMEOUT(finished, 10000);
+    auto *tab = window.findChild<TabPage *>();
+    QVERIFY(tab);
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isBusy(), 10000);
+    if (!messages.isEmpty())
+        QTRY_COMPARE_WITH_TIMEOUT(dialogs.messages, messages, 10000);
+    QCOMPARE(dialogs.messages, messages);
+    QCOMPARE(QFileInfo::exists(output), messages.isEmpty());
 }
 
 // Checks measured preparation returns while held and produces a real flattened preview.

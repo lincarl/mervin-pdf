@@ -34,14 +34,25 @@ struct Credentials
 // Blocks until the request is answered. None refuses it.
 using PasswordAnswer = std::function<std::optional<Credentials>(const PasswordRequest &)>;
 
+// How the print server took the last request of some work.
+enum class Submission {
+    Accepted,
+    Refused, // refused before it took anything, also when a password request got no answer
+    Failed,  // any other failure, after which the server may have taken it
+};
+
+// The submission an IPP status of the last request means, or none for no status read.
+// A password request that got no answer refuses it.
+Submission submissionFrom(std::optional<int> ippStatus, bool passwordDeclined);
+
 // Runs work on the calling thread with the print server's password requests passed to
-// `answer` on that thread, and returns whether the server accepted the last request work
-// made, as Qt's CUPS engine does not say. After a request that got no answer, every
-// further one is refused without asking. Each password stays in memory only until CUPS
-// has sent it, and the thread forgets the user name and the connection that carries them
-// afterwards, as later work on that thread, such as a printer search, must not use them.
-// Elsewhere than Linux it only runs work and returns true.
-bool answeringPasswords(const PasswordAnswer &answer, const std::function<void()> &work);
+// `answer` on that thread, and returns how the server took the last request work made, as
+// Qt's CUPS engine does not say. After a request that got no answer, every further one is
+// refused without asking. Each password stays in memory only until CUPS has sent it, and
+// the thread forgets the user name and the connection that carries them afterwards, as
+// later work on that thread, such as a printer search, must not use them. Elsewhere than
+// Linux it only runs work and returns Accepted.
+Submission answeringPasswords(const PasswordAnswer &answer, const std::function<void()> &work);
 
 // The printers and the default printer, with their names, descriptions and default as Qt
 // gives them and, on Linux, which ones the print server discovered on the network without a
@@ -80,6 +91,8 @@ namespace testing {
 std::optional<Credentials> requestPassword(const QString &user);
 // From work inside answeringPasswords(), makes the server refuse the last request.
 void refuseLastRequest();
+// From work inside answeringPasswords(), gives the last request this IPP status.
+void setLastStatus(int ippStatus);
 } // namespace testing
 
 } // namespace mervin::printing

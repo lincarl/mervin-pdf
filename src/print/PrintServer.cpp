@@ -41,6 +41,7 @@ struct Answering
     bool userChanged = false;
     bool declined = false; // a request got no answer, so later ones get none either
     bool refused = false; // by a test
+    std::optional<int> status; // set by a test
 
     void forgetPassword()
     {
@@ -146,7 +147,23 @@ void Answering::setUser(const QByteArray &user)
 #endif
 }
 
-bool answeringPasswords(const PasswordAnswer &answer, const std::function<void()> &work)
+Submission submissionFrom(std::optional<int> ippStatus, bool passwordDeclined)
+{
+    if (passwordDeclined)
+        return Submission::Refused;
+    if (!ippStatus || *ippStatus <= 0x00ff) // the successful statuses
+        return Submission::Accepted;
+    // The client errors, such as bad-request, forbidden, not-authenticated and
+    // not-authorized, and CUPS's own authentication-canceled, PKI and upgrade-required,
+    // come before the server takes the request. Server errors and CUPS's internal error,
+    // which it also gives when it could not read an answer, may come after.
+    if ((*ippStatus >= 0x0400 && *ippStatus <= 0x04ff)
+        || (*ippStatus >= 0x1000 && *ippStatus <= 0x10ff))
+        return Submission::Refused;
+    return Submission::Failed;
+}
+
+Submission answeringPasswords(const PasswordAnswer &answer, const std::function<void()> &work)
 {
     Answering state{answer};
     Answering *const outer = std::exchange(answering, &state);
@@ -179,11 +196,17 @@ bool answeringPasswords(const PasswordAnswer &answer, const std::function<void()
     });
     work();
     if (state.refused)
-        return false;
-    return !lastError || !setError || lastError() <= 0x00ff;
+        return Submission::Refused;
+    std::optional<int> status = state.status;
+    // Without clearing an earlier error, the last one may not be this work's.
+    if (!status && lastError && setError)
+        status = lastError();
+    return submissionFrom(status, state.declined);
 #else
     work();
-    return !state.refused;
+    if (state.refused)
+        return Submission::Refused;
+    return submissionFrom(state.status, state.declined);
 #endif
 }
 
@@ -201,6 +224,12 @@ void refuseLastRequest()
 {
     Q_ASSERT(answering);
     answering->refused = true;
+}
+
+void setLastStatus(int ippStatus)
+{
+    Q_ASSERT(answering);
+    answering->status = ippStatus;
 }
 
 } // namespace testing
