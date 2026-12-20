@@ -3031,6 +3031,11 @@ Open your system&apos;s Settings → Default Applications (or right-click a PDF 
         <translation>打印服务器要求提供用户名和密码才能在 %1 上打印。</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>连接未加密，网络上的其他人可能读取密码。</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>用户名(&amp;U)：</translation>

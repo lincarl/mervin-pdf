@@ -3046,6 +3046,11 @@ Open de instellingen van uw systeem → Standaardtoepassingen (of klik met de re
         <translation>De printserver vraagt om een gebruikersnaam en wachtwoord om af te drukken op %1.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>De verbinding is niet versleuteld, dus anderen op het netwerk kunnen het wachtwoord lezen.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;Gebruikersnaam:</translation>

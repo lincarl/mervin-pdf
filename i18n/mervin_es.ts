@@ -3046,6 +3046,11 @@ Abra la Configuración de su sistema → Aplicaciones predeterminadas (o haga cl
         <translation>El servidor de impresión pide un nombre de usuario y una contraseña para imprimir en %1.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>La conexión no está cifrada, así que otros en la red podrían leer la contraseña.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>Nombre de &amp;usuario:</translation>

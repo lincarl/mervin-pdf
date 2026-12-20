@@ -3046,6 +3046,11 @@ Avage oma süsteemi Seaded → Vaikerakendused (või paremklõpsake PDF-i → Av
         <translation>Prindiserver küsib printeriga %1 printimiseks kasutajanime ja parooli.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>Ühendus pole krüptitud, nii et teised võrgus olijad võivad parooli lugeda.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;Kasutajanimi:</translation>

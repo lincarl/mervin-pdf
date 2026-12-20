@@ -3031,6 +3031,11 @@ Sisteminizin Ayarlar → Varsayılan Uygulamalar&apos;ı açın (veya bir PDF&ap
         <translation>Yazdırma sunucusu, %1 yazıcısında yazdırmak için kullanıcı adı ve şifre istiyor.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>Bağlantı şifrelenmemiş, bu nedenle ağdaki başkaları şifreyi okuyabilir.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;Kullanıcı adı:</translation>

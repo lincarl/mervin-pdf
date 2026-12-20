@@ -3076,6 +3076,11 @@ Odprite sistemske nastavitve → Privzete aplikacije (ali z desno miškino tipko
         <translation>Tiskalni strežnik zahteva uporabniško ime in geslo za tiskanje na %1.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>Povezava ni šifrirana, zato bi lahko drugi v omrežju prebrali geslo.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;Uporabniško ime:</translation>

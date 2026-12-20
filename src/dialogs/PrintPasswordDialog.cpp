@@ -41,6 +41,17 @@ PrintPasswordDialog::PrintPasswordDialog(const QString &printer,
     text->setTextFormat(Qt::PlainText);
     text->setMinimumWidth(kTextWidth);
     layout->addWidget(text);
+    if (request.insecure) {
+        //: Shown below the request when the password would go to the print server on
+        //: another computer without encryption, so someone on the network could read it.
+        //: The user can still give it.
+        auto *insecure = new QLabel(
+            tr("The connection is not encrypted, so others on the network could read the password."),
+            this);
+        insecure->setObjectName(QStringLiteral("printPasswordInsecure"));
+        insecure->setWordWrap(true);
+        layout->addWidget(insecure);
+    }
     auto *form = new QFormLayout;
     user_ = new QLineEdit(request.user, this);
     user_->setObjectName(QStringLiteral("printPasswordUser"));

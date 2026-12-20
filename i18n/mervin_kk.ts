@@ -3046,6 +3046,11 @@ Open your system&apos;s Settings → Default Applications (or right-click a PDF 
         <translation>Басып шығару сервері %1 принтерінде басып шығару үшін пайдаланушы аты мен құпия сөзді сұрайды.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>Байланыс шифрланбаған, сондықтан желідегі басқалар құпия сөзді оқи алады.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;Пайдаланушы аты:</translation>

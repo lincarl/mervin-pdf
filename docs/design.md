@@ -2033,7 +2033,10 @@ failure, so the job would be lost while the app reported nothing. The job theref
 inside `printing::answeringPasswords()`, which sets a callback on its thread that posts
 the request to the tab's current window and waits for the answer. That window asks in a
 window-modal "Password required" dialog with the user name CUPS would send, which the user
-can change, and the password. It asks once the window's queued tab changes are done, and
+can change, and the password. When CUPS would send the password unencrypted to a print
+server on another computer, neither over an encrypted connection nor over the local socket
+or loopback address, the dialog warns that others on the network could read it; the user
+can still give it. It asks once the window's queued tab changes are done, and
 follows a moved tab. A window in the tray, a closed tab or a stopped job refuses the
 request. While the request is open, the tab shows no wait notice, as the job waits for
 the user rather than the printer, and the time without progress after which the notice

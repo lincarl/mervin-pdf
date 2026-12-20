@@ -3061,6 +3061,11 @@ Otevřete Nastavení systému → Výchozí aplikace (nebo klepněte pravým tla
         <translation>Tiskový server vyžaduje uživatelské jméno a heslo pro tisk na %1.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>Připojení není šifrované, takže ostatní v síti by mohli heslo přečíst.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;Uživatelské jméno:</translation>

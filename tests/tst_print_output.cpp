@@ -536,6 +536,7 @@ private slots:
     void cancelledPasswordRequestIsNotAskedAgain();
     void printServerFailuresAfterTheJob_data();
     void printServerFailuresAfterTheJob();
+    void unencryptedPasswordRequestSaysSo();
     void measuredPreparationRunsInBackground();
     void stoppedMeasuredPreparationRemovesItsFiles();
     void editorCommitCanDeletePrintOwner();
@@ -2236,6 +2237,41 @@ void TstPrintOutput::printServerFailuresAfterTheJob()
         QTRY_COMPARE_WITH_TIMEOUT(dialogs.messages, messages, 10000);
     QCOMPARE(dialogs.messages, messages);
     QCOMPARE(QFileInfo::exists(output), messages.isEmpty());
+}
+
+// A request whose password would go unencrypted over the network says so in its dialog,
+// and one that stays on this computer says nothing of it.
+void TstPrintOutput::unencryptedPasswordRequestSaysSo()
+{
+    RenderEngine engine;
+    MainWindow window(&engine, nullptr);
+    QVERIFY(mervin::testing::openAndWait(window, sourcePath_));
+    std::atomic<bool> asked{false};
+    printing::testing::setHook([&](const printing::testing::Event &event,
+                                  const printing::testing::PrinterCall &call) {
+        if (event.phase == printing::testing::Phase::FinishJob) {
+            printing::testing::requestPassword(QStringLiteral("print-user"), false);
+            printing::testing::requestPassword(QStringLiteral("print-user"), true);
+            asked = true;
+        }
+        return !call || call();
+    });
+    const auto clearHook = qScopeGuard([] { printing::testing::setHook({}); });
+    QList<bool> warned;
+    QTimer answering;
+    QObject::connect(&answering, &QTimer::timeout, &window, [&] {
+        auto *dialog = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        warned.append(dialog->findChild<QLabel *>("printPasswordInsecure") != nullptr);
+        dialog->findChild<QLineEdit *>("printPasswordField")->setText(QStringLiteral("x"));
+        dialog->accept();
+    });
+    answering.start(10);
+    PrintInteraction dialogs(window, files_.filePath("unencrypted-password.pdf"));
+    QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
+    QTRY_VERIFY_WITH_TIMEOUT(asked, 10000);
+    QCOMPARE(warned, (QList<bool>{false, true}));
 }
 
 // Checks measured preparation returns while held and produces a real flattened preview.

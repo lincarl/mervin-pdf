@@ -3046,6 +3046,11 @@ Obriu la configuració del vostre sistema → Aplicacions predeterminades (o feu
         <translation>El servidor d&apos;impressió demana un nom d&apos;usuari i una contrasenya per imprimir a %1.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>La connexió no està xifrada, de manera que altres usuaris de la xarxa podrien llegir la contrasenya.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>Nom d&apos;&amp;usuari:</translation>

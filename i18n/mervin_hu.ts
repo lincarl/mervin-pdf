@@ -3031,6 +3031,11 @@ Nyissa meg a rendszer Beállítások → Alapértelmezett alkalmazások menüpon
         <translation>A nyomtatószerver felhasználónevet és jelszót kér a(z) %1 nyomtatón való nyomtatáshoz.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>A kapcsolat nem titkosított, így a hálózaton mások elolvashatják a jelszót.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;Felhasználónév:</translation>

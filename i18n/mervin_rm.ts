@@ -3046,6 +3046,11 @@ Avra ils Parameters → Applicaziuns predefinidas dal sistem (u clicca cun la ta
         <translation>Il server da stampa dumonda in num d&apos;utilisader ed in pled-clav per stampar sin %1.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>La colliaziun n&apos;è betg codada, perquai pudessan auters en la rait leger il pled-clav.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;Num d&apos;utilisader:</translation>

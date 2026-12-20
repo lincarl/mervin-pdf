@@ -3046,6 +3046,11 @@ Abra as Definições → Aplicações predefinidas do seu sistema (ou clique com
         <translation>O servidor de impressão pede um nome de utilizador e uma palavra-passe para imprimir em %1.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>A ligação não está encriptada, pelo que outras pessoas na rede poderiam ler a palavra-passe.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>Nome de &amp;utilizador:</translation>

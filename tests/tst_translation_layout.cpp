@@ -1734,6 +1734,10 @@ void TstTranslationLayout::printPassword()
     mervin::PrintPasswordDialog again(printer, {QStringLiteral("engineering-office"), true});
     QVERIFY(again.findChild<QLabel *>(QStringLiteral("printPasswordRefused")));
     inspect(again, QStringLiteral("Print server password refused"));
+    // Both notes at once, the password going unencrypted over the network.
+    mervin::PrintPasswordDialog insecure(printer, {QStringLiteral("engineering-office"), true, true});
+    QVERIFY(insecure.findChild<QLabel *>(QStringLiteral("printPasswordInsecure")));
+    inspect(insecure, QStringLiteral("Print server password over an unencrypted connection"));
     QMessageBox refused(QMessageBox::Warning, MainWindow::tr("Print"),
                         MainWindow::tr("The print server did not accept the print job."),
                         QMessageBox::Ok);

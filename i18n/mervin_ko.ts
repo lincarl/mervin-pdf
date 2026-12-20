@@ -3031,6 +3031,11 @@ Open your system&apos;s Settings → Default Applications (or right-click a PDF 
         <translation>인쇄 서버에서 %1에 인쇄하려면 사용자 이름과 비밀번호가 필요합니다.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>연결이 암호화되지 않아 네트워크의 다른 사람이 비밀번호를 읽을 수 있습니다.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;사용자 이름:</translation>

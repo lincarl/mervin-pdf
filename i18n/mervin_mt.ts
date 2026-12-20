@@ -3076,6 +3076,11 @@ Iftaħ is-Settings tas-sistema tiegħek → Applikazzjonijiet Default (jew ikkli
         <translation>Is-server tal-istampar qed jitlob isem tal-utent u password biex jistampa fuq %1.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>Il-konnessjoni mhix ikkriptata, għalhekk oħrajn fuq in-netwerk jistgħu jaqraw il-password.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;Isem tal-utent:</translation>

@@ -3061,6 +3061,11 @@ Otvorite sistemska Podešavanja → Podrazumijevane aplikacije (ili desni klik n
         <translation>Server za štampanje traži korisničko ime i lozinku za štampanje na %1.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>Veza nije šifrovana, pa bi drugi na mreži mogli da pročitaju lozinku.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;Korisničko ime:</translation>

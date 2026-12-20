@@ -3031,6 +3031,11 @@ Open your system&apos;s Settings → Default Applications (or right-click a PDF 
         <translation>เซิร์ฟเวอร์การพิมพ์ขอชื่อผู้ใช้และรหัสผ่านเพื่อพิมพ์ไปยัง %1</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>การเชื่อมต่อไม่ได้เข้ารหัส ผู้อื่นในเครือข่ายจึงอาจอ่านรหัสผ่านได้</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;ชื่อผู้ใช้:</translation>

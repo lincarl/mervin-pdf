@@ -51,12 +51,13 @@ struct Answering
 
     // Null refuses the request. Once one request got no answer, as after Cancel, the rest
     // of the work refuses every further one without asking again.
-    const char *ask(const QString &user, std::optional<Credentials> *given = nullptr)
+    const char *ask(const QString &user, bool insecure,
+                    std::optional<Credentials> *given = nullptr)
     {
         forgetPassword();
         if (declined)
             return nullptr;
-        std::optional<Credentials> credentials = answer({user, answered});
+        std::optional<Credentials> credentials = answer({user, answered, insecure});
         if (given && credentials)
             *given = credentials;
         if (!credentials) {
@@ -95,14 +96,34 @@ UserName userName()
     return name;
 }
 
+// Whether CUPS would send a password over `http` unencrypted to another computer. A
+// connection over the local socket or the loopback address stays on this one. Unknown,
+// and so not reported, without these functions.
+bool insecure(void *http)
+{
+    using IsEncrypted = int (*)(void *http);
+    using GetAddress = const void *(*)(void *http);
+    using IsLocal = int (*)(const void *address);
+    static const auto isEncrypted = reinterpret_cast<IsEncrypted>(cupsSymbol("httpIsEncrypted"));
+    static const auto getAddress = reinterpret_cast<GetAddress>(cupsSymbol("httpGetAddress"));
+    static const auto isLocal = reinterpret_cast<IsLocal>(cupsSymbol("httpAddrLocalhost"));
+    if (!http || !isEncrypted || !getAddress || !isLocal)
+        return false;
+    if (isEncrypted(http))
+        return false;
+    const void *address = getAddress(http);
+    return address && !isLocal(address);
+}
+
 // Sets the callback of the innermost answeringPasswords() on this thread, or else CUPS's
 // own, its default on these threads, which null restores.
 void restoreCallback()
 {
     if (answering && userName()) {
-        setCallback()([](const char *, void *, const char *, const char *, void *userData)
+        setCallback()([](const char *, void *http, const char *, const char *, void *userData)
                           -> const char * {
-            return static_cast<Answering *>(userData)->ask(QString::fromLocal8Bit(userName()()));
+            return static_cast<Answering *>(userData)->ask(QString::fromLocal8Bit(userName()()),
+                                                           insecure(http));
         }, answering);
     } else {
         setCallback()(nullptr, nullptr);
@@ -212,11 +233,11 @@ Submission answeringPasswords(const PasswordAnswer &answer, const std::function<
 
 namespace testing {
 
-std::optional<Credentials> requestPassword(const QString &user)
+std::optional<Credentials> requestPassword(const QString &user, bool insecure)
 {
     Q_ASSERT(answering);
     std::optional<Credentials> given;
-    answering->ask(user, &given);
+    answering->ask(user, insecure, &given);
     return given;
 }
 

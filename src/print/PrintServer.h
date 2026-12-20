@@ -23,6 +23,8 @@ struct PasswordRequest
 {
     QString user; // the name CUPS sends unless the answer gives another
     bool again = false; // the server did not accept an earlier answer of this job
+    // The password would go unencrypted to the print server on another computer.
+    bool insecure = false;
 };
 
 struct Credentials
@@ -88,7 +90,7 @@ QueueState queueState(const QString &printerName);
 namespace testing {
 // From work inside answeringPasswords(), passes a request for `user` to its answer, as
 // CUPS would, and returns the answer.
-std::optional<Credentials> requestPassword(const QString &user);
+std::optional<Credentials> requestPassword(const QString &user, bool insecure = false);
 // From work inside answeringPasswords(), makes the server refuse the last request.
 void refuseLastRequest();
 // From work inside answeringPasswords(), gives the last request this IPP status.

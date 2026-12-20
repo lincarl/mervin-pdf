@@ -3046,6 +3046,11 @@ Ouvrez les paramètres de votre système → Applications par défaut (ou clique
         <translation>Le serveur d&apos;impression demande un nom d&apos;utilisateur et un mot de passe pour imprimer sur %1.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>La connexion n&apos;est pas chiffrée&#xa0;: d&apos;autres personnes sur le réseau pourraient lire le mot de passe.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>Nom d&apos;&amp;utilisateur&#xa0;:</translation>

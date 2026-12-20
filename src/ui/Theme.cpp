@@ -811,7 +811,7 @@ QString Theme::buildStyleSheet(const QPalette &pal, const QString &accentHex, co
     // or Extract button, so the reason has to read as a blocker, not as a hint.
     // Security's refusal of an owner password that repeats the open password is a blocker too.
     add(QStringLiteral("QLabel#mergeError, QLabel#extractError, QLabel#securityError, "
-        "QLabel#printPasswordRefused { color:%1; }")
+        "QLabel#printPasswordRefused, QLabel#printPasswordInsecure { color:%1; }")
             .arg(css(t.inkDanger)));
     add(QStringLiteral("QToolButton#rowListX { padding:0; }"));
 

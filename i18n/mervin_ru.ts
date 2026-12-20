@@ -3061,6 +3061,11 @@ Open your system&apos;s Settings → Default Applications (or right-click a PDF 
         <translation>Сервер печати запрашивает имя пользователя и пароль для печати на %1.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>Соединение не зашифровано, поэтому другие в сети могут прочитать пароль.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;Имя пользователя:</translation>

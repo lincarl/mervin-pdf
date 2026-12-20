@@ -3031,6 +3031,11 @@ Buka Pengaturan sistem Anda → Aplikasi Default (atau klik kanan PDF → Buka D
         <translation>Server cetak meminta nama pengguna dan kata sandi untuk mencetak ke %1.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>Koneksi tidak dienkripsi, sehingga orang lain di jaringan dapat membaca kata sandi.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;Nama pengguna:</translation>

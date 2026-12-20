@@ -3061,6 +3061,11 @@ Deschideți Setările sistemului dvs. → Aplicații implicite (sau faceți clic
         <translation>Serverul de imprimare cere un nume de utilizator și o parolă pentru a imprima la %1.</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>Conexiunea nu este criptată, așa că alții din rețea ar putea citi parola.</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;Nume de utilizator:</translation>

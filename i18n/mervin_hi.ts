@@ -3046,6 +3046,11 @@ Open your system&apos;s Settings → Default Applications (or right-click a PDF 
         <translation>प्रिंट सर्वर %1 पर प्रिंट करने के लिए उपयोगकर्ता नाम और पासवर्ड माँग रहा है।</translation>
     </message>
     <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>कनेक्शन एन्क्रिप्टेड नहीं है, इसलिए नेटवर्क पर दूसरे लोग पासवर्ड पढ़ सकते हैं।</translation>
+    </message>
+    <message>
         <source>&amp;User name:</source>
         <extracomment>The account name the print server knows the user by.</extracomment>
         <translation>&amp;उपयोगकर्ता नाम:</translation>
