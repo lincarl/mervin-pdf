@@ -50,7 +50,6 @@ FirstRunDialog::FirstRunDialog(bool offerDefaultApp, QWidget *parent)
     form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
     combo_ = new LanguageCombo(this);
     combo_->setObjectName(QStringLiteral("uiLanguage"));
-    combo_->setMinimumWidth(250);
     combo_->setLanguage(i18n::current());
     languageLabel_ = new QLabel(this);
     languageLabel_->setBuddy(combo_);

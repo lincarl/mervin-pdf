@@ -4,6 +4,8 @@
 #include "ui/TabPage.h"
 #include "ui/WindowPlacement.h"
 #include "dialogs/PrintDialog.h"
+#include "dialogs/SettingsDialog.h"
+#include "ui/LanguageCombo.h"
 #include "ui/Theme.h"
 #include "render/RenderEngine.h"
 
@@ -152,6 +154,27 @@ private slots:
         QVERIFY(window->isVisible() && !window->isMinimized());
         QCOMPARE(window->currentTabPath(), path);
         QCOMPARE(window->frameGeometry(), placed);
+    }
+
+    void settingsLanguageFitsAfterMovingToSmallerScreen()
+    {
+        SettingsDialog dialog(mervin::Settings{});
+        auto *picker = dialog.findChild<mervin::LanguageCombo *>();
+        QVERIFY(picker);
+        picker->setFont(QFont(QStringLiteral("Noto Sans"), 28));
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        dialog.resize(dialog.minimumSize());
+        QCoreApplication::processEvents();
+        QScreen *screen = QGuiApplication::screens().at(1);
+        const QRect area = screen->availableGeometry();
+        dialog.move(area.right() - dialog.width() - 10, area.bottom() - dialog.height() - 10);
+        QTRY_COMPARE(dialog.screen(), screen);
+        QVERIFY(area.contains(dialog.frameGeometry()));
+        const int before = dialog.width();
+        picker->setLanguage(QStringLiteral("pt_PT"));
+        QTRY_VERIFY(dialog.width() > before);
+        QTRY_VERIFY(area.contains(dialog.frameGeometry()));
     }
 
     // The real print settings can scroll while every footer action stays visible.

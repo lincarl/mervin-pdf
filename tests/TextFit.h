@@ -206,6 +206,8 @@ inline void combo(QStringList &errors, const QComboBox &combo)
     const QRect area = combo.style()->subControlRect(
         QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, &combo);
     for (int row = 0; row < combo.count(); ++row) {
+        if (combo.inherits("mervin::LanguageCombo") && row != combo.currentIndex())
+            continue;
         const QString text = combo.itemText(row);
         if (text.isEmpty())
             continue;

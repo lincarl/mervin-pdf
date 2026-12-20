@@ -542,6 +542,7 @@ void TstTranslationLayout::catalogGlyphs()
 void TstTranslationLayout::languagePicker()
 {
     mervin::LanguageCombo combo;
+    combo.setLanguage(i18n::current());
     inspect(combo, QStringLiteral("Closed language picker"));
     combo.showPopup();
     QTest::qWait(1);
@@ -2134,6 +2135,31 @@ void TstTranslationLayout::settings()
             }
         }
         if (page == SettingsDialog::Page::General) {
+            auto *picker = dialog.findChild<mervin::LanguageCombo *>();
+            auto *stack = dialog.findChild<QStackedWidget *>();
+            auto *scroll = stack ? qobject_cast<QScrollArea *>(stack->currentWidget()) : nullptr;
+            QVERIFY(picker && scroll);
+            for (const auto &code : {QStringLiteral("pt_PT"), QStringLiteral("ar")}) {
+                picker->setLanguage(code);
+                QCOMPARE(picker->language(), code);
+                inspect(dialog, QStringLiteral("Settings selected language %1").arg(code));
+                const int outsidePage = dialog.width() - scroll->viewport()->width();
+                const int availableWidth = dialog.screen()->availableGeometry().width() - 40;
+                if (scroll->widget()->minimumSizeHint().width() + outsidePage <= availableWidth) {
+                    QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+                } else {
+                    // The picker itself can be wider than the viewport at large fonts.
+                    const QRect field = picker->rect();
+                    for (const QPoint corner : {field.topLeft(), field.bottomRight()}) {
+                        const QPoint target = picker->mapTo(scroll->widget(), corner);
+                        scroll->ensureVisible(target.x(), target.y());
+                        settle();
+                        const QPoint visible = picker->mapTo(scroll->viewport(), corner);
+                        QVERIFY(scroll->viewport()->rect().contains(visible));
+                    }
+                }
+            }
+            picker->setLanguage(values.uiLanguage);
             auto *search = dialog.findChild<QComboBox *>(QStringLiteral("recentSearchScope"));
             QVERIFY(search);
             const int previous = search->currentIndex();

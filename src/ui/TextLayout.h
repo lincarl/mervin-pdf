@@ -11,8 +11,17 @@
 
 namespace mervin {
 
-// A text-only combo must retain space for its longest choice when a form shrinks
-// it. Call after populating the choices so the current style supplies the inset.
+inline int comboTextInset(const QComboBox &combo)
+{
+    QStyleOptionComboBox option;
+    option.initFrom(&combo);
+    option.editable = combo.isEditable();
+    option.frame = combo.hasFrame();
+    const QRect content = combo.style()->subControlRect(
+        QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, &combo);
+    return combo.width() - content.width();
+}
+
 inline void fitComboText(QComboBox &combo)
 {
     combo.ensurePolished();
@@ -20,13 +29,7 @@ inline void fitComboText(QComboBox &combo)
     for (int row = 0; row < combo.count(); ++row)
         textWidth = qMax(textWidth, combo.fontMetrics().size(Qt::TextSingleLine,
                                                            combo.itemText(row)).width());
-    QStyleOptionComboBox option;
-    option.initFrom(&combo);
-    option.editable = combo.isEditable();
-    option.frame = combo.hasFrame();
-    const QRect content = combo.style()->subControlRect(
-        QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, &combo);
-    combo.setMinimumWidth(qMax(combo.minimumWidth(), textWidth + combo.width() - content.width()));
+    combo.setMinimumWidth(qMax(combo.minimumWidth(), textWidth + comboTextInset(combo)));
 }
 
 // QLineEdit's size hint measures a sample value rather than its placeholder.

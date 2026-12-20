@@ -2,7 +2,9 @@
 
 #include "i18n/UiLanguage.h"
 #include "ui/Icons.h"
+#include "ui/TextLayout.h"
 
+#include <QAbstractListModel>
 #include <QAction>
 #include <QApplication>
 #include <QCoreApplication>
@@ -14,7 +16,9 @@
 #include <QListView>
 #include <QScreen>
 #include <QSortFilterProxyModel>
-#include <QStandardItemModel>
+#include <QStyle>
+#include <QStyledItemDelegate>
+#include <QStyleOptionComboBox>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -25,6 +29,7 @@ namespace {
 
 constexpr int kCodeRole = Qt::UserRole;
 constexpr int kSearchRole = Qt::UserRole + 1;
+constexpr int kMinimumWidth = 313;
 constexpr int kMaxVisibleRows = 8;
 constexpr int kPopupGap = 4; // between the combo and the popup
 
@@ -41,20 +46,58 @@ QString folded(const QString &text)
     return out.toCaseFolded();
 }
 
+class LanguageModel final : public QAbstractListModel
+{
+public:
+    using QAbstractListModel::QAbstractListModel;
+
+    int rowCount(const QModelIndex &parent) const override
+    {
+        return parent.isValid() ? 0 : int(codes_.size());
+    }
+
+    QVariant data(const QModelIndex &index, int role) const override
+    {
+        if (!index.isValid())
+            return {};
+        const QString &code = codes_.at(index.row());
+        switch (role) {
+        case Qt::DisplayRole:
+            return i18n::displayName(code);
+        case kCodeRole:
+            return code;
+        case kSearchRole:
+            return folded(i18n::searchText(code));
+        default:
+            return {};
+        }
+    }
+
+private:
+    const QStringList codes_ = i18n::availableLanguages();
+};
+
+// QComboBox keeps a second, never displayed view for keyboard navigation.
+// Font changes and accessibility queries can force it to lay out all its rows.
+class HiddenViewDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override
+    {
+        return QSize(1, 1);
+    }
+};
+
 } // namespace
 
 LanguageCombo::LanguageCombo(QWidget *parent)
     : QComboBox(parent)
-    , model_(new QStandardItemModel(this))
     , proxy_(new QSortFilterProxyModel(this))
 {
-    for (const QString &code : i18n::availableLanguages()) {
-        auto *item = new QStandardItem(i18n::displayName(code));
-        item->setData(code, kCodeRole);
-        model_->appendRow(item);
-    }
-    setModel(model_);
-    proxy_->setSourceModel(model_);
+    setItemDelegate(new HiddenViewDelegate(this));
+    setModel(new LanguageModel(this));
     proxy_->setFilterRole(kSearchRole);
 
     // A translucent top-level holding a styled card (QFrame#languagePopup in
@@ -92,6 +135,7 @@ LanguageCombo::LanguageCombo(QWidget *parent)
             list_->setCurrentIndex(proxy_->index(0, 0));
     });
     connect(list_, &QListView::clicked, this, &LanguageCombo::pick);
+    connect(this, &QComboBox::currentIndexChanged, this, &QWidget::updateGeometry);
     connect(this, &QComboBox::activated, this,
             [this](int row) { emit languagePicked(itemData(row, kCodeRole).toString()); });
     search_->installEventFilter(this);
@@ -112,34 +156,30 @@ void LanguageCombo::setLanguage(const QString &code)
     setCurrentIndex(row >= 0 ? row : 0);
 }
 
-QSize LanguageCombo::fitLabelHeight(QSize hint) const
-{
-    const QFontMetrics metrics(font());
-    int textHeight = metrics.height();
-    for (int row = 0; row < count(); ++row)
-        textHeight = std::max(textHeight, metrics.size(Qt::TextSingleLine, itemText(row)).height());
-    // QComboBox sizes the closed field from the primary font. Preserve its
-    // style padding while allowing taller fallback fonts in every choice.
-    hint.rheight() += textHeight - metrics.height();
-    return hint;
-}
-
 QSize LanguageCombo::sizeHint() const
 {
-    return fitLabelHeight(QComboBox::sizeHint());
+    QStyleOptionComboBox option;
+    initStyleOption(&option);
+    const QSize text = fontMetrics().size(Qt::TextSingleLine, option.currentText);
+    const QSize hint = style()->sizeFromContents(QStyle::CT_ComboBox, &option,
+                                                 text + QSize(0, 2), this);
+    const int minimum = std::max(kMinimumWidth, text.width() + comboTextInset(*this));
+    return hint.expandedTo(QSize(minimum, 0));
 }
 
 QSize LanguageCombo::minimumSizeHint() const
 {
-    return fitLabelHeight(QComboBox::minimumSizeHint());
+    return sizeHint();
 }
 
 void LanguageCombo::showPopup()
 {
     if (!isEnabled() || count() == 0)
         return;
+    // A style change can lay out every row even while the list is hidden.
+    proxy_->setSourceModel(model());
     search_->clear();
-    list_->setCurrentIndex(proxy_->mapFromSource(model_->index(currentIndex(), 0)));
+    list_->setCurrentIndex(proxy_->mapFromSource(model()->index(currentIndex(), 0)));
     popup_->show(); // first, so the list's row height includes the stylesheet padding
     fitPopup();
     placePopup();
@@ -221,11 +261,8 @@ void LanguageCombo::retranslate()
     search_->setAccessibleName(tr("Search languages"));
     //: Accessible name of the list of UI languages below the search field.
     list_->setAccessibleName(tr("Languages"));
-    // The search also matches the name in the UI language, which just changed.
-    for (int row = 0; row < model_->rowCount(); ++row) {
-        QStandardItem *item = model_->item(row);
-        item->setData(folded(i18n::searchText(item->data(kCodeRole).toString())), kSearchRole);
-    }
+    if (!search_->text().isEmpty())
+        proxy_->invalidate();
 }
 
 void LanguageCombo::tintSearchIcon()
@@ -239,9 +276,6 @@ void LanguageCombo::tintSearchIcon()
 void LanguageCombo::fitPopup()
 {
     list_->ensurePolished();
-    // Lay the rows out again with the stylesheet's item padding. Reparenting an
-    // ancestor (Settings moves each page into a scroll area) makes the list lay
-    // out at once, before it is polished, and those rows stay without padding.
     list_->doItemsLayout();
     // Size for the tallest writing system's fallback font.
     int rowHeight = 0;
@@ -249,17 +283,17 @@ void LanguageCombo::fitPopup()
         rowHeight = std::max(rowHeight, list_->sizeHintForRow(row));
     if (rowHeight <= 0)
         rowHeight = list_->fontMetrics().height() + 12;
-    const int rows = std::clamp(model_->rowCount(), 1, kMaxVisibleRows);
+    const int rows = std::clamp(count(), 1, kMaxVisibleRows);
     list_->setFixedHeight(rows * rowHeight + 2 * list_->frameWidth());
 
     int textWidth = 0;
-    for (int row = 0; row < model_->rowCount(); ++row)
-        textWidth = std::max(textWidth, list_->fontMetrics().horizontalAdvance(
-                                            model_->item(row)->text()));
+    for (int row = 0; row < count(); ++row)
+        textWidth = std::max(textWidth, list_->fontMetrics().horizontalAdvance(itemText(row)));
     const int chrome = 6 * 2 + 8 * 2 + 4; // card margins, item padding, slack
-    const int scrollBar = model_->rowCount() > kMaxVisibleRows
+    const int scrollBar = count() > kMaxVisibleRows
         ? style()->pixelMetric(QStyle::PM_ScrollBarExtent) : 0;
-    popup_->setFixedWidth(std::max(width(), textWidth + chrome + scrollBar));
+    popup_->setFixedWidth(std::max({width(), QComboBox::sizeHint().width(),
+                                    textWidth + chrome + scrollBar}));
     popup_->adjustSize();
 }
 
