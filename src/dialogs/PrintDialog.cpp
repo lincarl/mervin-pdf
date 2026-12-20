@@ -1072,11 +1072,15 @@ bool PrintDialog::waiting() const
 }
 
 // Runs `step` now, or once the selected printer's QPrinter has arrived, after the steps
-// that already wait.
+// that already wait. When nothing waits any more, as after a choice of Print to file or of
+// a printer whose QPrinter is there, the steps that waited run first.
 void PrintDialog::whenReady(std::function<void()> step)
 {
     if (!waiting()) {
+        const auto waited = std::exchange(whenReady_, nullptr);
         updateWaiting();
+        if (waited)
+            waited();
         step();
         return;
     }

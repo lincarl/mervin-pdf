@@ -422,6 +422,7 @@ private slots:
     void restoredPrinterWaitsForItsPaper();
     void firstSearchWaitsForThePrinterItShows();
     void printerWithDroppedDetailsIsPreparedAgain();
+    void stepsThatWaitedRunWhenTheWaitEndsOtherwise();
 
 private:
     QTemporaryDir files_;
@@ -3192,6 +3193,32 @@ void TstPrintDialog::printerWithDroppedDetailsIsPreparedAgain()
     choose("Home");
     QCOMPARE(fake.requested, (QStringList{"Home", "Home"}));
     QVERIFY(!print->isEnabled());
+}
+
+// Restored choices name Home, whose paper waits for its QPrinter. Print to file, chosen
+// meanwhile, ends the wait, so the saved paper applies then, before the paper the user
+// picks next. A later answer for Home changes nothing of this, as on a dialog that
+// applies every step at once.
+void TstPrintDialog::stepsThatWaitedRunWhenTheWaitEndsOtherwise()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *paper = dialog->findChild<QComboBox *>("printPaperSize");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+    QVERIFY(paper && toFile);
+    dialog->restorePreferences(savedForHome(*dialog));
+    dialog->show();
+    QCOMPARE(fake.requested, QStringList{"Home"});
+    toFile->setChecked(true);
+    QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::Letter);
+    paper->setCurrentIndex(paper->findData(QVariant::fromValue(QPageSize(QPageSize::A4))));
+    toFile->setChecked(false);
+    fake.answer(QStringLiteral("Home"));
+    QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::A4);
 }
 
 QTEST_MAIN(TstPrintDialog)
