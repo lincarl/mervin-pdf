@@ -533,6 +533,7 @@ private slots:
     void printEndFailureIsReported();
     void refusedPrintServerPasswordEndsTheJob();
     void openPasswordRequestShowsNoWaitNotice();
+    void cancelledPasswordRequestIsNotAskedAgain();
     void measuredPreparationRunsInBackground();
     void stoppedMeasuredPreparationRemovesItsFiles();
     void editorCommitCanDeletePrintOwner();
@@ -2145,6 +2146,46 @@ void TstPrintOutput::openPasswordRequestShowsNoWaitNotice()
                               QStringList{"The print server did not accept the print job."}, 10000);
     QVERIFY(busyWhileAsked);
     QVERIFY(barHiddenWhileAsked);
+}
+
+// After Cancel in the password dialog, a further request of the same job is refused
+// without showing the dialog again.
+void TstPrintOutput::cancelledPasswordRequestIsNotAskedAgain()
+{
+    RenderEngine engine;
+    MainWindow window(&engine, nullptr);
+    QVERIFY(mervin::testing::openAndWait(window, sourcePath_));
+    std::atomic<bool> asked{false};
+    std::atomic<bool> secondAnswered{true};
+    printing::testing::setHook([&](const printing::testing::Event &event,
+                                  const printing::testing::PrinterCall &call) {
+        if (event.phase == printing::testing::Phase::FinishJob) {
+            printing::testing::requestPassword(QStringLiteral("print-user"));
+            secondAnswered = printing::testing::requestPassword(QStringLiteral("print-user"))
+                                 .has_value();
+            asked = true;
+        }
+        return !call || call();
+    });
+    const auto clearHook = qScopeGuard([] { printing::testing::setHook({}); });
+    int shown = 0;
+    QTimer answering;
+    QObject::connect(&answering, &QTimer::timeout, &window, [&] {
+        if (auto *dialog = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget())) {
+            ++shown;
+            dialog->reject();
+        }
+    });
+    answering.start(10);
+    PrintInteraction dialogs(window, files_.filePath("cancelled-password.pdf"));
+    QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
+    // A second dialog would hold the job until the timer cancelled it too.
+    QTRY_VERIFY_WITH_TIMEOUT(asked, 10000);
+    QCOMPARE(shown, 1);
+    QVERIFY(!secondAnswered);
+    auto *tab = window.findChild<TabPage *>();
+    QVERIFY(tab);
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isBusy(), 10000);
 }
 
 // Checks measured preparation returns while held and produces a real flattened preview.

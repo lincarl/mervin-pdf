@@ -39,6 +39,7 @@ struct Answering
     QByteArray password; // the last one given, which CUPS reads after the callback returns
     bool answered = false;
     bool userChanged = false;
+    bool declined = false; // a request got no answer, so later ones get none either
     bool refused = false; // by a test
 
     void forgetPassword()
@@ -47,15 +48,20 @@ struct Answering
         password.clear();
     }
 
-    // Null refuses the request.
+    // Null refuses the request. Once one request got no answer, as after Cancel, the rest
+    // of the work refuses every further one without asking again.
     const char *ask(const QString &user, std::optional<Credentials> *given = nullptr)
     {
         forgetPassword();
+        if (declined)
+            return nullptr;
         std::optional<Credentials> credentials = answer({user, answered});
         if (given && credentials)
             *given = credentials;
-        if (!credentials)
+        if (!credentials) {
+            declined = true;
             return nullptr;
+        }
         answered = true;
         if (credentials->user != user) {
             setUser(credentials->user.toLocal8Bit());

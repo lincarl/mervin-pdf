@@ -36,7 +36,8 @@ using PasswordAnswer = std::function<std::optional<Credentials>(const PasswordRe
 
 // Runs work on the calling thread with the print server's password requests passed to
 // `answer` on that thread, and returns whether the server accepted the last request work
-// made, as Qt's CUPS engine does not say. Each password stays in memory only until CUPS
+// made, as Qt's CUPS engine does not say. After a request that got no answer, every
+// further one is refused without asking. Each password stays in memory only until CUPS
 // has sent it, and the thread forgets the user name and the connection that carries them
 // afterwards, as later work on that thread, such as a printer search, must not use them.
 // Elsewhere than Linux it only runs work and returns true.
