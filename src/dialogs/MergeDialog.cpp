@@ -2,6 +2,7 @@
 #include "security/QpdfWorker.h"
 #include "ui/TextLayout.h"
 
+#include "dialogs/ContentScroll.h"
 #include "dialogs/LayoutMinimum.h"
 #include "dialogs/RowList.h"
 #include "io/SaveCheck.h"
@@ -108,7 +109,10 @@ MergeDialog::MergeDialog(const QString &initialPath, int initialPageCount,
     setWindowTitle(tr("Merge PDFs"));
     resize(760, 520);
 
-    auto *layout = new QVBoxLayout(this);
+    auto *outer = new QVBoxLayout(this);
+    auto *content = new QWidget(this);
+    auto *layout = new QVBoxLayout(content);
+    layout->setContentsMargins(0, 0, 0, 0);
 
     auto *hint = new QLabel(tr("Files are merged top to bottom, in the order shown."), this);
     hint->setObjectName(QStringLiteral("mergeHint"));
@@ -211,10 +215,16 @@ MergeDialog::MergeDialog(const QString &initialPath, int initialPageCount,
     dup->setContext(Qt::WidgetWithChildrenShortcut);
     connect(dup, &QShortcut::activated, this, &MergeDialog::duplicateCurrent);
 
+    // The rows scroll when the work area is too short for them. The result, its
+    // warnings and the destination stay beside the buttons.
+    auto *scroll = new ContentScroll(content, 4, this);
+    scroll->setObjectName(QStringLiteral("mergeContent"));
+    outer->addWidget(scroll, 1);
+
     // ── Summary, error, output ───────────────────────────────────────────────
     summary_ = new QLabel(this);
     summary_->setObjectName(QStringLiteral("mergeSummary"));
-    layout->addWidget(summary_);
+    outer->addWidget(summary_);
 
     //: Shown below the merge result when the files include an encrypted one, with
     //: an open password or only permission restrictions, and more than one file is
@@ -223,7 +233,7 @@ MergeDialog::MergeDialog(const QString &initialPath, int initialPageCount,
     encryptionNote_->setObjectName(QStringLiteral("mergeEncryptionNote"));
     encryptionNote_->setWordWrap(true);
     encryptionNote_->hide();
-    layout->addWidget(encryptionNote_);
+    outer->addWidget(encryptionNote_);
 
     error_ = new QLabel(this);
     error_->setObjectName(QStringLiteral("mergeError"));
@@ -234,7 +244,7 @@ MergeDialog::MergeDialog(const QString &initialPath, int initialPageCount,
     // Reserve the line even when empty so the buttons below never jump as the
     // user types a range in and out of validity.
     error_->setMinimumHeight(error_->fontMetrics().lineSpacing());
-    layout->addWidget(error_);
+    outer->addWidget(error_);
 
     auto *outRow = new QHBoxLayout;
     outRow->setContentsMargins(0, 0, 0, 0);
@@ -258,7 +268,7 @@ MergeDialog::MergeDialog(const QString &initialPath, int initialPageCount,
     auto *browse = new QPushButton(tr("Browse…"), this);
     connect(browse, &QPushButton::clicked, this, &MergeDialog::browseForOutput);
     outRow->addWidget(browse, 0);
-    layout->addLayout(outRow);
+    outer->addLayout(outRow);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
     //: Button: writes the merged PDF.
@@ -267,7 +277,7 @@ MergeDialog::MergeDialog(const QString &initialPath, int initialPageCount,
     mergeBtn_->setDefault(true);
     connect(buttons, &QDialogButtonBox::accepted, this, &MergeDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &MergeDialog::reject);
-    layout->addWidget(buttons);
+    outer->addWidget(buttons);
 
     saveCheck_ = new SaveCheck(this);
     connect(saveCheck_, &SaveCheck::slow, this, &MergeDialog::showProblem);

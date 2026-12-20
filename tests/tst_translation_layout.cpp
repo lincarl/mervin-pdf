@@ -5,6 +5,7 @@
 #include "config/Settings.h"
 #include "io/AppFiles.h"
 #include "dialogs/CalibrationDialog.h"
+#include "dialogs/ContentScroll.h"
 #include "dialogs/ExportMeasureDialog.h"
 #include "dialogs/ExtractDialog.h"
 #include "dialogs/FirstRunDialog.h"
@@ -42,6 +43,7 @@
 #include "ui/WaitBar.h"
 #include "update/Updater.h"
 
+#include <QAbstractSpinBox>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -96,6 +98,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QToolTip>
+#include <QWheelEvent>
 #include <QXmlStreamReader>
 
 #include <algorithm>
@@ -122,6 +125,25 @@ QStringList layoutLanguages()
 void settle()
 {
     QCoreApplication::processEvents(QEventLoop::AllEvents, 1000);
+}
+
+// Whether all of `child` shows in `window`: isVisible() is also true for a widget
+// that a scroll area holds outside its viewport.
+bool inView(const QWidget &window, const QWidget &child)
+{
+    if (!child.isVisibleTo(&window))
+        return false;
+    QRect rect = child.geometry();
+    for (const QWidget *parent = child.parentWidget(); parent; parent = parent->parentWidget()) {
+        const auto *scroll = qobject_cast<const QAbstractScrollArea *>(parent->parentWidget());
+        if (((scroll && scroll->viewport() == parent) || parent == &window)
+            && !parent->rect().contains(rect))
+            return false;
+        if (parent == &window)
+            return true;
+        rect.translate(parent->pos());
+    }
+    return false;
 }
 
 // Every new compiled catalog automatically enters the same layout matrix.
@@ -1050,6 +1072,50 @@ void TstTranslationLayout::inspect(QWidget &widget, const QString &state, QWidge
                          qPrintable(state + QStringLiteral(" footer action is clipped")));
             }
         }
+    } else if (widget.isWindow()) {
+        // Without a desktop there is no frame to check, but the window itself must fit.
+        const QSize area = widget.screen()->availableGeometry().size();
+        QTRY_VERIFY2(area.expandedTo(widget.size()) == area,
+                     qPrintable(state + QStringLiteral(" window is larger than the work area (%1x%2)")
+                         .arg(widget.width()).arg(widget.height())));
+    }
+    // Scrolling must reach every control and text in a dialog's scrolling content,
+    // also at its smallest size. Rows of a list or strip scroll with that instead.
+    for (QScrollArea *scroll : widget.findChildren<QScrollArea *>()) {
+        if (!dynamic_cast<mervin::ContentScroll *>(scroll) || !scroll->isVisibleTo(&widget))
+            continue;
+        QWidget *content = scroll->widget();
+        for (QWidget *control : content->findChildren<QWidget *>()) {
+            if (!control->isVisibleTo(&widget)
+                || !(qobject_cast<QAbstractButton *>(control) || qobject_cast<QComboBox *>(control)
+                     || qobject_cast<QAbstractSpinBox *>(control) || qobject_cast<QLineEdit *>(control)
+                     || qobject_cast<QLabel *>(control)))
+                continue;
+            bool inList = false;
+            for (QWidget *parent = control->parentWidget(); parent != content;
+                 parent = parent->parentWidget())
+                inList = inList || qobject_cast<QAbstractScrollArea *>(parent);
+            if (inList || qobject_cast<QAbstractSpinBox *>(control->parentWidget()))
+                continue;
+            // Text taller than the view is read in parts; a control must fit whole.
+            const QString name = state + QStringLiteral(" cannot scroll to ")
+                + QLatin1String(control->metaObject()->className()) + QLatin1Char(' ')
+                + control->objectName();
+            const int top = control->mapTo(content, QPoint()).y();
+            if (qobject_cast<QLabel *>(control) && control->height() > scroll->viewport()->height()) {
+                const int x = control->mapTo(scroll->viewport(), QPoint()).x();
+                QVERIFY2(x >= 0 && x + control->width() <= scroll->viewport()->width()
+                             && scroll->verticalScrollBar()->maximum()
+                                    >= top + control->height() - scroll->viewport()->height(),
+                         qPrintable(name));
+                continue;
+            }
+            scroll->verticalScrollBar()->setValue(top);
+            QVERIFY2(scroll->viewport()->rect().contains(
+                         QRect(control->mapTo(scroll->viewport(), QPoint()), control->size())),
+                     qPrintable(name));
+        }
+        scroll->verticalScrollBar()->setValue(0);
     }
     // These lists only scroll vertically. Text fitting inside a row is not enough
     // if stale item-widget geometry puts whole columns outside the viewport.
@@ -1292,12 +1358,15 @@ void TstTranslationLayout::extract()
         QTest::keyClicks(output, QStringLiteral("x"));
         QTRY_COMPARE(error->text(), mervin::SaveCheck::checkingText());
         inspect(dialog, QStringLiteral("Extract checking the folder"));
+        QVERIFY(inView(dialog, *error));
     }
     QTRY_VERIFY(!dialog.findChild<mervin::SaveCheck *>()->pending());
     range->selectAll();
     QTest::keyClicks(range, QStringLiteral("999999"));
     QVERIFY(!error->text().isEmpty());
     inspect(dialog, QStringLiteral("Extract invalid range"));
+    QVERIFY(inView(dialog, *error));
+    QVERIFY(inView(dialog, *dialog.findChild<QPushButton *>(QStringLiteral("extractAccept"))));
     range->selectAll();
     QTest::keyClick(range, Qt::Key_Delete);
     QVERIFY(range->text().isEmpty());
@@ -1374,6 +1443,7 @@ void TstTranslationLayout::deletePages()
     QTest::keyClicks(field(0), QStringLiteral("999999"));
     QVERIFY(!error->text().isEmpty());
     inspect(dialog, QStringLiteral("Delete pages invalid range"));
+    QVERIFY(inView(dialog, *error));
     // Each row's ✕ removes it on the next event-loop turn, and the rows are rebuilt.
     for (int left = rows->count(); left > 0; --left) {
         auto *x = rows->itemWidget(rows->item(0))->findChild<QToolButton *>(
@@ -1500,6 +1570,7 @@ void TstTranslationLayout::merge()
         inspect(reading, QStringLiteral("Merge reading a long input file name"));
         const auto *reason = reading.findChild<QLabel *>(QStringLiteral("mergeError"));
         QVERIFY(reason);
+        QVERIFY(inView(reading, *reason));
         // Elision may shorten the name, but its identity and direction stay visible.
         QVERIFY(reason->text().contains(QChar(0x2068)));
         QVERIFY(reason->text().contains(QChar(0x2069)));
@@ -1548,6 +1619,9 @@ void TstTranslationLayout::merge()
             QVERIFY(output && remove);
             QCOMPARE(output->text(), growing.plan().outputText(index));
             for (QWidget *control : {static_cast<QWidget *>(output), static_cast<QWidget *>(remove)}) {
+                // At the smallest size the rows also scroll with the dialog's content.
+                growing.findChild<QScrollArea *>(QStringLiteral("mergeContent"))
+                    ->ensureWidgetVisible(control, 0, 0);
                 const QRect bounds(control->mapTo(rows->viewport(), QPoint()), control->size());
                 QVERIFY(rows->viewport()->rect().contains(bounds));
                 QVERIFY(control->visibleRegion().contains(control->rect()));
@@ -1603,8 +1677,10 @@ void TstTranslationLayout::merge()
         mixed.addPaths({plain_});
         QTRY_VERIFY(!mixed.reading());
         inspect(mixed, QStringLiteral("Merge encrypted and plain documents"));
+        // The warning shows beside Merge at every size, since Merge writes without asking.
         const auto *note = mixed.findChild<QLabel *>(QStringLiteral("mergeEncryptionNote"));
-        QVERIFY(note && note->isVisible());
+        QVERIFY(note && inView(mixed, *note));
+        QVERIFY(inView(mixed, *mixed.findChild<QPushButton *>(QStringLiteral("mergeAccept"))));
     }
     {
         // Combined measurements too large to save replace the write summary.
@@ -1661,6 +1737,7 @@ void TstTranslationLayout::merge()
         QTest::keyClicks(output, QStringLiteral("x"));
         QTRY_COMPARE(error->text(), mervin::SaveCheck::checkingText());
         inspect(dialog, QStringLiteral("Merge checking the folder"));
+        QVERIFY(inView(dialog, *error));
     }
     QTRY_VERIFY(!dialog.findChild<mervin::SaveCheck *>()->pending());
     auto *range = dialog.findChild<QLineEdit *>(QStringLiteral("mergeRowSpec"));
@@ -1668,6 +1745,7 @@ void TstTranslationLayout::merge()
     range->selectAll();
     QTest::keyClicks(range, QStringLiteral("999999"));
     inspect(dialog, QStringLiteral("Merge invalid range"));
+    QVERIFY(inView(dialog, *dialog.findChild<QLabel *>(QStringLiteral("mergeError"))));
     inspectMessage(dialog, QStringLiteral("Merge unreadable-file warning"), [&] {
         dialog.addPaths({encrypted_, profile_.filePath(QStringLiteral("missing-source.pdf"))});
         QVERIFY(QTest::qWaitFor([&dialog] { return !dialog.reading(); }, 5000));
@@ -1997,6 +2075,44 @@ void TstTranslationLayout::security()
         inspect(sharedStart, QStringLiteral("Security refused owner password with the same first %1")
                                  .arg(shared.algorithm == 0 ? QStringLiteral("127 bytes")
                                                             : QStringLiteral("32 characters")));
+    }
+
+    {
+        // A password AES-128 cannot store is refused on its own field, which comes
+        // into view with the reason although the sections were scrolled to Encrypt
+        // below them.
+        mervin::SecurityDialog unencodable(plain_, mervin::QpdfService::Info{});
+        inspect(unencodable, QStringLiteral("Security before an unencodable open password"));
+        auto *sections = unencodable.findChild<QScrollArea *>(QStringLiteral("securitySections"));
+        auto *open = unencodable.findChild<QLineEdit *>(QStringLiteral("securityUserPassword"));
+        QVERIFY(sections && open);
+        open->setText(QStringLiteral("\u6587\u4ef6"));
+        unencodable.findChild<QComboBox *>(QStringLiteral("securityAlgorithm"))->setCurrentIndex(1);
+        sections->verticalScrollBar()->setValue(sections->verticalScrollBar()->maximum());
+        guard.start(50);
+        unencodable.findChild<QPushButton *>(QStringLiteral("securityEncrypt"))->click();
+        guard.stop();
+        QCOMPARE(unencodable.focusWidget(), open);
+        QTRY_VERIFY(inView(unencodable, *open));
+        auto *reason = unencodable.findChild<QLabel *>(QStringLiteral("securityError"));
+        QVERIFY(reason && inView(unencodable, *reason));
+    }
+
+    {
+        // The wheel picks another algorithm while the sections fit, but not while they
+        // scroll. Qt passes only real wheel events on to the scroll area.
+        mervin::SecurityDialog wheel(plain_, mervin::QpdfService::Info{});
+        inspect(wheel, QStringLiteral("Security wheel over the algorithm"));
+        auto *sections = wheel.findChild<QScrollArea *>(QStringLiteral("securitySections"));
+        auto *algorithm = wheel.findChild<QComboBox *>(QStringLiteral("securityAlgorithm"));
+        QVERIFY(sections && algorithm);
+        const bool scrolls = sections->verticalScrollBar()->maximum() > 0;
+        sections->verticalScrollBar()->setValue(0);
+        QWheelEvent turn(QPointF(algorithm->rect().center()),
+                         QPointF(algorithm->mapToGlobal(algorithm->rect().center())), QPoint(),
+                         QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(algorithm, &turn);
+        QCOMPARE(algorithm->currentIndex(), scrolls ? 0 : 1);
     }
 
     mervin::SecurityDialog::Request choices;

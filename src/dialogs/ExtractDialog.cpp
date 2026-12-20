@@ -1,5 +1,6 @@
 #include "dialogs/ExtractDialog.h"
 
+#include "dialogs/ContentScroll.h"
 #include "dialogs/ExtractStrip.h"
 #include "dialogs/LayoutMinimum.h"
 #include "dialogs/RowList.h"
@@ -92,9 +93,13 @@ ExtractDialog::ExtractDialog(const Source &source, QWidget *parent,
     saveCheck_ = new SaveCheck(this);
     connect(saveCheck_, &SaveCheck::slow, this, &ExtractDialog::showProblem);
 
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(12, 12, 12, 12);
-    layout->setSpacing(0); // the gaps between rows are set one by one below
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(12, 12, 12, 12);
+    outer->setSpacing(0); // the gaps between rows are set one by one below
+    auto *content = new QWidget(this);
+    auto *layout = new QVBoxLayout(content);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
 
     // ── Rows + button column (Merge's arrangement, without its hint lines) ───
     // Pages to delete have no order, so Delete has no grips, moves or Output column.
@@ -178,7 +183,12 @@ ExtractDialog::ExtractDialog(const Source &source, QWidget *parent,
     connect(strip_, &ExtractStrip::currentCellChanged, this, &ExtractDialog::updateActions);
     connect(strip_, &ExtractStrip::rowPicked, this, [this](int row) { list_->setCurrentRow(row); });
     layout->addWidget(strip_);
-    layout->addSpacing(6);
+    // The rows and the strip scroll when the work area is too short for them. The
+    // result, its problems and the destination stay beside the buttons.
+    auto *scroll = new ContentScroll(content, 4, this);
+    scroll->setObjectName(QStringLiteral("extractContent"));
+    outer->addWidget(scroll, 1);
+    outer->addSpacing(6);
 
     // Strip actions: the context menu, and their keys while the strip has focus.
     const auto stripAction = [this](const QString &text) {
@@ -227,8 +237,8 @@ ExtractDialog::ExtractDialog(const Source &source, QWidget *parent,
     // Summaries can include an unsaved-changes warning in a long translation.
     summary_->setWordWrap(true);
     summary_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    layout->addWidget(summary_);
-    layout->addSpacing(2);
+    outer->addWidget(summary_);
+    outer->addSpacing(2);
     error_ = new QLabel(this);
     error_->setObjectName(QStringLiteral("extractError"));
     // A long reason, such as a translated "Row 2: Page 40 is out of range (1-31).",
@@ -238,8 +248,8 @@ ExtractDialog::ExtractDialog(const Source &source, QWidget *parent,
     // Reserved even when empty, so nothing below moves as the rows go in and out
     // of validity.
     error_->setMinimumHeight(error_->fontMetrics().lineSpacing());
-    layout->addWidget(error_);
-    layout->addSpacing(8);
+    outer->addWidget(error_);
+    outer->addSpacing(8);
 
     // ── Password (only for an encrypted file, so the layout never shifts) ────
     QLabel *passwordLabel = nullptr;
@@ -262,8 +272,8 @@ ExtractDialog::ExtractDialog(const Source &source, QWidget *parent,
         pwRow->addWidget(passwordLabel);
         pwRow->addWidget(passwordEdit_);
         pwRow->addStretch(1);
-        layout->addLayout(pwRow);
-        layout->addSpacing(8);
+        outer->addLayout(pwRow);
+        outer->addSpacing(8);
     }
 
     // ── Save as ──────────────────────────────────────────────────────────────
@@ -288,8 +298,8 @@ ExtractDialog::ExtractDialog(const Source &source, QWidget *parent,
     saveRow->addWidget(saveLabel);
     saveRow->addWidget(output_, 1);
     saveRow->addWidget(browse);
-    layout->addLayout(saveRow);
-    layout->addSpacing(10);
+    outer->addLayout(saveRow);
+    outer->addSpacing(10);
     // The field labels share the wider one's width, so the fields line up.
     if (passwordLabel) {
         const int w = qMax(passwordLabel->sizeHint().width(), saveLabel->sizeHint().width());
@@ -318,7 +328,7 @@ ExtractDialog::ExtractDialog(const Source &source, QWidget *parent,
     connect(buttons, &QDialogButtonBox::accepted, this, &ExtractDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &ExtractDialog::reject);
     buttonRow->addWidget(buttons);
-    layout->addLayout(buttonRow);
+    outer->addLayout(buttonRow);
 
     // One row, selected, so typing replaces it and Enter extracts it: the page Save
     // Page As was opened for, or every page, first to last. Delete starts on the

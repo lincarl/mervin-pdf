@@ -15,6 +15,8 @@ class QFormLayout;
 
 namespace mervin {
 
+class ContentScroll;
+
 // Shows previously read security information and returns a request to write a
 // separate copy. The dialog never reads or writes the document itself.
 class SecurityDialog : public QDialog
@@ -63,6 +65,7 @@ private:
     QString path_;
     std::optional<Request> request_;
 
+    ContentScroll *sections_ = nullptr;
     QLabel *infoLabel_ = nullptr;
     QFormLayout *encryptForm_ = nullptr;
     QLabel *error_ = nullptr;

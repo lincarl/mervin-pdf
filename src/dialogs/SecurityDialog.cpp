@@ -1,5 +1,6 @@
 #include "dialogs/SecurityDialog.h"
 
+#include "dialogs/ContentScroll.h"
 #include "dialogs/LayoutMinimum.h"
 #include "ui/TextLayout.h"
 
@@ -17,6 +18,7 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -30,6 +32,61 @@ namespace {
 // plus the line edit's own 2px margin, on each side).
 constexpr int kFieldPadding = 24;
 
+// Inside a scroll area, QFormLayout can lay out a wrapped field for a wider width
+// than it has and cut lines off. This label reports the height it needs at its
+// current width instead, which the form keeps.
+class FieldNote final : public QLabel
+{
+public:
+    explicit FieldNote(QWidget *parent) : QLabel(parent) { setWordWrap(true); }
+
+    bool hasHeightForWidth() const override { return false; }
+    QSize sizeHint() const override { return {QLabel::sizeHint().width(), heightForWidth(width())}; }
+    QSize minimumSizeHint() const override
+    {
+        return {QLabel::minimumSizeHint().width(), heightForWidth(width())};
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QLabel::resizeEvent(event);
+        if (event->size().width() != event->oldSize().width())
+            updateGeometry();
+    }
+};
+
+// Asks for the width of its longest line, as an unwrapped label does, but wraps on a
+// screen narrower than that. QLabel would ask for about 80 characters and wrap the
+// summary on any screen.
+class SummaryLabel final : public QLabel
+{
+public:
+    explicit SummaryLabel(QWidget *parent) : QLabel(parent) { setWordWrap(true); }
+
+    QSize sizeHint() const override
+    {
+        if (measuredText_ != text() || measuredFont_ != font()) {
+            QLabel unwrapped;
+            unwrapped.setFont(font());
+            unwrapped.setContentsMargins(contentsMargins());
+            unwrapped.setMargin(margin());
+            unwrapped.setIndent(indent());
+            unwrapped.setTextFormat(textFormat());
+            unwrapped.setText(text());
+            measuredWidth_ = unwrapped.sizeHint().width();
+            measuredText_ = text();
+            measuredFont_ = font();
+        }
+        return {measuredWidth_, heightForWidth(measuredWidth_)};
+    }
+
+private:
+    mutable QString measuredText_;
+    mutable QFont measuredFont_;
+    mutable int measuredWidth_ = 0;
+};
+
 } // namespace
 
 SecurityDialog::SecurityDialog(const QString &documentPath, const QpdfService::Info &info,
@@ -40,17 +97,20 @@ SecurityDialog::SecurityDialog(const QString &documentPath, const QpdfService::I
     , request_(std::move(choices))
 {
     setWindowTitle(tr("Document Security"));
-    auto *layout = new QVBoxLayout(this);
+    auto *outer = new QVBoxLayout(this);
+    auto *content = new QWidget(this);
+    auto *layout = new QVBoxLayout(content);
+    layout->setContentsMargins(0, 0, 0, 0);
 
-    infoLabel_ = new QLabel(this);
+    infoLabel_ = new SummaryLabel(content);
     infoLabel_->setTextFormat(Qt::RichText);
-    auto *infoBox = new QGroupBox(tr("Current security"), this);
+    auto *infoBox = new QGroupBox(tr("Current security"), content);
     auto *infoLay = new QVBoxLayout(infoBox);
     infoLay->addWidget(infoLabel_);
     layout->addWidget(infoBox);
 
     // --- Encrypt / change password -------------------------------------------
-    auto *encBox = new QGroupBox(tr("Encrypt / set password"), this);
+    auto *encBox = new QGroupBox(tr("Encrypt / set password"), content);
     auto *form = new QFormLayout(encBox);
     userEdit_ = new QLineEdit(encBox);
     userEdit_->setObjectName(QStringLiteral("securityUserPassword"));
@@ -101,9 +161,8 @@ SecurityDialog::SecurityDialog(const QString &documentPath, const QpdfService::I
     //: The password that guards the permission settings below.
     form->addRow(tr("Owner password"), ownerEdit_);
     // A refused owner password shows its reason below the field to change.
-    error_ = new QLabel(encBox);
+    error_ = new FieldNote(encBox);
     error_->setObjectName(QStringLiteral("securityError"));
-    error_->setWordWrap(true);
     form->addRow(QString(), error_);
     encryptForm_ = form;
     setError({});
@@ -120,7 +179,7 @@ SecurityDialog::SecurityDialog(const QString &documentPath, const QpdfService::I
     layout->addWidget(encBox);
 
     // --- Remove encryption ---------------------------------------------------
-    auto *remBox = new QGroupBox(tr("Remove encryption"), this);
+    auto *remBox = new QGroupBox(tr("Remove encryption"), content);
     auto *remLay = new QVBoxLayout(remBox);
     auto *removeBtn = new QPushButton(tr("Remove Password (Save Decrypted Copy)"), remBox);
     removeBtn->setObjectName(QStringLiteral("securityDecrypt"));
@@ -134,9 +193,12 @@ SecurityDialog::SecurityDialog(const QString &documentPath, const QpdfService::I
 
     // Spare height gathers above Close, keeping the fields in place during resizing.
     layout->addStretch();
+    sections_ = new ContentScroll(content, 8, this);
+    sections_->setObjectName(QStringLiteral("securitySections"));
+    outer->addWidget(sections_, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    layout->addWidget(buttons);
+    outer->addWidget(buttons);
 
     if (request_) {
         userEdit_->setText(request_->userPassword);
@@ -163,8 +225,9 @@ SecurityDialog::SecurityDialog(const QString &documentPath, const QpdfService::I
     connect(algoCombo_, &QComboBox::currentIndexChanged, this, choicesChanged);
     choicesChanged();
     showInfo(info, error);
-    // The layout alone sets the minimum, which grows while a refusal shows.
     followLayoutMinimum(*this, QSize());
+    // Open with every section in view. Window placement fits this to the work area.
+    resize(sizeHint());
 }
 
 void SecurityDialog::setError(const QString &text)
@@ -172,20 +235,25 @@ void SecurityDialog::setError(const QString &text)
     const bool wasHidden = error_->isHidden();
     if (!text.isEmpty() && wasHidden && isVisible())
         heightBeforeError_ = height();
+    // A hidden line has not followed the field column's width.
+    if (wasHidden)
+        error_->resize(ownerEdit_->width(), error_->height());
     error_->setText(text);
     encryptForm_->setRowVisible(error_, !text.isEmpty());
-    if (text.isEmpty() && !wasHidden && heightBeforeError_ > 0) {
-        const int previousHeight = std::exchange(heightBeforeError_, 0);
-        // Qt updates the form's minimum asynchronously after hiding its error row.
-        QTimer::singleShot(0, this, [this, previousHeight] {
-            if (!error_->isHidden())
+    if (!text.isEmpty() && isVisible()) {
+        // Where the work area cannot hold the refusal as well, keep the reason and the
+        // field to correct in view. The form lays out the new line on the next turn.
+        QTimer::singleShot(0, this, [this] {
+            if (error_->isHidden())
                 return;
-            encryptForm_->activate();
-            layout()->activate();
-            setMinimumHeight(minimumSizeHint().height());
-            resize(width(), qMin(height(), previousHeight));
+            sections_->growWindowToFit();
+            sections_->reveal(*error_);
+            if (QWidget *field = focusWidget(); field && sections_->isAncestorOf(field))
+                sections_->reveal(*field);
         });
     }
+    if (text.isEmpty() && !wasHidden && heightBeforeError_ > 0)
+        resize(width(), qMin(height(), std::exchange(heightBeforeError_, 0)));
 }
 
 void SecurityDialog::showInfo(const QpdfService::Info &info, const QString &error)

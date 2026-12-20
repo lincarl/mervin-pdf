@@ -1485,9 +1485,26 @@ refuses equal ones while a permission is restricted, in a line below the owner f
 Different passwords with equal key bytes get a reason that names the chosen algorithm's
 limit, 32 characters for AES-128 and RC4-128 (PDFDocEncoding has one byte per character)
 or 127 bytes for AES-256.
-Its minimum follows its layout (`followLayoutMinimum`), so the dialog grows for that
-line, and spare height gathers above Close, so the fields stay in place when the line
-goes away. `readInfo` names RC4 for V1 and V2 files, for which qpdf reports no method.
+Its sections scroll above Close in a `ContentScroll` (`dialogs/ContentScroll`) when
+the work area is too short for them. `ContentScroll` reports its whole content as its
+size hint and keeps the content's minimum width plus the vertical scroll bar, so the
+content never scrolls sideways. Its minimum height is at most the number of lines of
+text each dialog gives it: eight in Security, four in Extract, Delete and Merge. It
+grows the window toward the work area when the window opens and when the content
+itself needs more height. Text that wraps further because the window became narrower
+or the scroll bar appeared scrolls instead, so a window the user made smaller keeps
+its size. A control that gains focus, from code or from the keyboard, scrolls into
+view and stays in view while the content's layout or the view changes. While the
+content scrolls, the wheel scrolls past closed dropdowns and number fields in it
+without changing them, as in Settings. The dialog grows for that line while the work
+area allows and otherwise scrolls the line and then the field to correct, the one with
+focus, into view. The line reports the height it needs at its own width, because
+`QFormLayout` inside a scroll area can lay out a wrapped field for a wider width and
+cut lines off. The summary of the current security asks for the width of its longest
+line and wraps only on a narrower screen. Spare height gathers above Close, so the
+fields stay in place when the line goes away, and the dialog returns to its height
+from before the line. `readInfo` names RC4 for V1 and V2 files, for which qpdf reports
+no method.
 For V4 and V5 it names the first method in use, in stream, string and attachment
 order, so a file that encrypts only attachments reads as their method. It
 counts printing as allowed only with high-resolution printing (bit 12 from R3) and
@@ -1531,10 +1548,19 @@ on an out-of-range page instead of skipping it, so a stale page count cannot sil
 shorten the output.
 
 The list refits row widgets after Qt updates its viewport width. Row layout changes,
-including status badges, update the dialog minimum. Count and Output columns grow
-to fit their actual displayed values, with matching header widths. Merge refreshes
-filename elision when the labels resize, so shrinking the dialog or adding a
-scrollbar keeps the range and removal controls visible.
+including status badges, update the minimum the content needs, and with it the
+dialog's minimum width. Both dialogs keep their rows in a `ContentScroll`, as Security
+keeps its sections. The result summary, the encryption note, the line for errors and
+pending reads, the password and the Save as field stay below it beside the buttons, so
+nothing that explains or holds back the action can scroll out of view. The rows scroll
+only when the window is shorter than their minimum, because `ContentScroll` asks the
+scroll area for the content's minimum height for its width rather than the preferred
+one, so the list gives up its spare height first. The dialogs' minimum sizes give way
+to a work area smaller than them, as `followLayoutMinimum` keeps every floor within
+the work area of the window's screen. Count and Output columns grow to fit their
+actual displayed values, with matching header widths. Merge refreshes filename elision
+when the labels resize, so shrinking the dialog or adding a scrollbar keeps the range
+and removal controls visible.
 
 Extract and Delete first probe the source in a tab job, then open their dialog with
 the returned page count and password state. Their constructors do no source I/O.

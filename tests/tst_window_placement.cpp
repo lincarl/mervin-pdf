@@ -3,6 +3,7 @@
 #include "ui/MainWindow.h"
 #include "ui/TabPage.h"
 #include "ui/WindowPlacement.h"
+#include "dialogs/LayoutMinimum.h"
 #include "dialogs/PrintDialog.h"
 #include "dialogs/SettingsDialog.h"
 #include "ui/LanguageCombo.h"
@@ -320,6 +321,33 @@ private slots:
         scroll->ensureWidgetVisible(last);
         QTRY_VERIFY(scroll->viewport()->rect().contains(
             QRect(last->mapTo(scroll->viewport(), QPoint()), last->size())));
+    }
+
+    // A dialog's comfortable minimum gives way on a work area smaller than it, as at
+    // 1280 x 720 with 150 percent scaling, so the whole window and its buttons fit.
+    void minimumFloorFitsSmallWorkArea()
+    {
+        QScreen *screen = QGuiApplication::screens().at(1);
+        const QRect available = screen->availableGeometry();
+        QWidget parent;
+        parent.resize(300, 200);
+        parent.move(available.topLeft() + QPoint(20, 20));
+        parent.show();
+        QTRY_COMPARE(parent.screen(), screen);
+        QDialog dialog(&parent);
+        auto *layout = new QVBoxLayout(&dialog);
+        layout->addWidget(new QLabel(QStringLiteral("Window content")));
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        layout->addWidget(buttons);
+        mervin::followLayoutMinimum(dialog, available.size() + QSize(-100, 200));
+        dialog.show();
+        QTRY_COMPARE(dialog.screen(), screen);
+        QTRY_VERIFY(available.contains(dialog.frameGeometry()));
+        QVERIFY(dialog.minimumHeight() < available.height());
+        // The floor still applies where the work area has room for it.
+        QCOMPARE(dialog.minimumWidth(), available.width() - 100);
+        for (QAbstractButton *button : buttons->buttons())
+            QVERIFY(available.contains(QRect(button->mapToGlobal(QPoint()), button->size())));
     }
 
     // Showing an ordinary window again must preserve a deliberate maximized state.
