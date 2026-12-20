@@ -1985,11 +1985,12 @@ file nothing waits for the selected printer, so a printer chosen then, whose det
 dialog has not read, keeps the paper as it is. Its default paper stays pending: a
 preparation that arrives while Print to file is selected changes nothing, as below. It
 applies once a preparation brings its details, not empty ones, while Print to file is no
-longer selected and that printer is still the selected one; another printer chosen or a
-paper the user picks meanwhile drops it. Meanwhile the
-paper list, the system dialogue button and Print are disabled, and the preview keeps
-what it showed. When the answer takes longer than 300 ms, the preview says "Waiting for
-the print server to give the settings of %1." with the printer's name. The printer list,
+longer selected and that printer is still the selected one. Another printer chosen, a
+paper the user picks, or Print or the system dialogue button pressed for a printer
+meanwhile drops it, so they use the paper shown at the press. Meanwhile the paper list,
+the system dialogue button and Print are disabled, and the preview keeps what it showed.
+When the answer takes longer than 300 ms, the preview says "Waiting for the print
+server to give the settings of %1." with the printer's name. The printer list,
 Print to file, Cancel and the other choices stay usable. A QPrinter that arrives for a
 printer that is no longer selected, or while Print to file is selected, unless the system
 dialogue button or what the first search shows waits for it, changes nothing and is

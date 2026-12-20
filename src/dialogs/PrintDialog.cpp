@@ -989,9 +989,12 @@ bool PrintDialog::onPrinter(const QPrinter &printer, const QString &name) const
 // search no longer finds it, until one takes it or none is left. `gone` receives the first
 // printer that could not be used. A printer Qt could not switch to earlier is asked about
 // again, as it may be back. With a preparer, that answer and the QPrinter of a replacing
-// printer can arrive later, and Print or the system dialogue button goes on then.
+// printer can arrive later, and Print or the system dialogue button goes on then. They use
+// the paper shown at the press, so a printer's default paper that still waits for its
+// details is dropped.
 PrintDialog::Use PrintDialog::useSelectedPrinter(QString *gone)
 {
+    defaultPaperFor_.clear();
     for (;;) {
         const QString name = printerCombo_->currentData().toString();
         if (!preparer_) {
@@ -1252,8 +1255,8 @@ void PrintDialog::prepared(const QString &name, std::shared_ptr<Preparation> res
             showOpenedWithPrinters(shown.saved, usable ? *printer_ : *given_);
         return;
     }
-    // While the user picked no other paper or printer since the choice, which is when it
-    // would have applied.
+    // While the user picked no other paper or printer and pressed neither Print nor the
+    // system dialogue button since the choice, which is when it would have applied.
     if (defaultPaperFor_ == name && !printToFile_->isChecked()
         && !printers_.value(name).isNull()) {
         defaultPaperFor_.clear();
