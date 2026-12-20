@@ -581,6 +581,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
         }
         printerSelectionChanged_ = true;
         unswitchable_.clear();
+        endUnwantedPassword();
         // QPrinter can carry the previous device's paper size across setPrinterName().
         // Select the driver's default before any refresh applies the dialog's options.
         whenReady([this] {
@@ -631,6 +632,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
             resume_ = Resume::None;
             finishCommitting(false);
         }
+        endUnwantedPassword();
         whenReady([this] {
             refreshPaperSizes(paperSizeCombo_->currentData().value<QPageSize>());
             schedulePreview();
@@ -746,6 +748,7 @@ void PrintDialog::updatePrinters(const mervin::printing::PrinterList &list)
         deferred_ = list;
         return;
     }
+    const auto closeUnwanted = qScopeGuard([this] { endUnwantedPassword(); });
     unswitchable_.clear();
     const std::optional<Opening> opening = std::exchange(opening_, std::nullopt);
     endOpening();
@@ -1259,12 +1262,22 @@ void PrintDialog::askPassword(const QString &name, const mervin::printing::Passw
     const QPointer<mervin::PrintPasswordDialog> asking(
         new mervin::PrintPasswordDialog(name, request, this));
     asking->setWindowModality(Qt::WindowModal);
+    asking_ = asking;
+    passwordFor_ = name;
     const bool accepted = asking->exec() == QDialog::Accepted;
     std::optional<mervin::printing::Credentials> credentials;
     if (accepted && asking && self && wanted(name))
         credentials = asking->takeCredentials();
     delete asking.data(); // closing this dialog meanwhile deletes it with its parent
     ask->give(std::move(credentials));
+}
+
+// Closes an open password request, which refuses it, once its printer is no longer the
+// one the dialog waits for, as after a new list or another choice.
+void PrintDialog::endUnwantedPassword()
+{
+    if (asking_ && !wanted(passwordFor_))
+        asking_->reject();
 }
 
 QString PrintDialog::waitingNotice(const QString &name) const

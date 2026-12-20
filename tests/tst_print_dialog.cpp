@@ -442,6 +442,7 @@ private slots:
     void preparationAsksForThePasswordOverTheDialog();
     void passwordRequestsEndWithTheirPrinter();
     void typingAPasswordIsNoInputInThePrintDialog();
+    void passwordRequestClosesWhenItsPrinterLeaves();
     void printWaitsForAGonePrinterToBeAskedAgain();
     void restoredPrinterWaitsForItsPaper();
     void firstSearchWaitsForThePrinterItShows();
@@ -3425,6 +3426,47 @@ void TstPrintDialog::typingAPasswordIsNoInputInThePrintDialog()
     QVERIFY(given.get().has_value());
     fake.answer(QStringLiteral("Home"));
     QVERIFY(!toFile->isChecked());
+}
+
+// A list without Home arrives while Home's password request is open. The request closes,
+// refused, as Home is no longer the printer the dialog waits for.
+void TstPrintDialog::passwordRequestClosesWhenItsPrinterLeaves()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+    QVERIFY(printers && toFile);
+    dialog->show();
+    QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+    toFile->setChecked(false);
+    int seen = 0;
+    bool listed = false;
+    QTimer watching;
+    QObject::connect(&watching, &QTimer::timeout, dialog.get(), [&] {
+        auto *asking = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget());
+        if (!asking)
+            return;
+        if (!listed) {
+            listed = true;
+            dialog->updatePrinters(listOf({"Office", "Lab"}, "Office"));
+        } else if (++seen == 50) {
+            // Still open well after the list: close it, so the test ends.
+            asking->reject();
+        }
+    });
+    watching.start(10);
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    auto given = fake.askPassword(QStringLiteral("Home"));
+    QTRY_VERIFY(given.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+    QVERIFY(!given.get());
+    QVERIFY(listed);
+    QCOMPARE(seen, 0);
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
 }
 
 QTEST_MAIN(TstPrintDialog)

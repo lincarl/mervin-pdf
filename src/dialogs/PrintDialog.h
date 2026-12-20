@@ -176,6 +176,7 @@ private:
     bool wanted(const QString &name) const;
     void askPassword(const QString &name, const mervin::printing::PasswordRequest &request,
                      const std::shared_ptr<mervin::printing::PasswordAsk> &ask);
+    void endUnwantedPassword();
     QString waitingNotice(const QString &name) const;
     void finishRestore(const mervin::printing::Preferences &saved, bool printerMissing);
     bool switchPrinter(const QString &name, bool again = false);
@@ -220,6 +221,9 @@ private:
         mervin::printing::Preferences shown;
     };
     std::optional<OpenedWith> openedWith_;
+    // The open password request of a printer that is prepared, and that printer.
+    QPointer<QDialog> asking_;
+    QString passwordFor_;
     int pageCount_ = 1;
     int currentPage_ = 1;
     int previewIndex_ = 0; // index into pages_, including repeated custom pages
