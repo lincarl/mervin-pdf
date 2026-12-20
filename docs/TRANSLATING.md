@@ -333,6 +333,12 @@ a message box, as in Split's replacement question, goes through `fitFileSentence
 with the same half-screen width. It marks where the folder may wrap and shortens
 only a folder name that is still too wide.
 
+Thai writes words without spaces, and Qt finds the line breaks inside a Thai run only
+through libthai, which Windows does not have. There a run without spaces cannot wrap.
+In a narrow wrapped place, such as the Print dialog's preview notice, keep Thai runs
+short, with spaces at phrase boundaries and around a placeholder as Thai writing allows.
+Check such text with libthai unavailable, as on Windows.
+
 Run the translation and layout checks after building the test targets. For a
 local Linux run, set `mervin_build_dir` to your existing isolated build directory:
 
