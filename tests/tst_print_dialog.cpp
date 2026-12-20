@@ -441,6 +441,7 @@ private slots:
     void closedDialogDropsALatePreparation();
     void preparationAsksForThePasswordOverTheDialog();
     void passwordRequestsEndWithTheirPrinter();
+    void typingAPasswordIsNoInputInThePrintDialog();
     void printWaitsForAGonePrinterToBeAskedAgain();
     void restoredPrinterWaitsForItsPaper();
     void firstSearchWaitsForThePrinterItShows();
@@ -3386,6 +3387,44 @@ void TstPrintDialog::firstSearchRestoresSavedChoicesWhenItsPrinterIsGone()
     QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
     QCOMPARE(copies->value(), 3);
     QCOMPARE(fake.requested, (QStringList{"Office", "Home"}));
+}
+
+// A dialog opened without printers. The first search's printer asks for a password while
+// it is prepared. Typing the answer is no change of the user's in the Print dialog, so the
+// answer goes to the print server and the search's showing still applies.
+void TstPrintDialog::typingAPasswordIsNoInputInThePrintDialog()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    configurePrinter(printer);
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "coloured", nullptr, onePaperEach(), listOf({}), fake.check(),
+                           PrintDialog::PrinterSwitch(), PrintDialog::PrinterLookup(),
+                           fake.preparer());
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    QVERIFY(toFile);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QTimer answering;
+    QObject::connect(&answering, &QTimer::timeout, &dialog, [&] {
+        auto *asking = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget());
+        if (!asking)
+            return;
+        auto *field = asking->findChild<QLineEdit *>("printPasswordField");
+        QTest::keyClicks(field, QStringLiteral("x"));
+        QTest::keyClick(field, Qt::Key_Return);
+    });
+    answering.start(10);
+    dialog.updatePrinters({namedPrinters({"Office", "Home"}), "Home"});
+    QCOMPARE(fake.requested, QStringList{"Home"});
+    auto given = fake.askPassword(QStringLiteral("Home"));
+    QTRY_VERIFY(given.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+    QVERIFY(given.get().has_value());
+    fake.answer(QStringLiteral("Home"));
+    QVERIFY(!toFile->isChecked());
 }
 
 QTEST_MAIN(TstPrintDialog)

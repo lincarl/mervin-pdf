@@ -702,6 +702,9 @@ bool PrintDialog::eventFilter(QObject *watched, QEvent *event)
     }
     if (input) {
         for (QObject *object = watched; object; object = object->parent()) {
+            // Answering the print server's password request changes nothing here.
+            if (qobject_cast<mervin::PrintPasswordDialog *>(object))
+                break;
             if (object == this) {
                 openedWith_.reset();
                 endOpening();
