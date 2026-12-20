@@ -1915,7 +1915,8 @@ neither Print nor the system dialogue button was pressed. Input means a key pres
 mouse button press, a wheel turn, touch, a tablet press or input method text in the
 dialog or in one of its popups, such as an open list. Input ends this even before it
 changes a value, as when Copies is cleared to type another number. A key held down and
-repeating, as the Ctrl+P that opened the dialog, and a modifier key alone are no input.
+repeating, as the Ctrl+P that opened the dialog, and a modifier key alone are no input,
+nor is input in the password dialog over the Print dialog, while a printer is prepared.
 Choices changed without input, as by code, still end it through the comparison. A
 search that ends without a list, refused a password or unable to ask the print server,
 ends it too, so the search after it changes no more than any other. When the dialog opened without printers and the search finds some, it shows
