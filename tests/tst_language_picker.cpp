@@ -7,10 +7,13 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QIdentityProxyModel>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryFile>
 #include <QTest>
@@ -44,6 +47,62 @@ private slots:
         QCOMPARE(combo.language(), QStringLiteral("zh_TW"));
         combo.setLanguage(QStringLiteral("xx"));
         QCOMPARE(combo.language(), QStringLiteral("en"));
+    }
+
+    void onlyReadsSelectedNameUntilOpened()
+    {
+        class DisplayReads : public QIdentityProxyModel
+        {
+        public:
+            mutable QSet<int> rows;
+
+            QVariant data(const QModelIndex &index, int role) const override
+            {
+                if (role == Qt::DisplayRole)
+                    rows.insert(index.row());
+                return QIdentityProxyModel::data(index, role);
+            }
+
+            void multiData(const QModelIndex &index, QModelRoleDataSpan roles) const override
+            {
+                if (roles.dataForRole(Qt::DisplayRole))
+                    rows.insert(index.row());
+                QIdentityProxyModel::multiData(index, roles);
+            }
+        } reads;
+
+        QScrollArea page;
+        auto *combo = new LanguageCombo;
+        combo->model()->setParent(&reads);
+        reads.setSourceModel(combo->model());
+        combo->setModel(&reads);
+        page.setWidget(combo);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        QCOMPARE(combo->minimumSizeHint(), combo->sizeHint());
+        QCOMPARE(reads.rows, QSet<int>{combo->currentIndex()});
+        QCOMPARE(combo->listView()->model()->rowCount(), 0);
+
+        reads.rows.clear();
+        combo->setLanguage(QStringLiteral("de"));
+        QFont font = combo->font();
+        font.setPixelSize(20);
+        combo->setFont(font);
+        QCoreApplication::processEvents();
+        QCOMPARE(combo->language(), QStringLiteral("de"));
+        QCOMPARE(reads.rows, QSet<int>{combo->currentIndex()});
+
+        reads.rows.clear();
+        const int next = combo->currentIndex() + 1;
+        QTest::keyClick(combo, Qt::Key_Down);
+        QCoreApplication::processEvents();
+        QCOMPARE(combo->currentIndex(), next);
+        QCOMPARE(reads.rows, QSet<int>{combo->currentIndex()});
+        QCOMPARE(combo->listView()->model()->rowCount(), 0);
+
+        combo->showPopup();
+        QCOMPARE(combo->listView()->model()->rowCount(), combo->count());
+        QCOMPARE(reads.rows.size(), combo->count());
     }
 
     void searchFiltersAndEnterPicks_data()

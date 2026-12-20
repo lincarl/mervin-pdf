@@ -451,8 +451,9 @@ launch counts. Closing the window keeps the language it shows and leaves the
 default viewer alone. Files opened while the window is up, such as a
 double-clicked PDF, open with the first main window.
 
-Language in General holds the same picker. Each language is listed by its own name
-and its English name, such as "Svenska (Swedish)", and the open list has a search
+Language in General holds the same picker. The closed picker fits the selected
+name and prepares the full list when first opened. Each entry shows the native
+and English names, such as "Svenska (Swedish)", and the open list has a search
 field that also matches the name in the current interface language and the language
 code, ignoring case and accents. Choosing a language other than the one shown adds
 the note "Mervin will restart." OK or Apply then saves the choice, closes Settings,

@@ -8,7 +8,6 @@ class QLineEdit;
 class QListView;
 class QModelIndex;
 class QSortFilterProxyModel;
-class QStandardItemModel;
 
 namespace mervin {
 
@@ -52,14 +51,12 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    QSize fitLabelHeight(QSize hint) const;
     void retranslate();
     void tintSearchIcon();
     void fitPopup();
     void placePopup();
     void pick(const QModelIndex &proxyIndex);
 
-    QStandardItemModel *model_ = nullptr;
     QSortFilterProxyModel *proxy_ = nullptr;
     QFrame *popup_ = nullptr;
     QLineEdit *search_ = nullptr;

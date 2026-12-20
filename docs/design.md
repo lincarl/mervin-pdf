@@ -688,6 +688,13 @@ language before the first main window. As the only window open, it follows a
 change at once through `LanguageChange`, and it opens the files of launches that the
 server acknowledges meanwhile with the first main window.
 
+`LanguageCombo` in Settings and the first-run window keeps the language codes
+available for keyboard navigation. It sizes the closed field from the selected
+name, including any taller fallback font, and asks the layout to update when
+the selection changes. The popup list gets its source model on first open.
+Until then a style change on the hidden list cannot lay out the other scripts.
+The open list reserves space for the widest name and the tallest row.
+
 The first-run window also offers **Download OCR**, checked by default. Continue
 saves the display language before scheduling one background download attempt for
 each matching OCR model. This first-run choice takes effect without a restart.

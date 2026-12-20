@@ -542,6 +542,7 @@ void TstTranslationLayout::catalogGlyphs()
 void TstTranslationLayout::languagePicker()
 {
     mervin::LanguageCombo combo;
+    combo.setLanguage(i18n::current());
     inspect(combo, QStringLiteral("Closed language picker"));
     combo.showPopup();
     QTest::qWait(1);
@@ -2134,6 +2135,17 @@ void TstTranslationLayout::settings()
             }
         }
         if (page == SettingsDialog::Page::General) {
+            auto *picker = dialog.findChild<mervin::LanguageCombo *>();
+            auto *stack = dialog.findChild<QStackedWidget *>();
+            auto *scroll = stack ? qobject_cast<QScrollArea *>(stack->currentWidget()) : nullptr;
+            QVERIFY(picker && scroll);
+            for (const auto &code : {QStringLiteral("pt_PT"), QStringLiteral("ar")}) {
+                picker->setLanguage(code);
+                QCOMPARE(picker->language(), code);
+                inspect(dialog, QStringLiteral("Settings selected language %1").arg(code));
+                QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+            }
+            picker->setLanguage(values.uiLanguage);
             auto *search = dialog.findChild<QComboBox *>(QStringLiteral("recentSearchScope"));
             QVERIFY(search);
             const int previous = search->currentIndex();

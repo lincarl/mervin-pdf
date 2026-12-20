@@ -382,22 +382,29 @@ SettingsDialog::SettingsDialog(const mervin::Settings &current, const UpdateInfo
     // Size after all controls are polished, so General fits at the current font
     // and language when the screen allows it. Smaller screens keep page scrolling.
     ensurePolished();
-    // General's widest control must fit even after the page gains a vertical
-    // scrollbar. A fixed 680-pixel minimum could hide the language dropdown's
-    // arrow at larger fonts despite ample space on the desktop.
-    setMinimumWidth(std::min(screenLimit.width(),
-        std::max(minimumWidth(), nav_->width() + generalPage->minimumSizeHint().width()
-                                 + style()->pixelMetric(QStyle::PM_ScrollBarExtent))));
-    outer->activate();
-    // Hidden scroll areas have not delivered their resize events yet. Measure
-    // at the width the outer layout assigned, not the content's stale geometry.
-    const int generalWidth =
-        std::max(generalPage->minimumSizeHint().width(), stack_->contentsRect().width());
-    const int generalHeight =
-        std::max(generalPage->sizeHint().height(),
-                 generalPage->layout()->totalHeightForWidth(generalWidth));
-    resize(width(), std::min(screenLimit.height(),
-                             std::max(740, generalHeight + footer->sizeHint().height())));
+    // QFormLayout can allocate less than the size hint just before a row wraps.
+    const auto fitLanguage = [this] {
+        languageCombo_->setMinimumWidth(languageCombo_->minimumSizeHint().width());
+    };
+    fitLanguage();
+    connect(languageCombo_, &QComboBox::currentIndexChanged, this, fitLanguage);
+    const auto fitGeneral = [this, generalPage, outer, footer, screenLimit, floor = minimumWidth()] {
+        // General's widest control must fit even after the page gains a vertical scrollbar.
+        const int pageMinimum = generalPage->minimumSizeHint().width();
+        const int scrollBar = style()->pixelMetric(QStyle::PM_ScrollBarExtent);
+        setMinimumWidth(std::clamp(nav_->width() + pageMinimum + scrollBar, floor, screenLimit.width()));
+        outer->activate();
+        // Hidden scroll areas have not delivered their resize events yet. Measure
+        // at the width the outer layout assigned, not the content's stale geometry.
+        const int generalWidth = std::max(pageMinimum, stack_->contentsRect().width());
+        const int generalHeight = std::max(generalPage->sizeHint().height(),
+                                          generalPage->layout()->totalHeightForWidth(generalWidth));
+        const int wanted = std::min(screenLimit.height(), generalHeight + footer->sizeHint().height());
+        if (height() >= 740 && height() < wanted)
+            resize(width(), wanted);
+    };
+    fitGeneral();
+    connect(languageCombo_, &QComboBox::currentIndexChanged, this, fitGeneral, Qt::QueuedConnection);
 
     showPage(page);
     nav_->setFocus();
@@ -1162,7 +1169,8 @@ void SettingsDialog::watchForEdits()
     // The swatches, accent and OCR language keep their state outside these
     // controls and call refreshButtons themselves.
     for (auto *combo : findChildren<QComboBox *>()) {
-        mervin::fitComboText(*combo);
+        if (combo != languageCombo_)
+            mervin::fitComboText(*combo);
         combo->installEventFilter(this);
         connect(combo, &QComboBox::currentIndexChanged, this, &SettingsDialog::refreshButtons);
     }
