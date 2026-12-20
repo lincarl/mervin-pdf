@@ -2089,8 +2089,8 @@ void TstPrintOutput::refusedPrintServerPasswordEndsTheJob()
     std::lock_guard<std::mutex> lock(mutex);
     QVERIFY(asked);
     QVERIFY(first);
-    QCOMPARE(first->user, QStringLiteral("print-account"));
-    // Compared without QCOMPARE, which would print the password on failure.
+    // Compared without QCOMPARE, which would print the user name and password on failure.
+    QVERIFY(first->user == QStringLiteral("print-account"));
     QVERIFY(first->password == typed);
     QVERIFY(!second);
     QVERIFY(!QFileInfo::exists(output));
