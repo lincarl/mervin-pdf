@@ -19,6 +19,7 @@ public:
     // Takes `content`, which needs a layout. `minimumLines` is the shortest view of the
     // content, in lines of text, that the user can make the window show.
     ContentScroll(QWidget *content, int minimumLines, QWidget *parent);
+    ~ContentScroll() override;
 
     // The whole content, which QScrollArea's own hint limits to 24 lines of text.
     QSize sizeHint() const override;
@@ -41,6 +42,7 @@ private:
     void scheduleGrowth();
 
     const int minimumLines_;
+    QMetaObject::Connection focusConnection_;
     int lastMinimumHeight_ = 0;
     int lastContentWidth_ = 0;
     bool growthPending_ = false;

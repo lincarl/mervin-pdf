@@ -51,7 +51,15 @@ ContentScroll::ContentScroll(QWidget *content, int minimumLines, QWidget *parent
     viewport()->setAutoFillBackground(false);
     // QScrollArea reveals a control only when Tab moves between its own children,
     // not when focus comes from the footer or from code.
-    connect(qApp, &QApplication::focusChanged, this, [this] { revealFocus(); });
+    focusConnection_ = connect(qApp, &QApplication::focusChanged, this, [this] { revealFocus(); });
+}
+
+// QWidget's destructor deletes the content after this one has run, which moves focus.
+// The connection would otherwise last until QObject's destructor and call into a
+// partly destroyed object.
+ContentScroll::~ContentScroll()
+{
+    disconnect(focusConnection_);
 }
 
 QSize ContentScroll::sizeHint() const
