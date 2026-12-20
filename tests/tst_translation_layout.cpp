@@ -2079,7 +2079,8 @@ void TstTranslationLayout::security()
 
     {
         // A password AES-128 cannot store is refused on its own field, which comes
-        // into view although the sections were scrolled to Encrypt below it.
+        // into view with the reason although the sections were scrolled to Encrypt
+        // below them.
         mervin::SecurityDialog unencodable(plain_, mervin::QpdfService::Info{});
         inspect(unencodable, QStringLiteral("Security before an unencodable open password"));
         auto *sections = unencodable.findChild<QScrollArea *>(QStringLiteral("securitySections"));
@@ -2093,6 +2094,8 @@ void TstTranslationLayout::security()
         guard.stop();
         QCOMPARE(unencodable.focusWidget(), open);
         QTRY_VERIFY(inView(unencodable, *open));
+        auto *reason = unencodable.findChild<QLabel *>(QStringLiteral("securityError"));
+        QVERIFY(reason && inView(unencodable, *reason));
     }
 
     {

@@ -217,7 +217,7 @@ MergeDialog::MergeDialog(const QString &initialPath, int initialPageCount,
 
     // The rows scroll when the work area is too short for them. The result, its
     // warnings and the destination stay beside the buttons.
-    auto *scroll = new ContentScroll(content, this);
+    auto *scroll = new ContentScroll(content, 4, this);
     scroll->setObjectName(QStringLiteral("mergeContent"));
     outer->addWidget(scroll, 1);
 

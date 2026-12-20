@@ -15,9 +15,6 @@ namespace mervin {
 
 namespace {
 
-// The shortest view of the content a user can resize the window to, in lines of text.
-constexpr int kMinimumLines = 4;
-
 // QScrollArea keeps wrapping content at its preferred height for the width, so a
 // list would keep its preferred height and the content would scroll first. This
 // holder asks for the content's minimum height, so the list gives up space before
@@ -35,8 +32,9 @@ public:
 
 } // namespace
 
-ContentScroll::ContentScroll(QWidget *content, QWidget *parent)
+ContentScroll::ContentScroll(QWidget *content, int minimumLines, QWidget *parent)
     : QScrollArea(parent)
+    , minimumLines_(minimumLines)
 {
     setFrameShape(QFrame::NoFrame);
     setWidgetResizable(true);
@@ -64,7 +62,7 @@ QSize ContentScroll::sizeHint() const
 
 QSize ContentScroll::minimumSizeHint() const
 {
-    const int height = qMin(contentMinimumHeight(true), fontMetrics().lineSpacing() * kMinimumLines);
+    const int height = qMin(contentMinimumHeight(true), fontMetrics().lineSpacing() * minimumLines_);
     return QSize(widget()->minimumSizeHint().width() + extraWidth(), height + 2 * frameWidth());
 }
 

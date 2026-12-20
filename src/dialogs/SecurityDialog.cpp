@@ -193,7 +193,7 @@ SecurityDialog::SecurityDialog(const QString &documentPath, const QpdfService::I
 
     // Spare height gathers above Close, keeping the fields in place during resizing.
     layout->addStretch();
-    sections_ = new ContentScroll(content, this);
+    sections_ = new ContentScroll(content, 8, this);
     sections_->setObjectName(QStringLiteral("securitySections"));
     outer->addWidget(sections_, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);

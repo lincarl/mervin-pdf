@@ -185,7 +185,7 @@ ExtractDialog::ExtractDialog(const Source &source, QWidget *parent,
     layout->addWidget(strip_);
     // The rows and the strip scroll when the work area is too short for them. The
     // result, its problems and the destination stay beside the buttons.
-    auto *scroll = new ContentScroll(content, this);
+    auto *scroll = new ContentScroll(content, 4, this);
     scroll->setObjectName(QStringLiteral("extractContent"));
     outer->addWidget(scroll, 1);
     outer->addSpacing(6);
