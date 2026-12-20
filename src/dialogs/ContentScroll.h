@@ -10,9 +10,9 @@ namespace mervin {
 // the vertical scroll bar. While the work area allows, the window grows when it
 // opens and when the content itself needs more height, so the content scrolls
 // only when it cannot fit or the user made the window smaller. A control that gains
-// focus scrolls into view and stays there while the content's layout changes. The
-// wheel scrolls past closed dropdowns and number fields in the content without
-// changing them.
+// focus scrolls into view and stays there while the content's layout changes. While
+// the content scrolls, the wheel scrolls past closed dropdowns and number fields in it
+// without changing them.
 class ContentScroll final : public QScrollArea
 {
 public:

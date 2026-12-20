@@ -104,10 +104,10 @@ bool ContentScroll::eventFilter(QObject *watched, QEvent *event)
         }
         revealFocus();
     }
-    // As in Settings, the wheel scrolls the content instead of changing a closed
-    // dropdown or a number field under the pointer. An opened list keeps its own
-    // scrolling.
-    if (event->type() == QEvent::Wheel
+    // While the content scrolls, the wheel scrolls it instead of changing a closed
+    // dropdown or a number field under the pointer, as in Settings. An opened list
+    // keeps its own scrolling.
+    if (event->type() == QEvent::Wheel && verticalScrollBar()->maximum() > 0
         && (qobject_cast<QComboBox *>(watched) || qobject_cast<QAbstractSpinBox *>(watched))) {
         event->ignore();
         return true;

@@ -96,6 +96,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QToolTip>
+#include <QWheelEvent>
 #include <QXmlStreamReader>
 
 #include <algorithm>
@@ -2052,6 +2053,23 @@ void TstTranslationLayout::security()
         guard.stop();
         QCOMPARE(unencodable.focusWidget(), open);
         QTRY_VERIFY(inView(unencodable, *open));
+    }
+
+    {
+        // The wheel picks another algorithm while the sections fit, but not while they
+        // scroll. Qt passes only real wheel events on to the scroll area.
+        mervin::SecurityDialog wheel(plain_, mervin::QpdfService::Info{});
+        inspect(wheel, QStringLiteral("Security wheel over the algorithm"));
+        auto *sections = wheel.findChild<QScrollArea *>(QStringLiteral("securitySections"));
+        auto *algorithm = wheel.findChild<QComboBox *>(QStringLiteral("securityAlgorithm"));
+        QVERIFY(sections && algorithm);
+        const bool scrolls = sections->verticalScrollBar()->maximum() > 0;
+        sections->verticalScrollBar()->setValue(0);
+        QWheelEvent turn(QPointF(algorithm->rect().center()),
+                         QPointF(algorithm->mapToGlobal(algorithm->rect().center())), QPoint(),
+                         QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(algorithm, &turn);
+        QCOMPARE(algorithm->currentIndex(), scrolls ? 0 : 1);
     }
 
     mervin::SecurityDialog::Request choices;

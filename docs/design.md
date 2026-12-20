@@ -1493,16 +1493,16 @@ grows the window toward the work area when the window opens and when the content
 itself needs more height. Text that wraps further because the window became narrower
 or the scroll bar appeared scrolls instead, so a window the user made smaller keeps
 its size. A control that gains focus, from code or from the keyboard, scrolls into
-view and stays in view while the content's layout or the view changes. As in Settings,
-the wheel scrolls past closed dropdowns and number fields in the content without
-changing them. The dialog grows for that line while the work area allows and otherwise
-scrolls the owner field and the line into view. The line reports the height it needs
-at its own width, because `QFormLayout` inside a scroll area can lay out a wrapped
-field for a wider width and cut lines off. The summary of the current security asks
-for the width of its longest line and wraps only on a narrower screen. Spare height
-gathers above Close, so the fields stay in place when the line goes away, and the
-dialog returns to its height from before the line. `readInfo` names RC4 for V1 and V2
-files, for which qpdf reports no method.
+view and stays in view while the content's layout or the view changes. While the
+content scrolls, the wheel scrolls past closed dropdowns and number fields in it
+without changing them, as in Settings. The dialog grows for that line while the work
+area allows and otherwise scrolls the owner field and the line into view. The line
+reports the height it needs at its own width, because `QFormLayout` inside a scroll
+area can lay out a wrapped field for a wider width and cut lines off. The summary of
+the current security asks for the width of its longest line and wraps only on a
+narrower screen. Spare height gathers above Close, so the fields stay in place when
+the line goes away, and the dialog returns to its height from before the line.
+`readInfo` names RC4 for V1 and V2 files, for which qpdf reports no method.
 For V4 and V5 it names the first method in use, in stream, string and attachment
 order, so a file that encrypts only attachments reads as their method. It
 counts printing as allowed only with high-resolution printing (bit 12 from R3) and

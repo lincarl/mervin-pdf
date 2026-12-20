@@ -369,8 +369,8 @@ chosen algorithm can store. AES-256 accepts any character.
 When the screen is too short for the Security, Extract Pages, Delete Pages or Merge
 PDFs window, as with a large font, the window fills the available height and the
 upper part scrolls. The result, its warnings and errors, the destination and the
-buttons stay visible below it. As in Settings, scrolling over a closed dropdown there
-scrolls that part without changing the choice.
+buttons stay visible below it. While that part scrolls, scrolling over a closed
+dropdown there scrolls it without changing the choice, as in Settings.
 
 Saving supports these workflows:
 
