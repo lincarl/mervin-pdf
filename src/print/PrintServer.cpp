@@ -235,8 +235,13 @@ Submission submissionFrom(std::optional<int> ippStatus, bool passwordDeclined)
 {
     if (passwordDeclined)
         return Submission::Refused;
-    if (!ippStatus || *ippStatus <= 0x00ff) // the successful statuses
+    // Only successful-ok. cupsPrintFiles2() cancels a job whose document got another
+    // successful status, such as successful-ok-ignored-or-substituted-attributes, and then
+    // leaves that status as the last one, after the document was sent.
+    if (!ippStatus || *ippStatus == 0x0000)
         return Submission::Accepted;
+    if (*ippStatus <= 0x00ff)
+        return Submission::Failed;
     // The client errors, such as bad-request, forbidden, not-authenticated and
     // not-authorized, and CUPS's own authentication-canceled, PKI and upgrade-required,
     // come before the server takes the request. Server errors and CUPS's internal error,

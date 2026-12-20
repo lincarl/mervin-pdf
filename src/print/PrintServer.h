@@ -68,7 +68,7 @@ private:
 enum class Submission {
     Accepted,
     Refused, // refused before it took anything, also when a password request got no answer
-    Failed,  // any other failure, after which the server may have taken it
+    Failed,  // any other outcome, after which the server may have taken it
 };
 
 // The submission an IPP status of the last request means, or none for no status read.

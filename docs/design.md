@@ -2052,7 +2052,10 @@ authentication statuses (from 0x1000), and a job whose password request got no a
 after Cancel, end with "The print server did not accept the print job." Any other
 failure, such as a server error or an answer CUPS could not read, after which the server
 may have taken the job, ends with "Could not finish the print job." and, for a printer,
-the warning that pages sent may already have printed. The password is kept
+the warning that pages sent may already have printed. So does a successful status other
+than successful-ok (0x0001 to 0x00ff), as CUPS cancels a job whose document got one,
+after sending it, and leaves that status as the last one; only successful-ok counts as
+printed. The password is kept
 only until CUPS has sent it, and is never logged. As worker threads are reused, also by
 printer searches, the thread then closes its CUPS connection, which holds the credentials
 sent, and forgets a changed user name. The queue check before the job still refuses

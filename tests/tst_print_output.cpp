@@ -2204,6 +2204,11 @@ void TstPrintOutput::printServerFailuresAfterTheJob_data()
     QTest::newRow("internal error") << 0x0500 << QStringList{"Could not finish the print job."};
     QTest::newRow("service unavailable") << 0x0502
                                          << QStringList{"Could not finish the print job."};
+    // CUPS cancels a job whose document got another successful status.
+    QTest::newRow("ignored attributes") << 0x0001
+                                        << QStringList{"Could not finish the print job."};
+    QTest::newRow("conflicting attributes") << 0x0002
+                                            << QStringList{"Could not finish the print job."};
 }
 
 // After the job, the print server's status tells a refusal, before the server took the
