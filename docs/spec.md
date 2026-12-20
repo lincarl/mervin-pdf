@@ -366,6 +366,11 @@ such as Chinese, fails with a request to choose AES-256. That failure comes afte
 choosing where to save, and the matching check above applies only to passwords the
 chosen algorithm can store. AES-256 accepts any character.
 
+When the screen is too short for the Security window, as with a large font, the
+window fills the available height and its sections scroll above Close, which stays
+visible. As in Settings, scrolling over the closed Algorithm dropdown scrolls the
+sections without changing the choice.
+
 Saving supports these workflows:
 
 - Save edits writes forms, annotations, editable measurements, and manual scales

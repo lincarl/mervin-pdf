@@ -438,9 +438,20 @@ such as a list gaining its scroll bar or a longer translated choice. Give the
 dialog's smallest comfortable size to `followLayoutMinimum()` in
 `src/dialogs/LayoutMinimum.h` instead of calling `setMinimumSize()`. Settings sizes
 its minimum width from General's controls and the available screen width. Its
-pages scroll when the work area cannot hold their contents. Include scrollbar
-width when sizing a navigation list or a page that can gain a scrollbar, so a
-shorter window does not hide a label or a dropdown arrow.
+pages scroll when the work area cannot hold their contents. Security puts its
+sections above Close in a `ContentScroll` (`src/dialogs/ContentScroll.h`), which
+scrolls them when the work area cannot hold them and grows the window toward the
+work area otherwise. Include scrollbar width when sizing a navigation list or a
+page that can gain a scrollbar, so a shorter window does not hide a label or a
+dropdown arrow.
+
+Inside a scroll area, `QFormLayout` can lay out a word-wrapped field for its
+preferred width while the field is narrower, cutting off its last lines. Security's
+refusal line therefore reports the height it needs at its own width instead of
+relying on the form. A label that should stay on one line where space allows still
+needs to wrap on a narrower screen. `QLabel` word wrap alone suggests a width of
+about 80 characters and wraps such a line everywhere, so Security's summary asks
+for the width of its longest line and wraps only below it.
 
 New windows also pass through `keepWindowsOnScreen()` in
 `src/ui/WindowPlacement.h`. It fits their native frames to the current screen's
@@ -456,7 +467,8 @@ need enough minimum width for the ellipsis when a scrollbar appears.
 
 A message that appears in an open dialog, such as Security's refusal below the owner
 password, needs that minimum too, or Qt squeezes the message and the controls below
-it. Show the dialog in the layout scenario before the message appears, as the user
+it. Inside a `ContentScroll`, the content keeps that minimum and scrolls instead.
+Show the dialog in the layout scenario before the message appears, as the user
 sees it, because growing an open window takes a different path from sizing a new
 one. After the message clears, recompute the layout before removing height that
 was added for the error. Preserve deliberate user resizing.

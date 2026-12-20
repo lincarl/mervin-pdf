@@ -1050,6 +1050,12 @@ void TstTranslationLayout::inspect(QWidget &widget, const QString &state, QWidge
                          qPrintable(state + QStringLiteral(" footer action is clipped")));
             }
         }
+    } else if (widget.isWindow()) {
+        // Without a desktop there is no frame to check, but the window itself must fit.
+        const QSize area = widget.screen()->availableGeometry().size();
+        QTRY_VERIFY2(area.expandedTo(widget.size()) == area,
+                     qPrintable(state + QStringLiteral(" window is larger than the work area (%1x%2)")
+                         .arg(widget.width()).arg(widget.height())));
     }
     // These lists only scroll vertically. Text fitting inside a row is not enough
     // if stale item-widget geometry puts whole columns outside the viewport.
