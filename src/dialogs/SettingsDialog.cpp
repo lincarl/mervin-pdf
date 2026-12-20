@@ -251,6 +251,13 @@ QString nativeKeys(const char *keys)
 
 // The settings menu is at least this wide; longer page titles widen it.
 constexpr int kMinNavWidth = 196;
+constexpr QSize kMinimumDialogSize(680, 420);
+
+QSize dialogSizeLimit(const QScreen *screen)
+{
+    const QSize area = screen ? screen->availableGeometry().size() : QSize(1280, 720);
+    return (area - QSize(40, 60)).expandedTo(QSize(1, 1));
+}
 
 } // namespace
 
@@ -277,12 +284,9 @@ SettingsDialog::SettingsDialog(const mervin::Settings &current, const UpdateInfo
         accent_ = QColor(kDefaultCustomAccent);
     }
     setWindowTitle(tr("Settings"));
-    // Keep the dialog within the screen; each page scrolls when its controls need more room.
-    const QRect screenArea = screen() ? screen()->availableGeometry() : QRect(0, 0, 1280, 720);
-    const QSize screenLimit(std::max(1, screenArea.width() - 40),
-                           std::max(1, screenArea.height() - 60));
-    setMinimumSize(QSize(680, 420).boundedTo(screenLimit));
-    resize(QSize(820, 740).boundedTo(screenLimit));
+    const QSize initialLimit = dialogSizeLimit(screen());
+    setMinimumSize(kMinimumDialogSize.boundedTo(initialLimit));
+    resize(QSize(820, 740).boundedTo(initialLimit));
 
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -388,11 +392,14 @@ SettingsDialog::SettingsDialog(const mervin::Settings &current, const UpdateInfo
     };
     fitLanguage();
     connect(languageCombo_, &QComboBox::currentIndexChanged, this, fitLanguage);
-    const auto fitGeneral = [this, generalPage, outer, footer, screenLimit, floor = minimumWidth()] {
+    const auto fitGeneral = [this, generalPage, outer, footer] {
+        const QSize screenLimit = dialogSizeLimit(screen());
         // General's widest control must fit even after the page gains a vertical scrollbar.
         const int pageMinimum = generalPage->minimumSizeHint().width();
         const int scrollBar = style()->pixelMetric(QStyle::PM_ScrollBarExtent);
-        setMinimumWidth(std::clamp(nav_->width() + pageMinimum + scrollBar, floor, screenLimit.width()));
+        const int wantedWidth = std::max(kMinimumDialogSize.width(),
+                                         nav_->width() + pageMinimum + scrollBar);
+        setMinimumWidth(std::min(wantedWidth, screenLimit.width()));
         outer->activate();
         // Hidden scroll areas have not delivered their resize events yet. Measure
         // at the width the outer layout assigned, not the content's stale geometry.
