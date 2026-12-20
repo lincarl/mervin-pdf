@@ -1981,15 +1981,18 @@ the paper sizes, the printer's default paper, the saved paper of restored choice
 the preview and the system dialogue's saved layout, and what the first search shows for a
 dialog that opened without printers. Everything else applies at once. Under Print to
 file nothing waits for the selected printer, so a printer chosen then, whose details the
-dialog has not read, keeps the paper as it is; its default paper applies once a
-preparation of it brings its details, while it is still selected and the user has picked
-no other paper or printer, which is when the choice would have applied it. Meanwhile the
+dialog has not read, keeps the paper as it is. Its default paper stays pending: a
+preparation that arrives while Print to file is selected changes nothing, as below. It
+applies once a preparation brings its details, not empty ones, while Print to file is no
+longer selected and that printer is still the selected one; another printer chosen or a
+paper the user picks meanwhile drops it. Meanwhile the
 paper list, the system dialogue button and Print are disabled, and the preview keeps
 what it showed. When the answer takes longer than 300 ms, the preview says "Waiting for
 the print server to give the settings of %1." with the printer's name. The printer list,
 Print to file, Cancel and the other choices stay usable. A QPrinter that arrives for a
-printer that is no longer selected, or while Print to file is selected, changes nothing
-and is destroyed, and choosing that printer again prepares another; so is one that
+printer that is no longer selected, or while Print to file is selected, unless the system
+dialogue button or what the first search shows waits for it, changes nothing and is
+destroyed, and choosing that printer again prepares another; so is one that
 arrives after the dialog closed. What the first search shows waits only while the user
 gives no input, as before. A printer whose QPrinter could not be prepared counts as one Qt
 cannot switch to, as above: the preview stays on the previous QPrinter, Print is

@@ -1192,22 +1192,14 @@ void PrintDialog::startPreparation(const QString &name)
 }
 
 // A QPrinter prepared for `name` arrived. It changes nothing unless `name` is still the
-// selected printer, and Print to file is not selected. Otherwise it is dropped, and
-// choosing that printer again prepares another.
+// selected printer, and Print to file is not selected (see wanted()). Otherwise it is
+// dropped, and choosing that printer again prepares another. The default paper of a
+// printer chosen under Print to file, which waits for its details, applies only once they
+// arrive here with Print to file no longer selected.
 void PrintDialog::prepared(const QString &name, std::shared_ptr<Preparation> result)
 {
     preparing_.remove(name);
     const bool opened = openedWith_ && openedWith_->printer == name;
-    // The printer's default paper that waited for its details, while the user picked no
-    // other paper or printer, applies as it would have at the choice.
-    if (defaultPaperFor_ == name && printerCombo_->currentData().toString() == name) {
-        defaultPaperFor_.clear();
-        if (!printers_.contains(name))
-            printers_.insert(name, result->details);
-        const QPageSize defaultSize = selectedPrinterDefaultPageSize();
-        if (defaultSize.isValid())
-            refreshPaperSizes(defaultSize);
-    }
     if (!wanted(name)) {
         if (opened) {
             openedWith_.reset();
@@ -1255,6 +1247,15 @@ void PrintDialog::prepared(const QString &name, std::shared_ptr<Preparation> res
         if (preferences() == shown.shown)
             showOpenedWithPrinters(shown.saved, usable ? *printer_ : *given_);
         return;
+    }
+    // While the user picked no other paper or printer since the choice, which is when it
+    // would have applied.
+    if (defaultPaperFor_ == name && !printToFile_->isChecked()
+        && !printers_.value(name).isNull()) {
+        defaultPaperFor_.clear();
+        const QPageSize defaultSize = selectedPrinterDefaultPageSize();
+        if (defaultSize.isValid())
+            refreshPaperSizes(defaultSize);
     }
     updateWaiting();
     if (auto step = std::exchange(whenReady_, nullptr))
