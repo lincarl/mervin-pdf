@@ -324,7 +324,7 @@ target_link_libraries(tst_qpdf PRIVATE qpdf::libqpdf)
 target_link_libraries(tst_form_model PRIVATE MuPDF::MuPDF qpdf::libqpdf)
 
 # Widget-level guard rails for the merge dialog. MergeDialog and the UI sources
-# it uses (its shared row list and minimum size helper, theme) belong to the application target, so they
+# it uses (its shared row list, minimum size and content scrolling helpers, theme) belong to the application target, so they
 # are compiled in here (as tst_viewer_preview does for the viewer; the icons come
 # from mervin_icons); the headers are listed so AUTOMOC processes them. The
 # dialog is flagged WA_DontShowOnScreen and never exec()d, so no window appears and the normal
@@ -333,6 +333,8 @@ target_link_libraries(tst_form_model PRIVATE MuPDF::MuPDF qpdf::libqpdf)
 qt_add_executable(tst_merge_dialog tst_merge_dialog.cpp
     ${CMAKE_SOURCE_DIR}/src/dialogs/MergeDialog.cpp
     ${CMAKE_SOURCE_DIR}/src/dialogs/MergeDialog.h
+    ${CMAKE_SOURCE_DIR}/src/dialogs/ContentScroll.cpp
+    ${CMAKE_SOURCE_DIR}/src/dialogs/ContentScroll.h
     ${CMAKE_SOURCE_DIR}/src/dialogs/LayoutMinimum.cpp
     ${CMAKE_SOURCE_DIR}/src/dialogs/LayoutMinimum.h
     ${CMAKE_SOURCE_DIR}/src/dialogs/RowList.cpp
@@ -362,8 +364,8 @@ set_tests_properties(tst_merge_operations PROPERTIES
     SKIP_REGULAR_EXPRESSION "${_mervin_skip_regex}")
 
 # Widget-level guard rails for the extract dialog, arranged like tst_merge_dialog
-# above: the dialog, its strip, the row list and minimum size helper it shares
-# with Merge and the theme source they paint with belong to the application target, so they are compiled
+# above: the dialog, its strip, the row list, minimum size and content scrolling
+# helpers it shares with Merge and the theme source they paint with belong to the application target, so they are compiled
 # in here (the icons come from mervin_icons), and the test builds its plain and encrypted fixtures with qpdf
 # at runtime.
 qt_add_executable(tst_extract_dialog tst_extract_dialog.cpp
@@ -371,6 +373,8 @@ qt_add_executable(tst_extract_dialog tst_extract_dialog.cpp
     ${CMAKE_SOURCE_DIR}/src/dialogs/ExtractDialog.h
     ${CMAKE_SOURCE_DIR}/src/dialogs/ExtractStrip.cpp
     ${CMAKE_SOURCE_DIR}/src/dialogs/ExtractStrip.h
+    ${CMAKE_SOURCE_DIR}/src/dialogs/ContentScroll.cpp
+    ${CMAKE_SOURCE_DIR}/src/dialogs/ContentScroll.h
     ${CMAKE_SOURCE_DIR}/src/dialogs/LayoutMinimum.cpp
     ${CMAKE_SOURCE_DIR}/src/dialogs/LayoutMinimum.h
     ${CMAKE_SOURCE_DIR}/src/dialogs/RowList.cpp

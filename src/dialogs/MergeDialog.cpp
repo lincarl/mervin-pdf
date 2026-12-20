@@ -2,6 +2,7 @@
 #include "security/QpdfWorker.h"
 #include "ui/TextLayout.h"
 
+#include "dialogs/ContentScroll.h"
 #include "dialogs/LayoutMinimum.h"
 #include "dialogs/RowList.h"
 #include "io/SaveCheck.h"
@@ -108,7 +109,10 @@ MergeDialog::MergeDialog(const QString &initialPath, int initialPageCount,
     setWindowTitle(tr("Merge PDFs"));
     resize(760, 520);
 
-    auto *layout = new QVBoxLayout(this);
+    auto *outer = new QVBoxLayout(this);
+    auto *content = new QWidget(this);
+    auto *layout = new QVBoxLayout(content);
+    layout->setContentsMargins(0, 0, 0, 0);
 
     auto *hint = new QLabel(tr("Files are merged top to bottom, in the order shown."), this);
     hint->setObjectName(QStringLiteral("mergeHint"));
@@ -259,6 +263,10 @@ MergeDialog::MergeDialog(const QString &initialPath, int initialPageCount,
     connect(browse, &QPushButton::clicked, this, &MergeDialog::browseForOutput);
     outRow->addWidget(browse, 0);
     layout->addLayout(outRow);
+    // The rows scroll when the work area is too short for them, keeping the buttons in view.
+    auto *scroll = new ContentScroll(content, this);
+    scroll->setObjectName(QStringLiteral("mergeContent"));
+    outer->addWidget(scroll, 1);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
     //: Button: writes the merged PDF.
@@ -267,7 +275,7 @@ MergeDialog::MergeDialog(const QString &initialPath, int initialPageCount,
     mergeBtn_->setDefault(true);
     connect(buttons, &QDialogButtonBox::accepted, this, &MergeDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &MergeDialog::reject);
-    layout->addWidget(buttons);
+    outer->addWidget(buttons);
 
     saveCheck_ = new SaveCheck(this);
     connect(saveCheck_, &SaveCheck::slow, this, &MergeDialog::showProblem);

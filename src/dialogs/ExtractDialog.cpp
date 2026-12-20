@@ -1,5 +1,6 @@
 #include "dialogs/ExtractDialog.h"
 
+#include "dialogs/ContentScroll.h"
 #include "dialogs/ExtractStrip.h"
 #include "dialogs/LayoutMinimum.h"
 #include "dialogs/RowList.h"
@@ -92,9 +93,13 @@ ExtractDialog::ExtractDialog(const Source &source, QWidget *parent,
     saveCheck_ = new SaveCheck(this);
     connect(saveCheck_, &SaveCheck::slow, this, &ExtractDialog::showProblem);
 
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(12, 12, 12, 12);
-    layout->setSpacing(0); // the gaps between rows are set one by one below
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(12, 12, 12, 12);
+    outer->setSpacing(0); // the gaps between rows are set one by one below
+    auto *content = new QWidget(this);
+    auto *layout = new QVBoxLayout(content);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
 
     // ── Rows + button column (Merge's arrangement, without its hint lines) ───
     // Pages to delete have no order, so Delete has no grips, moves or Output column.
@@ -289,7 +294,11 @@ ExtractDialog::ExtractDialog(const Source &source, QWidget *parent,
     saveRow->addWidget(output_, 1);
     saveRow->addWidget(browse);
     layout->addLayout(saveRow);
-    layout->addSpacing(10);
+    // The rows scroll when the work area is too short for them, keeping the buttons in view.
+    auto *scroll = new ContentScroll(content, this);
+    scroll->setObjectName(QStringLiteral("extractContent"));
+    outer->addWidget(scroll, 1);
+    outer->addSpacing(10);
     // The field labels share the wider one's width, so the fields line up.
     if (passwordLabel) {
         const int w = qMax(passwordLabel->sizeHint().width(), saveLabel->sizeHint().width());
@@ -318,7 +327,7 @@ ExtractDialog::ExtractDialog(const Source &source, QWidget *parent,
     connect(buttons, &QDialogButtonBox::accepted, this, &ExtractDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &ExtractDialog::reject);
     buttonRow->addWidget(buttons);
-    layout->addLayout(buttonRow);
+    outer->addLayout(buttonRow);
 
     // One row, selected, so typing replaces it and Enter extracts it: the page Save
     // Page As was opened for, or every page, first to last. Delete starts on the

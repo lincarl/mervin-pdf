@@ -1544,10 +1544,15 @@ on an out-of-range page instead of skipping it, so a stale page count cannot sil
 shorten the output.
 
 The list refits row widgets after Qt updates its viewport width. Row layout changes,
-including status badges, update the dialog minimum. Count and Output columns grow
-to fit their actual displayed values, with matching header widths. Merge refreshes
-filename elision when the labels resize, so shrinking the dialog or adding a
-scrollbar keeps the range and removal controls visible.
+including status badges, update the minimum the content needs, and with it the
+dialog's minimum width. Both dialogs keep their buttons below a `ContentScroll`, as
+Security keeps Close. It scrolls the rows, the result summary and the Save as field
+only when the window is shorter than their minimum, because it asks the scroll area
+for the content's minimum height for its width rather than the preferred one, so the
+list gives up its spare height first. Count and Output columns grow to fit their
+actual displayed values, with matching header widths. Merge refreshes filename
+elision when the labels resize, so shrinking the dialog or adding a scrollbar keeps
+the range and removal controls visible.
 
 Extract and Delete first probe the source in a tab job, then open their dialog with
 the returned page count and password state. Their constructors do no source I/O.

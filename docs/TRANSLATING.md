@@ -438,12 +438,12 @@ such as a list gaining its scroll bar or a longer translated choice. Give the
 dialog's smallest comfortable size to `followLayoutMinimum()` in
 `src/dialogs/LayoutMinimum.h` instead of calling `setMinimumSize()`. Settings sizes
 its minimum width from General's controls and the available screen width. Its
-pages scroll when the work area cannot hold their contents. Security puts its
-sections above Close in a `ContentScroll` (`src/dialogs/ContentScroll.h`), which
-scrolls them when the work area cannot hold them and grows the window toward the
-work area otherwise. Include scrollbar width when sizing a navigation list or a
-page that can gain a scrollbar, so a shorter window does not hide a label or a
-dropdown arrow.
+pages scroll when the work area cannot hold their contents. Security, Extract,
+Delete and Merge put their controls above the footer in a `ContentScroll`
+(`src/dialogs/ContentScroll.h`), which scrolls them when the work area cannot hold
+them and grows the window toward the work area otherwise. Include scrollbar width
+when sizing a navigation list or a page that can gain a scrollbar, so a shorter
+window does not hide a label or a dropdown arrow.
 
 Inside a scroll area, `QFormLayout` can lay out a word-wrapped field for its
 preferred width while the field is narrower, cutting off its last lines. Security's
