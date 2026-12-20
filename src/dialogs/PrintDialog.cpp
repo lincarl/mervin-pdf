@@ -1213,21 +1213,12 @@ void PrintDialog::prepared(const QString &name, std::shared_ptr<Preparation> res
         }
         return;
     }
-    if (!printers_.contains(name)) {
+    // Details read now replace none read before, as when an earlier preparation of the
+    // printer failed.
+    const bool replace = printers_.contains(name) && printers_.value(name).isNull()
+                         && !result->details.isNull();
+    if (!printers_.contains(name))
         printers_.insert(name, result->details);
-    } else if (printers_.value(name).isNull() && !result->details.isNull()) {
-        // Details read now replace none read before, as when an earlier preparation of the
-        // printer failed, with the paper sizes and default paper read from those, as a list
-        // with new details does. A paper the printer does not offer ends a Print that
-        // waited, so the change shows first.
-        const QPageSize chosen = paperSizeCombo_->currentData().value<QPageSize>();
-        refreshCapabilities({{name, QString(), result->details}});
-        const QPageSize now = paperSizeCombo_->currentData().value<QPageSize>();
-        if (resume_ != Resume::None && !(now == chosen)) {
-            resume_ = Resume::None;
-            finishCommitting(false);
-        }
-    }
     reread_.remove(name);
     const bool usable = result->printer && onPrinter(*result->printer, name);
     if (usable) {
@@ -1237,6 +1228,19 @@ void PrintDialog::prepared(const QString &name, std::shared_ptr<Preparation> res
             unswitchable_.clear();
     } else {
         unswitchable_ = name;
+    }
+    // With the QPrinter in place nothing waits any more, so no refresh here starts another
+    // preparation. The paper sizes and default paper read from the missing details are read
+    // again, as a list with new details does. A paper the printer does not offer ends a
+    // Print that waited, so the change shows first.
+    if (replace) {
+        const QPageSize chosen = paperSizeCombo_->currentData().value<QPageSize>();
+        refreshCapabilities({{name, QString(), result->details}});
+        const QPageSize now = paperSizeCombo_->currentData().value<QPageSize>();
+        if (resume_ != Resume::None && !(now == chosen)) {
+            resume_ = Resume::None;
+            finishCommitting(false);
+        }
     }
     if (opened) {
         const OpenedWith shown = *std::exchange(openedWith_, std::nullopt);
