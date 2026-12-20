@@ -35,8 +35,8 @@ public:
             auto *window = qobject_cast<QWidget *>(object);
             if (window && window->isWindow() && window->isVisible()
                 && window->property("_mervinFrame").isValid()
-                && window->property("_mervinFrame").toSize().isEmpty()
-                && !frameSize(*window).isEmpty())
+                && window->property("_mervinFrame").toSize().isNull()
+                && !frameSize(*window).isNull())
                 schedule(*window);
             return false;
         }
