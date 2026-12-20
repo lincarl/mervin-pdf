@@ -5,6 +5,7 @@
 #include "config/Settings.h"
 #include "io/AppFiles.h"
 #include "dialogs/CalibrationDialog.h"
+#include "dialogs/ContentScroll.h"
 #include "dialogs/ExportMeasureDialog.h"
 #include "dialogs/ExtractDialog.h"
 #include "dialogs/FirstRunDialog.h"
@@ -42,6 +43,7 @@
 #include "ui/WaitBar.h"
 #include "update/Updater.h"
 
+#include <QAbstractSpinBox>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -1077,6 +1079,44 @@ void TstTranslationLayout::inspect(QWidget &widget, const QString &state, QWidge
                      qPrintable(state + QStringLiteral(" window is larger than the work area (%1x%2)")
                          .arg(widget.width()).arg(widget.height())));
     }
+    // Scrolling must reach every control and text in a dialog's scrolling content,
+    // also at its smallest size. Rows of a list or strip scroll with that instead.
+    for (QScrollArea *scroll : widget.findChildren<QScrollArea *>()) {
+        if (!dynamic_cast<mervin::ContentScroll *>(scroll) || !scroll->isVisibleTo(&widget))
+            continue;
+        QWidget *content = scroll->widget();
+        for (QWidget *control : content->findChildren<QWidget *>()) {
+            if (!control->isVisibleTo(&widget)
+                || !(qobject_cast<QAbstractButton *>(control) || qobject_cast<QComboBox *>(control)
+                     || qobject_cast<QAbstractSpinBox *>(control) || qobject_cast<QLineEdit *>(control)
+                     || qobject_cast<QLabel *>(control)))
+                continue;
+            bool inList = false;
+            for (QWidget *parent = control->parentWidget(); parent != content;
+                 parent = parent->parentWidget())
+                inList = inList || qobject_cast<QAbstractScrollArea *>(parent);
+            if (inList || qobject_cast<QAbstractSpinBox *>(control->parentWidget()))
+                continue;
+            // Text taller than the view is read in parts; a control must fit whole.
+            const QString name = state + QStringLiteral(" cannot scroll to ")
+                + QLatin1String(control->metaObject()->className()) + QLatin1Char(' ')
+                + control->objectName();
+            const int top = control->mapTo(content, QPoint()).y();
+            if (qobject_cast<QLabel *>(control) && control->height() > scroll->viewport()->height()) {
+                const int x = control->mapTo(scroll->viewport(), QPoint()).x();
+                QVERIFY2(x >= 0 && x + control->width() <= scroll->viewport()->width()
+                             && scroll->verticalScrollBar()->maximum()
+                                    >= top + control->height() - scroll->viewport()->height(),
+                         qPrintable(name));
+                continue;
+            }
+            scroll->verticalScrollBar()->setValue(top);
+            QVERIFY2(scroll->viewport()->rect().contains(
+                         QRect(control->mapTo(scroll->viewport(), QPoint()), control->size())),
+                     qPrintable(name));
+        }
+        scroll->verticalScrollBar()->setValue(0);
+    }
     // These lists only scroll vertically. Text fitting inside a row is not enough
     // if stale item-widget geometry puts whole columns outside the viewport.
     for (QListWidget *list : widget.findChildren<QListWidget *>()) {
@@ -2054,7 +2094,6 @@ void TstTranslationLayout::security()
         QCOMPARE(unencodable.focusWidget(), open);
         QTRY_VERIFY(inView(unencodable, *open));
     }
-
     {
         // The wheel picks another algorithm while the sections fit, but not while they
         // scroll. Qt passes only real wheel events on to the scroll area.

@@ -352,8 +352,8 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir "$mervin_build_dir" \
 
 With `QT_QPA_PLATFORM=offscreen`, the translation-layout executable supplies a
 1536 by 835 logical screen, matching the baseline Linux work area. It checks
-every main-menu column at both font sizes in dark and light themes. An explicit
-offscreen configuration remains unchanged.
+every main-menu column at both font sizes in dark and light themes, and that every
+window fits the work area. An explicit offscreen configuration remains unchanged.
 
 For offscreen checks at 125 percent scaling, configure the virtual screen as well
 as `QT_SCALE_FACTOR=1.25`. Scaling either the suite's logical screen or Qt's default
@@ -370,7 +370,9 @@ The suite requires 1536 by 864 logical screen pixels at device pixel ratio 1.25,
 checks window frames against the actual available work area, and checks footer
 actions. At the default font and window size, Settings General must show every
 group without scrolling. `MERVIN_LAYOUT_DESKTOP=compact` checks smaller work areas
-and verifies that scrolling reaches each General control. These modes show the
+and verifies that scrolling reaches each General control. In every mode, scrolling
+must reach each control and text in a dialog's `ContentScroll`, also at the smallest
+size, and the warnings and errors next to the footer must show in full. These modes show the
 windows instead of hiding them. Run desktop cases serially so concurrent windows
 do not affect placement. Linux runs do not establish Windows-only control fit.
 
