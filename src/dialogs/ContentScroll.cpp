@@ -1,6 +1,7 @@
 #include "dialogs/ContentScroll.h"
 
 #include <QAbstractSpinBox>
+#include <QApplication>
 #include <QComboBox>
 #include <QEvent>
 #include <QLayout>
@@ -50,6 +51,9 @@ ContentScroll::ContentScroll(QWidget *content, QWidget *parent)
     // colour over the dialog background (visible in light mode).
     holder->setAutoFillBackground(false);
     viewport()->setAutoFillBackground(false);
+    // QScrollArea reveals a control only when Tab moves between its own children,
+    // not when focus comes from the footer or from code.
+    connect(qApp, &QApplication::focusChanged, this, [this] { revealFocus(); });
 }
 
 QSize ContentScroll::sizeHint() const
@@ -98,6 +102,7 @@ bool ContentScroll::eventFilter(QObject *watched, QEvent *event)
             lastMinimumHeight_ = minimum;
             lastContentWidth_ = widget()->width();
         }
+        revealFocus();
     }
     // As in Settings, the wheel scrolls the content instead of changing a closed
     // dropdown or a number field under the pointer. An opened list keeps its own
@@ -110,6 +115,12 @@ bool ContentScroll::eventFilter(QObject *watched, QEvent *event)
     return QScrollArea::eventFilter(watched, event);
 }
 
+void ContentScroll::resizeEvent(QResizeEvent *event)
+{
+    QScrollArea::resizeEvent(event);
+    revealFocus();
+}
+
 void ContentScroll::showEvent(QShowEvent *event)
 {
     QScrollArea::showEvent(event);
@@ -120,6 +131,21 @@ void ContentScroll::showEvent(QShowEvent *event)
     // Restoring a minimized window keeps the size the user chose.
     if (!event->spontaneous())
         scheduleGrowth();
+}
+
+// ensureWidgetVisible() shows only a line edit's cursor, which can leave its frame cut off.
+void ContentScroll::reveal(const QWidget &child)
+{
+    const QRect bounds(child.mapTo(widget(), QPoint()), child.size());
+    ensureVisible(bounds.center().x(), bounds.center().y(), bounds.width() / 2, bounds.height() / 2);
+}
+
+// A focused control stays in view as the content's layout or the view changes, as
+// when the field to correct grows for its text.
+void ContentScroll::revealFocus()
+{
+    if (QWidget *focus = window()->focusWidget(); focus && widget()->isAncestorOf(focus))
+        reveal(*focus);
 }
 
 int ContentScroll::contentMinimumHeight(bool besideScrollBar) const

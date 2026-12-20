@@ -241,14 +241,15 @@ void SecurityDialog::setError(const QString &text)
     error_->setText(text);
     encryptForm_->setRowVisible(error_, !text.isEmpty());
     if (!text.isEmpty() && isVisible()) {
-        // Where the work area cannot hold the refusal as well, keep the refused field
-        // and its reason in view. The form lays out the new line on the next turn.
+        // Where the work area cannot hold the refusal as well, keep the reason and the
+        // field to correct in view. The form lays out the new line on the next turn.
         QTimer::singleShot(0, this, [this] {
             if (error_->isHidden())
                 return;
             sections_->growWindowToFit();
-            sections_->ensureWidgetVisible(error_, 0, 0);
-            sections_->ensureWidgetVisible(ownerEdit_, 0, 0);
+            sections_->reveal(*error_);
+            if (QWidget *field = focusWidget(); field && sections_->isAncestorOf(field))
+                sections_->reveal(*field);
         });
     }
     if (text.isEmpty() && !wasHidden && heightBeforeError_ > 0)

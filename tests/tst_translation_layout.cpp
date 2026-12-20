@@ -2036,6 +2036,24 @@ void TstTranslationLayout::security()
                                                             : QStringLiteral("32 characters")));
     }
 
+    {
+        // A password AES-128 cannot store is refused on its own field, which comes
+        // into view although the sections were scrolled to Encrypt below it.
+        mervin::SecurityDialog unencodable(plain_, mervin::QpdfService::Info{});
+        inspect(unencodable, QStringLiteral("Security before an unencodable open password"));
+        auto *sections = unencodable.findChild<QScrollArea *>(QStringLiteral("securitySections"));
+        auto *open = unencodable.findChild<QLineEdit *>(QStringLiteral("securityUserPassword"));
+        QVERIFY(sections && open);
+        open->setText(QStringLiteral("\u6587\u4ef6"));
+        unencodable.findChild<QComboBox *>(QStringLiteral("securityAlgorithm"))->setCurrentIndex(1);
+        sections->verticalScrollBar()->setValue(sections->verticalScrollBar()->maximum());
+        guard.start(50);
+        unencodable.findChild<QPushButton *>(QStringLiteral("securityEncrypt"))->click();
+        guard.stop();
+        QCOMPARE(unencodable.focusWidget(), open);
+        QTRY_VERIFY(inView(unencodable, *open));
+    }
+
     mervin::SecurityDialog::Request choices;
     choices.output = QStringLiteral("/srv/nas/docs/chosen-encrypted-copy.pdf");
     choices.userPassword = QStringLiteral("chosen open password");

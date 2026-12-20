@@ -9,8 +9,10 @@ namespace mervin {
 // The content never scrolls sideways, so the minimum width covers the content and
 // the vertical scroll bar. While the work area allows, the window grows when it
 // opens and when the content itself needs more height, so the content scrolls
-// only when it cannot fit or the user made the window smaller. The wheel scrolls
-// past closed dropdowns and number fields in the content without changing them.
+// only when it cannot fit or the user made the window smaller. A control that gains
+// focus scrolls into view and stays there while the content's layout changes. The
+// wheel scrolls past closed dropdowns and number fields in the content without
+// changing them.
 class ContentScroll final : public QScrollArea
 {
 public:
@@ -22,15 +24,19 @@ public:
     QSize minimumSizeHint() const override;
     // Grows the window toward its work area's height until the content needs no scrolling.
     void growWindowToFit();
+    // Scrolls until all of `child`, a widget in the content, is in view where it fits.
+    void reveal(const QWidget &child);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
 
 private:
     // The content's minimum height at the width it has with or without the scroll bar.
     int contentMinimumHeight(bool besideScrollBar) const;
     int extraWidth() const;
+    void revealFocus();
     void scheduleGrowth();
 
     int lastMinimumHeight_ = 0;
