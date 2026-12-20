@@ -1858,8 +1858,8 @@ void TstTranslationLayout::print()
     waitingPrinter.setPageSize(QPageSize(QPageSize::A4));
     PrintDialog::PrinterPreparer neverAnswers;
     neverAnswers.start = [](const QString &, std::optional<QPrinterInfo>, QPointer<QObject>,
+                            mervin::printing::PasswordAnswer,
                             std::function<void(std::shared_ptr<PrintDialog::Preparation>)>) {};
-    neverAnswers.buildHere = [](const QPrinterInfo &) { return std::unique_ptr<QPrinter>(); };
     const QString office = QStringLiteral("Office test printer");
     PrintDialog waitingDialog(&waitingPrinter, &engine, document.get(), 0, QPageLayout::Portrait, 1,
         QStringLiteral("structural-engineering-report"), nullptr, {},

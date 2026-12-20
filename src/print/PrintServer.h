@@ -6,6 +6,7 @@
 #include <QString>
 
 #include <functional>
+#include <memory>
 #include <optional>
 
 namespace mervin::printing {
@@ -35,6 +36,33 @@ struct Credentials
 
 // Blocks until the request is answered. None refuses it.
 using PasswordAnswer = std::function<std::optional<Credentials>(const PasswordRequest &)>;
+
+// A password request a worker thread hands to the GUI thread, which answers it with give().
+// Dropping the last copy of it unanswered refuses the request, so a request whose window is
+// gone never leaves its worker waiting.
+class PasswordAsk
+{
+public:
+    PasswordAsk();
+    ~PasswordAsk();
+    PasswordAsk(const PasswordAsk &) = delete;
+    PasswordAsk &operator=(const PasswordAsk &) = delete;
+
+    // None refuses the request. Only the first answer counts.
+    void give(std::optional<Credentials> credentials);
+    // The worker stopped waiting, so an answer would go nowhere.
+    bool abandoned() const;
+
+    // Hands a request to `post`, which passes it on to the GUI thread, and waits for the
+    // answer. With `stopped`, also gives up, with none, once it says so.
+    static std::optional<Credentials> wait(
+        const std::function<void(std::shared_ptr<PasswordAsk>)> &post,
+        const std::function<bool()> &stopped = {});
+
+private:
+    struct Reply;
+    std::shared_ptr<Reply> reply_;
+};
 
 // How the print server took the last request of some work.
 enum class Submission {

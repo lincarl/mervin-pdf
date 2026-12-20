@@ -3,6 +3,9 @@
 #include <QPrinterInfo>
 #include <QScopeGuard>
 
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <utility>
 
 #ifdef Q_OS_LINUX
@@ -166,6 +169,66 @@ void Answering::setUser(const QByteArray &user)
 #else
     Q_UNUSED(user);
 #endif
+}
+
+struct PasswordAsk::Reply
+{
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool done = false;
+    bool abandoned = false;
+    std::optional<Credentials> credentials;
+};
+
+PasswordAsk::PasswordAsk()
+    : reply_(std::make_shared<Reply>())
+{
+}
+
+PasswordAsk::~PasswordAsk()
+{
+    give(std::nullopt);
+}
+
+void PasswordAsk::give(std::optional<Credentials> credentials)
+{
+    std::lock_guard<std::mutex> lock(reply_->mutex);
+    if (reply_->done || reply_->abandoned) {
+        if (credentials)
+            credentials->password.fill('\0');
+        return;
+    }
+    reply_->credentials = std::move(credentials);
+    reply_->done = true;
+    reply_->changed.notify_all();
+}
+
+bool PasswordAsk::abandoned() const
+{
+    std::lock_guard<std::mutex> lock(reply_->mutex);
+    return reply_->abandoned;
+}
+
+std::optional<Credentials> PasswordAsk::wait(
+    const std::function<void(std::shared_ptr<PasswordAsk>)> &post,
+    const std::function<bool()> &stopped)
+{
+    auto ask = std::make_shared<PasswordAsk>();
+    const std::shared_ptr<Reply> reply = ask->reply_;
+    post(std::move(ask));
+    std::unique_lock<std::mutex> lock(reply->mutex);
+    // A stop sets no signal this wait could see, so look for it now and then.
+    while (!reply->done && !(stopped && stopped())) {
+        if (stopped)
+            reply->changed.wait_for(lock, std::chrono::milliseconds(100));
+        else
+            reply->changed.wait(lock);
+    }
+    if (!reply->done) {
+        reply->abandoned = true;
+        return std::nullopt;
+    }
+    return std::exchange(reply->credentials, std::nullopt);
 }
 
 Submission submissionFrom(std::optional<int> ippStatus, bool passwordDeclined)

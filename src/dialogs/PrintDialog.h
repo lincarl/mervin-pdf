@@ -2,6 +2,7 @@
 
 #include "print/PrintLayout.h"
 #include "print/PrintPreferences.h"
+#include "print/PrintServer.h"
 #include "print/PrinterSearch.h"
 
 #include <QDeadlineTimer>
@@ -73,27 +74,24 @@ public:
     using PrinterLookup = std::function<QPrinterInfo(const QString &printerName)>;
 
     // A QPrinter prepared for a printer, with the details it was built from. Null when
-    // the printer could not be found.
+    // the printer could not be found, or the print server's password request was not
+    // answered.
     struct Preparation
     {
         std::unique_ptr<QPrinter> printer;
         QPrinterInfo details;
-        bool passwordRefused = false; // the print server asked for a password
     };
     // Prepares the QPrinter for a chosen printer away from the GUI thread, as building it
     // asks the print server, which for a printer it discovered on the network asks that
     // printer too.
     struct PrinterPreparer
     {
-        // Prepares one for the printer `name`, from `details` when given, on another thread
-        // with password requests refused, and then calls `done` on the GUI thread unless
-        // `context` is gone.
+        // Prepares one for the printer `name`, from `details` when given, on another thread,
+        // where `answer` answers the print server's password requests, and then calls
+        // `done` on the GUI thread unless `context` is gone.
         std::function<void(const QString &name, std::optional<QPrinterInfo> details,
-                           QPointer<QObject> context,
+                           QPointer<QObject> context, mervin::printing::PasswordAnswer answer,
                            std::function<void(std::shared_ptr<Preparation>)> done)> start;
-        // Builds one on the GUI thread, where Qt's password dialog answers the print server.
-        // Null for null details.
-        std::function<std::unique_ptr<QPrinter>(const QPrinterInfo &details)> buildHere;
 
         explicit operator bool() const { return bool(start); }
     };
@@ -175,6 +173,9 @@ private:
     void dropDetails(const QString &name);
     void startPreparation(const QString &name);
     void prepared(const QString &name, std::shared_ptr<Preparation> result);
+    bool wanted(const QString &name) const;
+    void askPassword(const QString &name, const mervin::printing::PasswordRequest &request,
+                     const std::shared_ptr<mervin::printing::PasswordAsk> &ask);
     QString waitingNotice(const QString &name) const;
     void finishRestore(const mervin::printing::Preferences &saved, bool printerMissing);
     bool switchPrinter(const QString &name, bool again = false);

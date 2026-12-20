@@ -1939,7 +1939,7 @@ Print available. Pressing Print again within the system's double-click interval 
 nothing, so a double-click or a second Enter does not print on the replacement before
 the notice can be read. The system dialogue opens on the printer that replaces the gone
 one, or, when none is left, names the gone printer in the same way. While either button
-is handled, including the file picker, Qt's password dialog for the print server, which
+is handled, including the file picker, a password dialog for the print server, which
 choosing a printer can open, and the wait for an answer about a printer below, a search
 that finishes waits and applies only if the dialog stays open. The native print dialog
 opens after the dialog has closed, so no search reaches it.
@@ -1992,16 +1992,19 @@ cannot switch to, as above: the preview stays on the previous QPrinter, Print is
 available, and Print or the system dialogue button asks once more by preparing it again,
 waits for that answer with Print disabled, and goes on as above once it arrives. A choice
 of printer or of Print to file meanwhile ends that Print. A new list prepares again for a
-selected printer that could not be prepared. Preparing refuses the print server's
-password requests; after a refused one, the GUI thread builds that printer's QPrinter
-itself when the result arrives, where Qt's password dialog answers, as Print searches on
-the GUI thread after a search was refused a password. Windows, where no search runs,
-switches the QPrinter on the GUI thread as before.
+selected printer that could not be prepared. A password request of the print server
+while a printer is prepared goes, as for a print job (`printing::answeringPasswords()`),
+to a window-modal "Password required" dialog over the Print dialog, only while that
+printer is still the selected one the dialog waits for; otherwise, and when the Print
+dialog closes while the request is open, it is refused without leaving the preparation
+waiting. Cancel, or a refused request, ends the preparation as one that could not be
+prepared, without a second request, and Print asks again as above. So on Linux no chosen
+printer's QPrinter is built on the GUI thread. Windows, where no search runs, switches
+the QPrinter on the GUI thread as before.
 
 The GUI thread can still ask the print server in these places, and a server that does
 not answer then holds the dialog: on Windows, wherever a printer is chosen or Print or
-the system dialogue button asks again; on Linux, when preparing a printer's QPrinter was
-refused a password, as above; when Print finds no prepared QPrinter for the list's
+the system dialogue button asks again; when Print finds no prepared QPrinter for the list's
 default printer or no list yet; and when Print searches on the GUI thread after a search
 was refused a password.
 

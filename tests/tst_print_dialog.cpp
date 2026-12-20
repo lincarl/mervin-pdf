@@ -1,5 +1,7 @@
 #include "dialogs/PrintDialog.h"
+#include "dialogs/PrintPasswordDialog.h"
 #include "print/PrintPreviewWidget.h"
+#include "print/PrintServer.h"
 #include "render/Document.h"
 #include "render/RenderEngine.h"
 
@@ -30,11 +32,15 @@
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QUuid>
 #include <QtTest>
 
 #include <algorithm>
 #include <cmath>
+#include <future>
 #include <memory>
+#include <thread>
+#include <vector>
 
 using namespace mervin;
 
@@ -286,21 +292,38 @@ public:
     QStringList requested;
     QHash<const QPrinter *, QString> on;
     int destroyed = 0;
-    QStringList builtHere;
+
+    ~FakePreparer()
+    {
+        for (std::thread &thread : askers_)
+            thread.join();
+    }
 
     PrintDialog::PrinterPreparer preparer()
     {
         PrintDialog::PrinterPreparer preparer;
         preparer.start = [this](const QString &name, std::optional<QPrinterInfo>, QPointer<QObject>,
+                                printing::PasswordAnswer answer,
                                 std::function<void(std::shared_ptr<PrintDialog::Preparation>)> done) {
             requested.append(name);
-            pending_.append({name, std::move(done)});
-        };
-        preparer.buildHere = [this](const QPrinterInfo &details) -> std::unique_ptr<QPrinter> {
-            builtHere.append(details.printerName());
-            return make(hereName_);
+            pending_.append({name, std::move(answer), std::move(done)});
         };
         return preparer;
+    }
+
+    // From another thread, as the preparation would, the print server asks for a password
+    // while `name`'s QPrinter is prepared. The answer arrives in the future returned.
+    std::future<std::optional<printing::Credentials>> askPassword(const QString &name)
+    {
+        const auto request = std::ranges::find(pending_, name, &Pending::name);
+        Q_ASSERT(request != pending_.end());
+        auto answer = request->answer;
+        auto promise = std::make_shared<std::promise<std::optional<printing::Credentials>>>();
+        auto future = promise->get_future();
+        askers_.emplace_back([answer, promise] {
+            promise->set_value(answer({QStringLiteral("print-user"), false, false}));
+        });
+        return future;
     }
 
     PrintDialog::PrinterCheck check()
@@ -309,17 +332,15 @@ public:
     }
 
     // Answers the oldest request for `name`, with a QPrinter on it when it was found.
-    void answer(const QString &name, bool found = true, bool passwordRefused = false)
+    void answer(const QString &name, bool found = true)
     {
         const auto request = std::ranges::find(pending_, name, &Pending::name);
         QVERIFY(request != pending_.end());
         const Pending answered = *request;
         pending_.erase(request);
         auto result = std::make_shared<PrintDialog::Preparation>();
-        result->passwordRefused = passwordRefused;
-        if (found && !passwordRefused)
+        if (found)
             result->printer = make(name);
-        hereName_ = name;
         answered.done(std::move(result));
     }
 
@@ -347,10 +368,11 @@ private:
     struct Pending
     {
         QString name;
+        printing::PasswordAnswer answer;
         std::function<void(std::shared_ptr<PrintDialog::Preparation>)> done;
     };
     QList<Pending> pending_;
-    QString hereName_;
+    std::vector<std::thread> askers_;
 };
 
 } // namespace
@@ -417,7 +439,8 @@ private slots:
     void quickPreparationShowsNoWaitingNotice();
     void preparationForAnotherPrinterChangesNothing();
     void closedDialogDropsALatePreparation();
-    void refusedPasswordBuildsThePrinterHere();
+    void preparationAsksForThePasswordOverTheDialog();
+    void passwordRequestsEndWithTheirPrinter();
     void printWaitsForAGonePrinterToBeAskedAgain();
     void restoredPrinterWaitsForItsPaper();
     void firstSearchWaitsForThePrinterItShows();
@@ -3037,9 +3060,10 @@ void TstPrintDialog::closedDialogDropsALatePreparation()
     QCOMPARE(fake.destroyed, 1);
 }
 
-// When the print server asked for a password while the QPrinter was prepared, the GUI
-// thread builds it, where Qt's password dialog can answer, as the printer search does.
-void TstPrintDialog::refusedPasswordBuildsThePrinterHere()
+// The print server asks for a password while a chosen printer's QPrinter is prepared. A
+// dialog over the Print dialog asks, and its answer goes back to the preparation. Cancel
+// sends none and leaves the Print dialog usable.
+void TstPrintDialog::preparationAsksForThePasswordOverTheDialog()
 {
     RenderEngine engine;
     auto document = engine.openDocument(sourcePath_);
@@ -3052,15 +3076,93 @@ void TstPrintDialog::refusedPasswordBuildsThePrinterHere()
     auto *print = dialog->findChild<QPushButton *>("printConfirm");
     QVERIFY(printers && toFile && print);
     dialog->show();
+    QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
     toFile->setChecked(false);
+    const QByteArray typed = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    QList<QWidget *> parents;
+    bool cancel = false;
+    QTimer answering;
+    QObject::connect(&answering, &QTimer::timeout, dialog.get(), [&] {
+        auto *asking = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget());
+        if (!asking)
+            return;
+        parents.append(asking->parentWidget());
+        if (cancel) {
+            asking->reject();
+            return;
+        }
+        asking->findChild<QLineEdit *>("printPasswordField")->setText(QString::fromLatin1(typed));
+        asking->accept();
+    });
+    answering.start(10);
+
     printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
-    QVERIFY(fake.builtHere.isEmpty());
-    fake.answer(QStringLiteral("Home"), true, true);
-    QCOMPARE(fake.builtHere.size(), 1);
+    auto given = fake.askPassword(QStringLiteral("Home"));
+    QTRY_VERIFY(given.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+    const auto credentials = given.get();
+    QVERIFY(credentials);
+    QCOMPARE(credentials->user, QStringLiteral("print-user"));
+    // Compared without QCOMPARE, which would print the password on failure.
+    QVERIFY(credentials->password == typed);
+    fake.answer(QStringLiteral("Home"));
     QTRY_VERIFY(print->isEnabled());
-    const auto chosen = dialog->takePrinter();
-    QVERIFY(chosen);
-    QCOMPARE(fake.on.value(chosen.get()), QStringLiteral("Home"));
+
+    cancel = true;
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Lab")));
+    auto none = fake.askPassword(QStringLiteral("Lab"));
+    QTRY_VERIFY(none.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+    QVERIFY(!none.get());
+    fake.answer(QStringLiteral("Lab"), false);
+    QTRY_VERIFY(print->isEnabled());
+    QCOMPARE(parents, (QList<QWidget *>{dialog.get(), dialog.get()}));
+    QVERIFY(dialog->isVisible());
+}
+
+// A password request for a printer the dialog no longer waits for is refused without
+// asking, and so is one still open when the Print dialog closes, without leaving the
+// preparation waiting.
+void TstPrintDialog::passwordRequestsEndWithTheirPrinter()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+    QVERIFY(printers && toFile);
+    dialog->show();
+    QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+    toFile->setChecked(false);
+    int shown = 0;
+    bool closeDialog = false;
+    QTimer watching;
+    QObject::connect(&watching, &QTimer::timeout, [&] {
+        auto *asking = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget());
+        if (!asking)
+            return;
+        ++shown;
+        if (closeDialog)
+            dialog.reset();
+        else
+            asking->reject();
+    });
+    watching.start(10);
+
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Lab")));
+    auto stale = fake.askPassword(QStringLiteral("Home"));
+    QTRY_VERIFY(stale.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+    QVERIFY(!stale.get());
+    QCOMPARE(shown, 0);
+
+    closeDialog = true;
+    auto open = fake.askPassword(QStringLiteral("Lab"));
+    QTRY_VERIFY(open.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+    QVERIFY(!open.get());
+    QCOMPARE(shown, 1);
+    QVERIFY(!dialog);
 }
 
 // A printer whose QPrinter could not be prepared is asked about again at Print, as without

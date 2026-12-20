@@ -60,9 +60,6 @@
 #include <QWidgetAction>
 
 #include <algorithm>
-#include <chrono>
-#include <condition_variable>
-#include <mutex>
 #include <unordered_map>
 
 using mervin::TabPage;
@@ -2698,68 +2695,25 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     page->startOperation(std::move(print));
 }
 
-// A print job's wait for the answer to a password request. The GUI thread holds it while
-// it asks, and dropping its last copy unanswered refuses the request.
-struct MainWindow::PrintPasswordAsk
-{
-    struct Reply
-    {
-        std::mutex mutex;
-        std::condition_variable changed;
-        bool done = false;
-        bool abandoned = false; // the job stopped waiting
-        std::optional<mervin::printing::Credentials> credentials;
-    };
-    std::shared_ptr<Reply> reply = std::make_shared<Reply>();
-
-    ~PrintPasswordAsk() { give(std::nullopt); }
-
-    void give(std::optional<mervin::printing::Credentials> credentials)
-    {
-        std::lock_guard<std::mutex> lock(reply->mutex);
-        if (reply->done || reply->abandoned) {
-            if (credentials)
-                credentials->password.fill('\0');
-            return;
-        }
-        reply->credentials = std::move(credentials);
-        reply->done = true;
-        reply->changed.notify_all();
-    }
-
-    bool abandoned() const
-    {
-        std::lock_guard<std::mutex> lock(reply->mutex);
-        return reply->abandoned;
-    }
-};
-
 std::optional<mervin::printing::Credentials> MainWindow::askPrintPassword(
     QPointer<TabPage> page, const QString &printer, const mervin::printing::PasswordRequest &request)
 {
     mervin::job::waitingForUser(true);
     const auto answered = qScopeGuard([] { mervin::job::waitingForUser(false); });
-    auto ask = std::make_shared<PrintPasswordAsk>();
-    const auto reply = ask->reply;
-    mervin::background::post(page, [page, printer, request, ask = std::move(ask)] {
-        showPrintPassword(page, printer, request, ask);
-    });
-    std::unique_lock<std::mutex> lock(reply->mutex);
-    // Stop sets no signal this wait could see, so look for it now and then.
-    while (!reply->done && !mervin::job::stopped())
-        reply->changed.wait_for(lock, std::chrono::milliseconds(100));
-    if (!reply->done) {
-        reply->abandoned = true;
-        return std::nullopt;
-    }
-    return std::exchange(reply->credentials, std::nullopt);
+    return mervin::printing::PasswordAsk::wait(
+        [&](std::shared_ptr<mervin::printing::PasswordAsk> ask) {
+            mervin::background::post(page, [page, printer, request, ask = std::move(ask)] {
+                showPrintPassword(page, printer, request, ask);
+            });
+        },
+        [] { return mervin::job::stopped(); });
 }
 
 // Shows the password request in the current owner of the source tab once its queued tab
 // changes are done. A window in the tray refuses it.
 void MainWindow::showPrintPassword(QPointer<TabPage> page, const QString &printer,
                                    const mervin::printing::PasswordRequest &request,
-                                   const std::shared_ptr<PrintPasswordAsk> &ask)
+                                   const std::shared_ptr<mervin::printing::PasswordAsk> &ask)
 {
     auto *window = page ? qobject_cast<MainWindow *>(page->window()) : nullptr;
     if (!window || ask->abandoned())

@@ -1,6 +1,7 @@
 #include "dialogs/PrintDialog.h"
 
 #include "dialogs/LayoutMinimum.h"
+#include "dialogs/PrintPasswordDialog.h"
 #include "io/Background.h"
 #include "print/PageRange.h"
 #include "print/PrintServer.h"
@@ -1152,8 +1153,20 @@ void PrintDialog::startPreparation(const QString &name)
     std::optional<QPrinterInfo> details;
     if (known != printers_.cend() && !known->isNull())
         details = *known;
-    preparer_.start(name, details, this,
-                    [self = QPointer<PrintDialog>(this), name](std::shared_ptr<Preparation> result) {
+    const QPointer<PrintDialog> self(this);
+    // On the preparing thread: the request goes to this dialog, which asks while it still
+    // waits for this printer. A dialog that is gone drops it, which refuses it.
+    auto answer = [self, name](const mervin::printing::PasswordRequest &request) {
+        return mervin::printing::PasswordAsk::wait(
+            [&](std::shared_ptr<mervin::printing::PasswordAsk> ask) {
+                mervin::background::post(self, [self, name, request, ask = std::move(ask)] {
+                    if (self)
+                        self->askPassword(name, request, ask);
+                });
+            });
+    };
+    preparer_.start(name, details, this, std::move(answer),
+                    [self, name](std::shared_ptr<Preparation> result) {
         if (self)
             self->prepared(name, std::move(result));
     });
@@ -1166,11 +1179,7 @@ void PrintDialog::prepared(const QString &name, std::shared_ptr<Preparation> res
 {
     preparing_.remove(name);
     const bool opened = openedWith_ && openedWith_->printer == name;
-    const auto wanted = [this, &name, opened] {
-        return printerCombo_->currentData().toString() == name
-               && (!printToFile_->isChecked() || opened || resume_ != Resume::None);
-    };
-    if (!wanted()) {
+    if (!wanted(name)) {
         if (opened) {
             openedWith_.reset();
             endOpening();
@@ -1182,14 +1191,6 @@ void PrintDialog::prepared(const QString &name, std::shared_ptr<Preparation> res
             finishCommitting(false);
         }
         return;
-    }
-    if (result->passwordRefused) {
-        // As the printer search does after a refused request, the GUI thread asks, where
-        // Qt's password dialog answers the print server.
-        result->details = printerInfo(name);
-        result->printer = preparer_.buildHere(result->details);
-        if (!wanted())
-            return;
     }
     if (!printers_.contains(name))
         printers_.insert(name, result->details);
@@ -1228,6 +1229,39 @@ void PrintDialog::prepared(const QString &name, std::shared_ptr<Preparation> res
         schedulePreview();
         break;
     }
+}
+
+// Whether a QPrinter prepared for `name` is still of use: `name` is the selected printer,
+// and Print to file is not selected unless the first search's showing or Print or the
+// system dialogue button waits for it.
+bool PrintDialog::wanted(const QString &name) const
+{
+    return printerCombo_->currentData().toString() == name
+           && (!printToFile_->isChecked() || (openedWith_ && openedWith_->printer == name)
+               || resume_ != Resume::None);
+}
+
+// The print server asks for a password while `name`'s QPrinter is prepared. Asks in a
+// dialog over this one, but only while it still waits for that printer, and refuses
+// otherwise. Another request of the same preparation after Cancel is refused without
+// asking (answeringPasswords()).
+void PrintDialog::askPassword(const QString &name, const mervin::printing::PasswordRequest &request,
+                              const std::shared_ptr<mervin::printing::PasswordAsk> &ask)
+{
+    if (!isVisible() || !preparing_.contains(name) || !wanted(name)) {
+        ask->give(std::nullopt);
+        return;
+    }
+    const QPointer<PrintDialog> self(this);
+    const QPointer<mervin::PrintPasswordDialog> asking(
+        new mervin::PrintPasswordDialog(name, request, this));
+    asking->setWindowModality(Qt::WindowModal);
+    const bool accepted = asking->exec() == QDialog::Accepted;
+    std::optional<mervin::printing::Credentials> credentials;
+    if (accepted && asking && self && wanted(name))
+        credentials = asking->takeCredentials();
+    delete asking.data(); // closing this dialog meanwhile deletes it with its parent
+    ask->give(std::move(credentials));
 }
 
 QString PrintDialog::waitingNotice(const QString &name) const
@@ -1586,23 +1620,29 @@ std::future<QList<QPrinterInfo>> PrintDialog::findPrinters()
 PrintDialog::PrinterPreparer PrintDialog::backgroundPreparer()
 {
     PrinterPreparer preparer;
-    preparer.buildHere = [](const QPrinterInfo &details) -> std::unique_ptr<QPrinter> {
-        // QPrinter looks for a printer itself without one.
-        if (details.isNull())
-            return nullptr;
-        return std::make_unique<QPrinter>(details, QPrinter::HighResolution);
-    };
-    preparer.start = [build = preparer.buildHere](
-                         const QString &name, std::optional<QPrinterInfo> details,
-                         QPointer<QObject> context,
-                         std::function<void(std::shared_ptr<Preparation>)> done) {
+    preparer.start = [](const QString &name, std::optional<QPrinterInfo> details,
+                        QPointer<QObject> context, mervin::printing::PasswordAnswer answer,
+                        std::function<void(std::shared_ptr<Preparation>)> done) {
         // It can wait for a print server that does not answer, so nothing waits for it.
         mervin::background::startUnawaited([=] {
             auto result = std::make_shared<Preparation>();
-            result->passwordRefused = mervin::printing::refusingPasswords([&] {
-                result->details = details ? *details : QPrinterInfo::printerInfo(name);
-                result->printer = build(result->details);
-            });
+            bool declined = false;
+            mervin::printing::answeringPasswords(
+                [&](const mervin::printing::PasswordRequest &request) {
+                    auto credentials = answer(request);
+                    declined = declined || !credentials;
+                    return credentials;
+                },
+                [&] {
+                    result->details = details ? *details : QPrinterInfo::printerInfo(name);
+                    // QPrinter looks for a printer itself without one.
+                    if (!result->details.isNull())
+                        result->printer = std::make_unique<QPrinter>(result->details,
+                                                                     QPrinter::HighResolution);
+                });
+            // Without the password, Qt may have built it without the print server's answers.
+            if (declined)
+                result->printer.reset();
             // A dialog that is gone drops it, which destroys its QPrinter.
             mervin::background::post(context, [done, result] { done(result); });
         });
