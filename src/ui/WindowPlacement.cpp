@@ -29,11 +29,14 @@ public:
     {
         if (event->type() == QEvent::Move) {
             // An X11 window manager can report the native frame only with a later
-            // move, after the fits for Show ran, so fit again when the frame changed.
+            // move, after the fits for Show ran without one, so fit again once it is
+            // reported. A frame that changes later, as between screens with different
+            // scaling, leaves the window where the user put it.
             auto *window = qobject_cast<QWidget *>(object);
             if (window && window->isWindow() && window->isVisible()
                 && window->property("_mervinFrame").isValid()
-                && window->property("_mervinFrame").toSize() != frameSize(*window))
+                && window->property("_mervinFrame").toSize().isEmpty()
+                && !frameSize(*window).isEmpty())
                 schedule(*window);
             return false;
         }

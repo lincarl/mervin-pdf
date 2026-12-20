@@ -100,8 +100,9 @@ Qt restores saved geometry when creating a window. On Windows, opening a file
 in a minimized window uses `SW_RESTORE` to restore the previous position and
 maximized state. `WindowPlacement` fits new and growing windows to the work
 area. An X11 window manager can report a new window's frame only with a later move,
-after those fits, so a window whose frame changed is fitted again then. Other moves
-keep the window where it is. It ignores spontaneous show events and any native
+after those fits, so a window fitted without a frame is fitted again once its frame is
+reported. Other moves, also ones that change a frame already reported, as between
+screens with different scaling, keep the window where it is. It ignores spontaneous show events and any native
 resize that arrives while Qt still considers the window minimized.
 
 The permanent document tab row follows its layout's minimum height, so a larger
