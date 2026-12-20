@@ -424,6 +424,7 @@ private slots:
     void printerWithDroppedDetailsIsPreparedAgain();
     void stepsThatWaitedRunWhenTheWaitEndsOtherwise();
     void printPressedWhileTheSystemDialogueWaitsChangesNothing();
+    void firstSearchRestoresSavedChoicesWhenItsPrinterIsGone();
 
 private:
     QTemporaryDir files_;
@@ -3252,6 +3253,37 @@ void TstPrintDialog::printPressedWhileTheSystemDialogueWaitsChangesNothing()
     const auto chosen = dialog->takePrinter();
     QVERIFY(chosen);
     QCOMPARE(fake.on.value(chosen.get()), QStringLiteral("Home"));
+}
+
+// A dialog opened without printers with saved choices for Home. The first search finds
+// printers, but its default printer's QPrinter cannot be prepared. The saved choices still
+// apply, as when the search shows what the dialog would have opened with.
+void TstPrintDialog::firstSearchRestoresSavedChoicesWhenItsPrinterIsGone()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    configurePrinter(printer);
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "coloured", nullptr, onePaperEach(), listOf({}), fake.check(),
+                           PrintDialog::PrinterSwitch(), PrintDialog::PrinterLookup(),
+                           fake.preparer());
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    auto *copies = dialog.findChild<QSpinBox *>("printCopies");
+    QVERIFY(printers && toFile && copies);
+    dialog.restorePreferences(savedForHome(dialog));
+    dialog.show();
+    QVERIFY(toFile->isChecked());
+    dialog.updatePrinters({namedPrinters({"Office", "Home"}), "Office"});
+    QCOMPARE(fake.requested, QStringList{"Office"});
+    fake.answer(QStringLiteral("Office"), false);
+    QVERIFY(!toFile->isChecked());
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
+    QCOMPARE(copies->value(), 3);
+    QCOMPARE(fake.requested, (QStringList{"Office", "Home"}));
 }
 
 QTEST_MAIN(TstPrintDialog)

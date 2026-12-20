@@ -1207,8 +1207,10 @@ void PrintDialog::prepared(const QString &name, std::shared_ptr<Preparation> res
         const OpenedWith shown = *std::exchange(openedWith_, std::nullopt);
         endOpening();
         // Only while the user has changed nothing since the search, as the search did.
-        if (usable && preferences() == shown.shown)
-            showOpenedWithPrinters(shown.saved, *printer_);
+        // Without a QPrinter for the printer, the defaults come from the given one, and the
+        // saved choices still apply.
+        if (preferences() == shown.shown)
+            showOpenedWithPrinters(shown.saved, usable ? *printer_ : *given_);
         return;
     }
     updateWaiting();
