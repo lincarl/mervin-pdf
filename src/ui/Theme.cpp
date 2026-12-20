@@ -810,7 +810,8 @@ QString Theme::buildStyleSheet(const QPalette &pal, const QString &accentHex, co
     // The one red in the dialog: a range that does not resolve blocks the Merge
     // or Extract button, so the reason has to read as a blocker, not as a hint.
     // Security's refusal of an owner password that repeats the open password is a blocker too.
-    add(QStringLiteral("QLabel#mergeError, QLabel#extractError, QLabel#securityError { color:%1; }")
+    add(QStringLiteral("QLabel#mergeError, QLabel#extractError, QLabel#securityError, "
+        "QLabel#printPasswordRefused, QLabel#printPasswordInsecure { color:%1; }")
             .arg(css(t.inkDanger)));
     add(QStringLiteral("QToolButton#rowListX { padding:0; }"));
 

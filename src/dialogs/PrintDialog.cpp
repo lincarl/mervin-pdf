@@ -1,7 +1,10 @@
 #include "dialogs/PrintDialog.h"
 
 #include "dialogs/LayoutMinimum.h"
+#include "dialogs/PrintPasswordDialog.h"
+#include "io/Background.h"
 #include "print/PageRange.h"
+#include "print/PrintServer.h"
 #include "print/PrintPreviewWidget.h"
 #include "render/Document.h"
 #include "ui/Icons.h"
@@ -57,6 +60,9 @@ namespace {
 // The settings column fits English at this width. A longer translation widens it.
 constexpr int kSettingsWidth = 390;
 constexpr int kDefaultPaperSizeRole = Qt::UserRole + 1;
+// How long the chosen printer's QPrinter may take before the preview says what it waits
+// for. A quicker answer keeps the previous preview, without a flash.
+constexpr int kWaitingNoticeMs = 300;
 constexpr QPageSize::PageSizeId kCommonSizes[] = {
     QPageSize::A3, QPageSize::A4, QPageSize::A5, QPageSize::B4, QPageSize::B5,
     QPageSize::Letter, QPageSize::Legal, QPageSize::Tabloid, QPageSize::Executive,
@@ -158,9 +164,11 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                          const QString &suggestedFileName, QWidget *parent, PaperQuery paperQuery,
                          std::optional<mervin::printing::PrinterList> available,
                          PrinterCheck printerCheck, PrinterSwitch printerSwitch,
-                         PrinterLookup printerLookup)
+                         PrinterLookup printerLookup, PrinterPreparer preparer)
     : QDialog(parent)
     , printer_(printer)
+    , given_(printer)
+    , preparer_(std::move(preparer))
     , pageCount_(document ? document->pageCount() : 0)
     , currentPage_(qBound(1, currentPage, qMax(1, pageCount_)))
     , suggestedFileName_(suggestedFileName)
@@ -543,41 +551,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     systemButton->setEnabled(!printers.isEmpty());
     systemButton->setAutoDefault(false);
     systemButton->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P));
-    connect(systemButton, &QPushButton::clicked, this, [this] {
-        endOpening();
-        committing_ = true;
-        bool accepted = false;
-        const auto finish = qScopeGuard([this, &accepted] { finishCommitting(accepted); });
-        // The system dialogue opens on the selected printer, or on the printer that
-        // replaces it when it is gone.
-        QString gone;
-        if (!useSelectedPrinter(&gone)) {
-            if (!gone.isEmpty())
-                showPrinterGone(gone);
-            return;
-        }
-        // Live preview changes the supplied printer. Restore the saved baseline
-        // before native handoff, or the constructor defaults for an unsaved file. On a
-        // PDF QPrinter, which only tests let through, clearing the file name would make
-        // Qt look for a printer itself.
-        if (printer_->outputFormat() == QPrinter::NativeFormat)
-            printer_->setOutputFileName(QString());
-        printer_->setPageLayout(nativeSettings_.layout);
-        if (printerSelectionChanged_) {
-            const QPageSize defaultSize = selectedPrinterDefaultPageSize();
-            if (defaultSize.isValid())
-                printer_->setPageSize(defaultSize);
-        }
-        printer_->setPageOrientation(nativeSettings_.layout.orientation());
-        printer_->setCopyCount(nativeSettings_.copies);
-        printer_->setColorMode(nativeSettings_.colour);
-        printer_->setDuplex(nativeSettings_.duplex);
-        printer_->setFromTo(nativeSettings_.from, nativeSettings_.to);
-        printer_->setPrintRange(nativeSettings_.range);
-        useSystemDialog_ = true;
-        accepted = true;
-        QDialog::accept();
-    });
+    connect(systemButton, &QPushButton::clicked, this, &PrintDialog::useSystemDialogue);
     connect(printButton_, &QPushButton::clicked, this, &PrintDialog::accept);
     connect(cancelButton, &QPushButton::clicked, this, &PrintDialog::reject);
     layout->addLayout(buttons);
@@ -590,15 +564,44 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
             refreshPreview();
     });
     connect(this, &QDialog::finished, previewTimer_, &QTimer::stop);
+    waitingNotice_ = new QTimer(this);
+    waitingNotice_->setSingleShot(true);
+    waitingNotice_->setInterval(kWaitingNoticeMs);
+    connect(waitingNotice_, &QTimer::timeout, this, [this] {
+        if (waiting()) {
+            noticeShown_ = true;
+            preview_->clear(waitingNotice(printerCombo_->currentData().toString()));
+        }
+    });
     connect(printerCombo_, &QComboBox::currentIndexChanged, this, [this] {
-        // QPrinter can carry the previous device's paper size across setPrinterName().
-        // Select the driver's default before any refresh applies the dialog's options.
+        // A choice made while Print waits for an answer about a gone printer ends Print.
+        if (resume_ != Resume::None && !replacing_) {
+            resume_ = Resume::None;
+            finishCommitting(false);
+        }
         printerSelectionChanged_ = true;
         unswitchable_.clear();
-        const QPageSize defaultSize = selectedPrinterDefaultPageSize();
-        refreshPaperSizes(defaultSize.isValid() ? defaultSize
-            : paperSizeCombo_->currentData().value<QPageSize>());
-        schedulePreview();
+        defaultPaperFor_.clear();
+        endUnwantedPassword();
+        // QPrinter can carry the previous device's paper size across setPrinterName().
+        // Select the driver's default before any refresh applies the dialog's options.
+        whenReady([this] {
+            printerSelectionChanged_ = true;
+            // Under Print to file nothing waits for the printer, whose details may be
+            // unread, and reading them here would ask the print server on this thread. The
+            // paper stays, and its default applies once they arrive (see prepared()).
+            const QString name = printerCombo_->currentData().toString();
+            if (preparer_ && printToFile_->isChecked() && !name.isEmpty()
+                && !printers_.contains(name)) {
+                defaultPaperFor_ = name;
+                schedulePreview();
+                return;
+            }
+            const QPageSize defaultSize = selectedPrinterDefaultPageSize();
+            refreshPaperSizes(defaultSize.isValid() ? defaultSize
+                : paperSizeCombo_->currentData().value<QPageSize>());
+            schedulePreview();
+        });
     });
     for (QComboBox *combo : {paperSizeCombo_, colorCombo_, qualityCombo_,
                             scaleCombo_, alignmentCombo_, pageOrientationCombo_})
@@ -636,10 +639,19 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
         }
     }
     connect(printToFile_, &QCheckBox::toggled, this, [this] {
-        refreshPaperSizes(paperSizeCombo_->currentData().value<QPageSize>());
-        schedulePreview();
+        if (resume_ != Resume::None) {
+            resume_ = Resume::None;
+            finishCommitting(false);
+        }
+        endUnwantedPassword();
+        whenReady([this] {
+            refreshPaperSizes(paperSizeCombo_->currentData().value<QPageSize>());
+            schedulePreview();
+        });
     });
     connect(twoSidedCheck_, &QCheckBox::toggled, this, &PrintDialog::schedulePreview);
+    // A paper the user picks replaces a printer's default that waits for its details.
+    connect(paperSizeCombo_, &QComboBox::activated, this, [this] { defaultPaperFor_.clear(); });
     connect(previousButton_, &QPushButton::clicked, this, [this] {
         if (previewIndex_ > 0) {
             --previewIndex_;
@@ -705,7 +717,11 @@ bool PrintDialog::eventFilter(QObject *watched, QEvent *event)
     }
     if (input) {
         for (QObject *object = watched; object; object = object->parent()) {
+            // Answering the print server's password request changes nothing here.
+            if (qobject_cast<mervin::PrintPasswordDialog *>(object))
+                break;
             if (object == this) {
+                openedWith_.reset();
                 endOpening();
                 break;
             }
@@ -717,7 +733,8 @@ bool PrintDialog::eventFilter(QObject *watched, QEvent *event)
 void PrintDialog::endOpening()
 {
     opening_.reset();
-    qApp->removeEventFilter(this);
+    if (!openedWith_)
+        qApp->removeEventFilter(this);
 }
 
 QString PrintDialog::printerLabel(const mervin::printing::Printer &printer)
@@ -744,6 +761,7 @@ void PrintDialog::updatePrinters(const mervin::printing::PrinterList &list)
         deferred_ = list;
         return;
     }
+    const auto closeUnwanted = qScopeGuard([this] { endUnwantedPassword(); });
     unswitchable_.clear();
     const std::optional<Opening> opening = std::exchange(opening_, std::nullopt);
     endOpening();
@@ -752,13 +770,26 @@ void PrintDialog::updatePrinters(const mervin::printing::PrinterList &list)
     defaultName_ = list.defaultName;
     refreshCapabilities(list.printers);
     applyPrinters(list);
+    // A printer Qt could not switch to is asked about again after a new list.
+    if (waiting())
+        whenReady([] {});
     if (!untouched || list.printers.isEmpty())
         return;
     // The dialog may have opened from a list that lacked these printers. Show what it
     // would have opened with from this one.
-    if (!hadPrinters)
-        showOpenedWithPrinters(opening->saved);
-    else if (opening->saved && opening->savedPrinterMissing
+    if (!hadPrinters) {
+        const QString name = printerCombo_->currentData().toString();
+        if (!preparer_) {
+            QPrinter fresh(printerInfo(name), QPrinter::HighResolution);
+            showOpenedWithPrinters(opening->saved, fresh);
+        } else {
+            // Shown once the printer's new QPrinter arrives, if the user changed nothing.
+            openedWith_ = OpenedWith{name, opening->saved, preferences()};
+            qApp->installEventFilter(this);
+            if (!preparing_.contains(name))
+                startPreparation(name);
+        }
+    } else if (opening->saved && opening->savedPrinterMissing
              && printerCombo_->findData(opening->saved->printerName) >= 0)
         restorePreferences(*opening->saved);
 }
@@ -781,10 +812,10 @@ void PrintDialog::takePrinterDefaults(const QPrinter &printer)
 // Shows what a dialog opened with the listed printers shows: the printer QPrinter
 // chooses, already selected, with the defaults of a new QPrinter on it, as Print
 // configures that QPrinter, and then `saved` on top.
-void PrintDialog::showOpenedWithPrinters(const std::optional<mervin::printing::Preferences> &saved)
+void PrintDialog::showOpenedWithPrinters(const std::optional<mervin::printing::Preferences> &saved,
+                                         QPrinter &fresh)
 {
     const QPrinterInfo info = printerInfo(printerCombo_->currentData().toString());
-    QPrinter fresh(info, QPrinter::HighResolution);
     if (const QPageSize paper = info.defaultPageSize(); paper.isValid())
         fresh.setPageSize(paper);
     fresh.setPageOrientation(initialOrientation_);
@@ -820,7 +851,7 @@ void PrintDialog::refreshCapabilities(const mervin::printing::Printers &printers
         if (found.info)
             printers_.insert(found.name, *found.info);
         else if (found.name != selected)
-            printers_.remove(found.name);
+            dropDetails(found.name);
         if (!found.info && found.name == selected)
             continue;
         if (const int index = printerCombo_->findData(found.name); index >= 0)
@@ -875,7 +906,7 @@ void PrintDialog::applyPrinters(const mervin::printing::PrinterList &list)
             const QString name = printerCombo_->itemData(i).toString();
             if (name.isEmpty() ? !printers.isEmpty() : !listed(name) && name != selected) {
                 printerCombo_->removeItem(i);
-                printers_.remove(name);
+                dropDetails(name);
                 paperCapabilities_.remove(name);
             }
         }
@@ -912,13 +943,14 @@ void PrintDialog::replaceSelectedPrinter(const QString &removed)
         if (!name.isEmpty() && name != removed)
             names.append(name);
     }
-    printers_.remove(removed);
+    dropDetails(removed);
     paperCapabilities_.remove(removed);
     if (names.isEmpty()) {
         {
             const QSignalBlocker blocker(printerCombo_);
             printerCombo_->clear();
-            printers_.clear();
+            for (const QString &name : printers_.keys())
+                dropDetails(name);
             paperCapabilities_.clear();
             showNoPrinters();
         }
@@ -946,29 +978,363 @@ void PrintDialog::replaceSelectedPrinter(const QString &removed)
 // Print must not go to another printer than the one shown. Qt keeps a QPrinter on its
 // previous printer when asked for one that no longer exists. A queue removed after the
 // switch is left to the print job, which asks the print server away from the GUI thread.
-bool PrintDialog::onPrinter(const QString &name) const
+bool PrintDialog::onPrinter(const QPrinter &printer, const QString &name) const
 {
     if (printerCheck_)
-        return printerCheck_(*printer_, name);
-    return printer_->outputFormat() == QPrinter::NativeFormat && printer_->printerName() == name;
+        return printerCheck_(printer, name);
+    return printer.outputFormat() == QPrinter::NativeFormat && printer.printerName() == name;
 }
 
 // Puts the QPrinter on the selected printer, or on the printer that replaces it as when a
-// search no longer finds it, until one takes it or none is left. Returns whether one took
-// it. `gone` receives the first printer that could not be used. A printer Qt could not
-// switch to earlier is asked about again, as it may be back.
-bool PrintDialog::useSelectedPrinter(QString *gone)
+// search no longer finds it, until one takes it or none is left. `gone` receives the first
+// printer that could not be used. A printer Qt could not switch to earlier is asked about
+// again, as it may be back. With a preparer, that answer and the QPrinter of a replacing
+// printer can arrive later, and Print or the system dialogue button goes on then. They use
+// the paper shown at the press, so a printer's default paper that still waits for its
+// details is dropped.
+PrintDialog::Use PrintDialog::useSelectedPrinter(QString *gone)
 {
+    defaultPaperFor_.clear();
     for (;;) {
         const QString name = printerCombo_->currentData().toString();
-        if (switchPrinter(name, true))
-            return true;
+        if (!preparer_) {
+            if (switchPrinter(name, true))
+                return Use::Ready;
+        } else if (!name.isEmpty()) {
+            if (usePreparedFor(name))
+                return Use::Ready;
+            if (preparing_.contains(name))
+                return Use::Waiting;
+            if (!askedAgain_.contains(name)) {
+                askedAgain_.insert(name);
+                startPreparation(name);
+                updateWaiting();
+                return Use::Waiting;
+            }
+        }
         if (name.isEmpty())
-            return false;
+            return Use::Failed;
         if (gone->isEmpty())
             *gone = name;
+        replacing_ = true;
         replaceSelectedPrinter(name);
+        replacing_ = false;
     }
+}
+
+void PrintDialog::useSystemDialogue()
+{
+    // A press ignored while Print or this button waits must not take the other's turn.
+    const bool resumed = resume_ == Resume::SystemDialogue;
+    if (resumed)
+        resume_ = Resume::None;
+    if (!resumed && (committing_ || waiting()))
+        return;
+    endOpening();
+    committing_ = true;
+    if (!resumed) {
+        askedAgain_.clear();
+        commitGone_.clear();
+    }
+    bool accepted = false;
+    bool later = false;
+    const auto finish = qScopeGuard([this, &accepted, &later] {
+        if (!later)
+            finishCommitting(accepted);
+    });
+    // The system dialogue opens on the selected printer, or on the printer that
+    // replaces it when it is gone.
+    const Use use = useSelectedPrinter(&commitGone_);
+    if (use == Use::Waiting) {
+        resume_ = Resume::SystemDialogue;
+        later = true;
+        schedulePreview();
+        return;
+    }
+    if (use == Use::Failed) {
+        if (!commitGone_.isEmpty())
+            showPrinterGone(std::exchange(commitGone_, QString()));
+        return;
+    }
+    commitGone_.clear();
+    // Live preview changes the supplied printer. Restore the saved baseline
+    // before native handoff, or the constructor defaults for an unsaved file. On a
+    // PDF QPrinter, which only tests let through, clearing the file name would make
+    // Qt look for a printer itself.
+    if (printer_->outputFormat() == QPrinter::NativeFormat)
+        printer_->setOutputFileName(QString());
+    printer_->setPageLayout(nativeSettings_.layout);
+    if (printerSelectionChanged_) {
+        const QPageSize defaultSize = selectedPrinterDefaultPageSize();
+        if (defaultSize.isValid())
+            printer_->setPageSize(defaultSize);
+    }
+    printer_->setPageOrientation(nativeSettings_.layout.orientation());
+    printer_->setCopyCount(nativeSettings_.copies);
+    printer_->setColorMode(nativeSettings_.colour);
+    printer_->setDuplex(nativeSettings_.duplex);
+    printer_->setFromTo(nativeSettings_.from, nativeSettings_.to);
+    printer_->setPrintRange(nativeSettings_.range);
+    useSystemDialog_ = true;
+    accepted = true;
+    QDialog::accept();
+}
+
+// Whether the selected printer's QPrinter is still to come, which the dialog's choices
+// that need it wait for. Not for a printer that could not be found, whose choices use the
+// previous QPrinter until Print asks again, as without a preparer.
+bool PrintDialog::waiting() const
+{
+    if (!preparer_ || printToFile_->isChecked())
+        return false;
+    const QString name = printerCombo_->currentData().toString();
+    if (name.isEmpty())
+        return false;
+    if (!reread_.contains(name)
+        && (onPrinter(*printer_, name) || onPrinter(*given_, name)
+            || (prepared_ && onPrinter(*prepared_, name))))
+        return false;
+    return name != unswitchable_ || preparing_.contains(name);
+}
+
+// Runs `step` now, or once the selected printer's QPrinter has arrived, after the steps
+// that already wait. When nothing waits any more, as after a choice of Print to file or of
+// a printer whose QPrinter is there, the steps that waited run first.
+void PrintDialog::whenReady(std::function<void()> step)
+{
+    if (!waiting()) {
+        const auto waited = std::exchange(whenReady_, nullptr);
+        updateWaiting();
+        if (waited)
+            waited();
+        step();
+        return;
+    }
+    if (whenReady_) {
+        whenReady_ = [first = std::move(whenReady_), then = std::move(step)] {
+            first();
+            then();
+        };
+    } else {
+        whenReady_ = std::move(step);
+    }
+    updateWaiting();
+    schedulePreview();
+}
+
+// Starts preparing the selected printer's QPrinter when it waits for one, and shows the
+// waiting: the paper sizes and the system dialogue button wait at once, the notice in the
+// preview only once the answer is late, so a quick one shows no flash.
+void PrintDialog::updateWaiting()
+{
+    const bool wait = waiting();
+    if (wait) {
+        const QString name = printerCombo_->currentData().toString();
+        if (!preparing_.contains(name))
+            startPreparation(name);
+        if (noticeShown_)
+            preview_->clear(waitingNotice(name));
+        else if (!waitingNotice_->isActive())
+            waitingNotice_->start();
+    } else {
+        waitingNotice_->stop();
+        noticeShown_ = false;
+    }
+    paperSizeCombo_->setEnabled(!wait);
+    systemButton_->setEnabled(!wait && !printerCombo_->itemData(0).toString().isEmpty());
+}
+
+// Forgets the details read for `name`, a printer that is not selected. With a preparer,
+// choosing it again prepares a new QPrinter for it, which reads its details again on that
+// thread, as without a preparer they are read again on this one.
+void PrintDialog::dropDetails(const QString &name)
+{
+    printers_.remove(name);
+    if (preparer_)
+        reread_.insert(name);
+}
+
+// Puts the QPrinter on `name` when the given or the prepared one prints on it. Asks nobody.
+bool PrintDialog::usePreparedFor(const QString &name)
+{
+    if (reread_.contains(name))
+        return false;
+    for (QPrinter *candidate : {printer_, given_, prepared_.get()}) {
+        if (candidate && onPrinter(*candidate, name)) {
+            printer_ = candidate;
+            return true;
+        }
+    }
+    return false;
+}
+
+void PrintDialog::startPreparation(const QString &name)
+{
+    preparing_.insert(name);
+    const auto known = printers_.constFind(name);
+    std::optional<QPrinterInfo> details;
+    if (known != printers_.cend() && !known->isNull())
+        details = *known;
+    const QPointer<PrintDialog> self(this);
+    // On the preparing thread: the request goes to this dialog, which asks while it still
+    // waits for this printer. A dialog that is gone drops it, which refuses it.
+    auto answer = [self, name](const mervin::printing::PasswordRequest &request) {
+        return mervin::printing::PasswordAsk::wait(
+            [&](std::shared_ptr<mervin::printing::PasswordAsk> ask) {
+                mervin::background::post(self, [self, name, request, ask = std::move(ask)] {
+                    if (self)
+                        self->askPassword(name, request, ask);
+                });
+            });
+    };
+    preparer_.start(name, details, this, std::move(answer),
+                    [self, name](std::shared_ptr<Preparation> result) {
+        if (self)
+            self->prepared(name, std::move(result));
+    });
+}
+
+// A QPrinter prepared for `name` arrived. It changes nothing unless `name` is still the
+// selected printer, and Print to file is not selected (see wanted()). Otherwise it is
+// dropped, and choosing that printer again prepares another. The default paper of a
+// printer chosen under Print to file, which waits for its details, applies only once they
+// arrive here with Print to file no longer selected.
+void PrintDialog::prepared(const QString &name, std::shared_ptr<Preparation> result)
+{
+    preparing_.remove(name);
+    const bool opened = openedWith_ && openedWith_->printer == name;
+    if (!wanted(name)) {
+        if (opened) {
+            openedWith_.reset();
+            endOpening();
+        }
+        // Print or the system dialogue button waits for no other answer, so it ends.
+        if (resume_ != Resume::None
+            && !preparing_.contains(printerCombo_->currentData().toString())) {
+            resume_ = Resume::None;
+            finishCommitting(false);
+        }
+        return;
+    }
+    // Details read now replace none read before, as when an earlier preparation of the
+    // printer failed.
+    const bool replace = printers_.contains(name) && printers_.value(name).isNull()
+                         && !result->details.isNull();
+    if (!printers_.contains(name))
+        printers_.insert(name, result->details);
+    reread_.remove(name);
+    const bool usable = result->printer && onPrinter(*result->printer, name);
+    if (usable) {
+        prepared_ = std::move(result->printer);
+        printer_ = prepared_.get();
+        if (unswitchable_ == name)
+            unswitchable_.clear();
+    } else {
+        unswitchable_ = name;
+    }
+    // With the QPrinter in place nothing waits any more, so no refresh here starts another
+    // preparation. The paper sizes and default paper read from the missing details are read
+    // again, as a list with new details does. A paper the printer does not offer ends a
+    // Print that waited, so the change shows first.
+    if (replace) {
+        const QPageSize chosen = paperSizeCombo_->currentData().value<QPageSize>();
+        refreshCapabilities({{name, QString(), result->details}});
+        const QPageSize now = paperSizeCombo_->currentData().value<QPageSize>();
+        if (resume_ != Resume::None && !(now == chosen)) {
+            resume_ = Resume::None;
+            finishCommitting(false);
+        }
+    }
+    if (opened) {
+        const OpenedWith shown = *std::exchange(openedWith_, std::nullopt);
+        endOpening();
+        // Only while the user has changed nothing since the search, as the search did.
+        // Without a QPrinter for the printer, the defaults come from the given one, and the
+        // saved choices still apply.
+        if (preferences() == shown.shown)
+            showOpenedWithPrinters(shown.saved, usable ? *printer_ : *given_);
+        return;
+    }
+    // While the user picked no other paper or printer and pressed neither Print nor the
+    // system dialogue button since the choice, which is when it would have applied.
+    if (defaultPaperFor_ == name && !printToFile_->isChecked()
+        && !printers_.value(name).isNull()) {
+        defaultPaperFor_.clear();
+        const QPageSize defaultSize = selectedPrinterDefaultPageSize();
+        if (defaultSize.isValid())
+            refreshPaperSizes(defaultSize);
+    }
+    updateWaiting();
+    if (auto step = std::exchange(whenReady_, nullptr))
+        step();
+    // Print and the system dialogue button take resume_ themselves.
+    switch (resume_) {
+    case Resume::Print:
+        accept();
+        break;
+    case Resume::SystemDialogue:
+        useSystemDialogue();
+        break;
+    case Resume::None:
+        schedulePreview();
+        break;
+    }
+}
+
+// Whether a QPrinter prepared for `name` is still of use: `name` is the selected printer,
+// and Print to file is not selected unless the first search's showing or Print or the
+// system dialogue button waits for it.
+bool PrintDialog::wanted(const QString &name) const
+{
+    return printerCombo_->currentData().toString() == name
+           && (!printToFile_->isChecked() || (openedWith_ && openedWith_->printer == name)
+               || resume_ != Resume::None);
+}
+
+// The print server asks for a password while `name`'s QPrinter is prepared. Asks in a
+// dialog over this one, but only while it still waits for that printer, and refuses
+// otherwise. Another request of the same preparation after Cancel is refused without
+// asking (answeringPasswords()).
+void PrintDialog::askPassword(const QString &name, const mervin::printing::PasswordRequest &request,
+                              const std::shared_ptr<mervin::printing::PasswordAsk> &ask)
+{
+    if (!isVisible() || !preparing_.contains(name) || !wanted(name)) {
+        ask->give(std::nullopt);
+        return;
+    }
+    const QPointer<PrintDialog> self(this);
+    const QPointer<mervin::PrintPasswordDialog> asking(
+        new mervin::PrintPasswordDialog(name, request, this));
+    asking->setWindowModality(Qt::WindowModal);
+    asking_ = asking;
+    passwordFor_ = name;
+    const bool accepted = asking->exec() == QDialog::Accepted;
+    std::optional<mervin::printing::Credentials> credentials;
+    if (accepted && asking && self && wanted(name))
+        credentials = asking->takeCredentials();
+    delete asking.data(); // closing this dialog meanwhile deletes it with its parent
+    ask->give(std::move(credentials));
+}
+
+// Closes an open password request, which refuses it, once its printer is no longer the
+// one the dialog waits for, as after a new list or another choice.
+void PrintDialog::endUnwantedPassword()
+{
+    if (asking_ && !wanted(passwordFor_))
+        asking_->reject();
+}
+
+QString PrintDialog::waitingNotice(const QString &name) const
+{
+    // The preview is at least this wide, so the name fits at any dialog size.
+    const QString shown = preview_->fontMetrics().elidedText(
+        name, Qt::ElideMiddle, preview_->minimumWidth() - 40);
+    //: Shown in the print preview area after the user chose a printer, while the print
+    //: server has not yet given that printer's settings, such as its paper sizes, which
+    //: can take a while for a printer on the network or a print server that does not
+    //: answer. %1 is the printer's name. Print waits until then.
+    return tr("Waiting for the print server to give the settings of %1.")
+        .arg(QChar(0x2068) + shown + QChar(0x2069));
 }
 
 // Asks Qt to put the QPrinter on `name`, unless it already could not since the selection
@@ -983,7 +1349,7 @@ bool PrintDialog::switchPrinter(const QString &name, bool again)
         else
             printer_->setPrinterName(name);
     }
-    if (onPrinter(name)) {
+    if (onPrinter(*printer_, name)) {
         if (name == unswitchable_)
             unswitchable_.clear();
         return true;
@@ -1123,26 +1489,6 @@ void PrintDialog::restorePreferences(const mervin::printing::Preferences &saved)
     printerCombo_->setEnabled(!printToFile_->isChecked());
     twoSidedCheck_->setEnabled(!printToFile_->isChecked());
 
-    QPageSize paper(saved.paperPoints, QPageSize::Point, QString(), QPageSize::ExactMatch);
-    if (!printToFile_->isChecked()) {
-        const PaperCapabilities &capabilities = selectedPaperCapabilities();
-        for (const QPageSize &reported : capabilities.supported) {
-            if (reported.key() == saved.paperKey && reported.isEquivalentTo(paper)) {
-                paper = reported;
-                break;
-            }
-        }
-        paper = capabilities.acceptedPaper(paper);
-        // A saved printer or stock may no longer exist. Start with an available
-        // sheet rather than leaving a stale choice that makes printing impossible.
-        if (!paper.isValid())
-            paper = capabilities.acceptedPaper(selectedPrinterDefaultPageSize());
-        if (!paper.isValid() && !capabilities.supported.isEmpty())
-            paper = capabilities.supported.first();
-    }
-    if (!paper.isValid())
-        paper = printer_->pageLayout().pageSize();
-    refreshPaperSizes(paper);
     (saved.orientation == QPageLayout::Landscape ? landscapeRadio_ : portraitRadio_)
         ->setChecked(true);
     copiesSpin_->setValue(saved.copies);
@@ -1184,12 +1530,6 @@ void PrintDialog::restorePreferences(const mervin::printing::Preferences &saved)
     selection->setChecked(true);
     fromSpin_->setEnabled(rangeRadio_->isChecked());
     toSpin_->setEnabled(rangeRadio_->isChecked());
-    // Keep custom page order intact. A document that lost a selected page shows
-    // the existing validation error instead of silently printing different pages.
-    refreshPreview();
-    nativeSettings_.layout = printer_->pageLayout();
-    nativeSettings_.layout.setPageSize(paper);
-    nativeSettings_.layout.setOrientation(saved.orientation);
     nativeSettings_.copies = copiesSpin_->value();
     nativeSettings_.colour = printSettings().colourMode == ColourMode::Colour
         ? QPrinter::Color : QPrinter::GrayScale;
@@ -1198,6 +1538,43 @@ void PrintDialog::restorePreferences(const mervin::printing::Preferences &saved)
         : saved.pageSelection == PageSelection::Current ? QPrinter::CurrentPage : QPrinter::AllPages;
     nativeSettings_.from = rangeRadio_->isChecked() ? fromSpin_->value() : 1;
     nativeSettings_.to = rangeRadio_->isChecked() ? toSpin_->value() : qMax(1, pageCount_);
+    if (opening_)
+        opening_ = Opening{preferences(), saved, printerMissing};
+    // The paper depends on the printer's paper sizes, which can wait for its QPrinter.
+    whenReady([this, saved, printerMissing] { finishRestore(saved, printerMissing); });
+}
+
+void PrintDialog::finishRestore(const mervin::printing::Preferences &saved, bool printerMissing)
+{
+    QPageSize paper(saved.paperPoints, QPageSize::Point, QString(), QPageSize::ExactMatch);
+    if (!printToFile_->isChecked()) {
+        const PaperCapabilities &capabilities = selectedPaperCapabilities();
+        for (const QPageSize &reported : capabilities.supported) {
+            if (reported.key() == saved.paperKey && reported.isEquivalentTo(paper)) {
+                paper = reported;
+                break;
+            }
+        }
+        paper = capabilities.acceptedPaper(paper);
+        // A saved printer or stock may no longer exist. Start with an available
+        // sheet rather than leaving a stale choice that makes printing impossible.
+        if (!paper.isValid())
+            paper = capabilities.acceptedPaper(selectedPrinterDefaultPageSize());
+        if (!paper.isValid() && !capabilities.supported.isEmpty())
+            paper = capabilities.supported.first();
+    }
+    if (!paper.isValid())
+        paper = printer_->pageLayout().pageSize();
+    {
+        const QSignalBlocker blocker(paperSizeCombo_);
+        refreshPaperSizes(paper);
+    }
+    // Keep custom page order intact. A document that lost a selected page shows
+    // the existing validation error instead of silently printing different pages.
+    refreshPreview();
+    nativeSettings_.layout = printer_->pageLayout();
+    nativeSettings_.layout.setPageSize(paper);
+    nativeSettings_.layout.setOrientation(saved.orientation);
     printerSelectionChanged_ = false;
     if (opening_)
         opening_ = Opening{preferences(), saved, printerMissing};
@@ -1298,6 +1675,50 @@ std::future<QList<QPrinterInfo>> PrintDialog::findPrinters()
 #endif
     // Qt's Windows print devices share an unlocked list with the caller's QPrinter.
     return std::async(std::launch::deferred, search);
+}
+
+PrintDialog::PrinterPreparer PrintDialog::backgroundPreparer()
+{
+    PrinterPreparer preparer;
+    preparer.start = [](const QString &name, std::optional<QPrinterInfo> details,
+                        QPointer<QObject> context, mervin::printing::PasswordAnswer answer,
+                        std::function<void(std::shared_ptr<Preparation>)> done) {
+        // It can wait for a print server that does not answer, so nothing waits for it.
+        mervin::background::startUnawaited([=] {
+            auto result = std::make_shared<Preparation>();
+            bool declined = false;
+            mervin::printing::answeringPasswords(
+                [&](const mervin::printing::PasswordRequest &request) {
+                    auto credentials = answer(request);
+                    declined = declined || !credentials;
+                    return credentials;
+                },
+                [&] {
+                    result->details = details ? *details : QPrinterInfo::printerInfo(name);
+                    // QPrinter looks for a printer itself without one.
+                    if (!result->details.isNull())
+                        result->printer = std::make_unique<QPrinter>(result->details,
+                                                                     QPrinter::HighResolution);
+                });
+            // Without the password, Qt may have built it, and read its details, without the
+            // print server's answers.
+            if (declined) {
+                result->printer.reset();
+                result->details = QPrinterInfo();
+            }
+            // A dialog that is gone drops it, which destroys its QPrinter.
+            mervin::background::post(context, [done, result] { done(result); });
+        });
+    };
+    return preparer;
+}
+
+std::unique_ptr<QPrinter> PrintDialog::takePrinter()
+{
+    if (!prepared_ || printer_ != prepared_.get())
+        return nullptr;
+    printer_ = given_;
+    return std::move(prepared_);
 }
 
 // Details a list lacks are read once, when needed, which asks the print server.
@@ -1413,8 +1834,12 @@ bool PrintDialog::applyPrinterSettings(QString *error)
         }
         // Only a printer name switches the QPrinter. Leaving PDF output any other way
         // makes Qt look for a printer itself, which without a default printer is a full
-        // search. A printer Qt cannot switch to leaves it on PDF output until Print.
-        switchPrinter(name);
+        // search. A printer Qt cannot switch to leaves it on PDF output until Print. With
+        // a preparer, the QPrinter prepared for the printer takes its place instead.
+        if (preparer_)
+            usePreparedFor(name);
+        else
+            switchPrinter(name);
     }
     printer_->setFullPage(false);
     QPageSize paper = paperSizeCombo_->currentData().value<QPageSize>();
@@ -1458,6 +1883,12 @@ bool PrintDialog::refreshPreview()
         previewIndex_ = 0;
     }
     updateNavigation();
+    if (!pages_.isEmpty() && waiting()) {
+        // The previous preview stays until the printer's QPrinter arrives.
+        printButton_->setEnabled(false);
+        updateWaiting();
+        return false;
+    }
     if (pages_.isEmpty() || !applyPrinterSettings(&error)) {
         preview_->clear(error);
         if (printSettings().scaleMode == ScaleMode::FitToPage)
@@ -1526,19 +1957,34 @@ void PrintDialog::updateNavigation()
 
 void PrintDialog::accept()
 {
-    if (!ignorePrintUntil_.hasExpired())
+    const bool resumed = resume_ == Resume::Print;
+    if (resumed)
+        resume_ = Resume::None;
+    if (!resumed && (!ignorePrintUntil_.hasExpired() || committing_ || waiting()))
         return;
     // Pressing Print is the user's choice, which a later search must not redo.
     endOpening();
     committing_ = true;
+    if (!resumed) {
+        askedAgain_.clear();
+        commitGone_.clear();
+    }
     bool accepted = false;
-    const auto finish = qScopeGuard([this, &accepted] { finishCommitting(accepted); });
+    bool later = false;
+    const auto finish = qScopeGuard([this, &accepted, &later] {
+        if (!later)
+            finishCommitting(accepted);
+    });
     // The options apply to the printer the QPrinter is on, so it switches first.
     if (!printToFile_->isChecked()) {
-        QString gone;
-        useSelectedPrinter(&gone);
-        if (!gone.isEmpty()) {
-            showPrinterGone(gone);
+        if (useSelectedPrinter(&commitGone_) == Use::Waiting) {
+            resume_ = Resume::Print;
+            later = true;
+            schedulePreview();
+            return;
+        }
+        if (!commitGone_.isEmpty()) {
+            showPrinterGone(std::exchange(commitGone_, QString()));
             return;
         }
     }

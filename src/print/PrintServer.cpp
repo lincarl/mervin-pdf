@@ -1,10 +1,15 @@
 #include "print/PrintServer.h"
 
 #include <QPrinterInfo>
+#include <QScopeGuard>
+
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <utility>
 
 #ifdef Q_OS_LINUX
 #include <QByteArray>
-#include <QScopeGuard>
 #include <QUrl>
 #include <dlfcn.h>
 #endif
@@ -28,26 +33,124 @@ void *cupsSymbol(const char *name)
 
 } // namespace
 
+namespace {
+
+// What answeringPasswords() keeps while its work runs.
+struct Answering
+{
+    const PasswordAnswer &answer;
+    QByteArray password; // the last one given, which CUPS reads after the callback returns
+    bool answered = false;
+    bool userChanged = false;
+    bool declined = false; // a request got no answer, so later ones get none either
+    bool refused = false; // by a test
+    std::optional<int> status; // set by a test
+
+    void forgetPassword()
+    {
+        password.fill('\0');
+        password.clear();
+    }
+
+    // Null refuses the request. Once one request got no answer, as after Cancel, the rest
+    // of the work refuses every further one without asking again.
+    const char *ask(const QString &user, bool insecure,
+                    std::optional<Credentials> *given = nullptr)
+    {
+        forgetPassword();
+        if (declined)
+            return nullptr;
+        std::optional<Credentials> credentials = answer({user, answered, insecure});
+        if (given && credentials)
+            *given = credentials;
+        if (!credentials) {
+            declined = true;
+            return nullptr;
+        }
+        answered = true;
+        if (credentials->user != user) {
+            setUser(credentials->user.toLocal8Bit());
+            userChanged = true;
+        }
+        password = std::move(credentials->password);
+        return password.constData();
+    }
+
+    static void setUser(const QByteArray &user);
+};
+
+thread_local Answering *answering = nullptr;
+
+#ifdef Q_OS_LINUX
+using Callback = const char *(*)(const char *prompt, void *http, const char *method,
+                                 const char *resource, void *userData);
+using SetCallback = void (*)(Callback callback, void *userData);
+using UserName = const char *(*)();
+
+SetCallback setCallback()
+{
+    static const auto set = reinterpret_cast<SetCallback>(cupsSymbol("cupsSetPasswordCB2"));
+    return set;
+}
+
+UserName userName()
+{
+    static const auto name = reinterpret_cast<UserName>(cupsSymbol("cupsUser"));
+    return name;
+}
+
+// Whether CUPS would send a password over `http` unencrypted to another computer. A
+// connection over the local socket or the loopback address stays on this one. Unknown,
+// and so not reported, without these functions.
+bool insecure(void *http)
+{
+    using IsEncrypted = int (*)(void *http);
+    using GetAddress = const void *(*)(void *http);
+    using IsLocal = int (*)(const void *address);
+    static const auto isEncrypted = reinterpret_cast<IsEncrypted>(cupsSymbol("httpIsEncrypted"));
+    static const auto getAddress = reinterpret_cast<GetAddress>(cupsSymbol("httpGetAddress"));
+    static const auto isLocal = reinterpret_cast<IsLocal>(cupsSymbol("httpAddrLocalhost"));
+    if (!http || !isEncrypted || !getAddress || !isLocal)
+        return false;
+    if (isEncrypted(http))
+        return false;
+    const void *address = getAddress(http);
+    return address && !isLocal(address);
+}
+
+// Sets the callback of the innermost answeringPasswords() on this thread, or else CUPS's
+// own, its default on these threads, which null restores.
+void restoreCallback()
+{
+    if (answering && userName()) {
+        setCallback()([](const char *, void *http, const char *, const char *, void *userData)
+                          -> const char * {
+            return static_cast<Answering *>(userData)->ask(QString::fromLocal8Bit(userName()()),
+                                                           insecure(http));
+        }, answering);
+    } else {
+        setCallback()(nullptr, nullptr);
+    }
+}
+#endif
+
+} // namespace
+
 bool refusingPasswords(const std::function<void()> &work)
 {
 #ifdef Q_OS_LINUX
-    using Callback = const char *(*)(const char *prompt, void *http, const char *method,
-                                     const char *resource, void *userData);
-    using SetCallback = void (*)(Callback callback, void *userData);
-    static const auto setCallback = reinterpret_cast<SetCallback>(cupsSymbol("cupsSetPasswordCB2"));
-    if (!setCallback) {
+    if (!setCallback()) {
         work();
         return false;
     }
     bool asked = false;
-    setCallback([](const char *, void *, const char *, const char *, void *userData)
-                    -> const char * {
+    setCallback()([](const char *, void *, const char *, const char *, void *userData)
+                      -> const char * {
         *static_cast<bool *>(userData) = true;
         return nullptr;
     }, &asked);
-    // CUPS cannot report the callback it had. On these threads it is its own default,
-    // which null restores.
-    const auto restore = qScopeGuard([] { setCallback(nullptr, nullptr); });
+    // CUPS cannot report the callback it had, which is answeringPasswords()'s or its own.
+    const auto restore = qScopeGuard([] { restoreCallback(); });
     work();
     return asked;
 #else
@@ -55,6 +158,170 @@ bool refusingPasswords(const std::function<void()> &work)
     return false;
 #endif
 }
+
+void Answering::setUser(const QByteArray &user)
+{
+#ifdef Q_OS_LINUX
+    using SetUser = void (*)(const char *user);
+    static const auto set = reinterpret_cast<SetUser>(cupsSymbol("cupsSetUser"));
+    if (set)
+        set(user.isNull() ? nullptr : user.constData());
+#else
+    Q_UNUSED(user);
+#endif
+}
+
+struct PasswordAsk::Reply
+{
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool done = false;
+    bool abandoned = false;
+    std::optional<Credentials> credentials;
+};
+
+PasswordAsk::PasswordAsk()
+    : reply_(std::make_shared<Reply>())
+{
+}
+
+PasswordAsk::~PasswordAsk()
+{
+    give(std::nullopt);
+}
+
+void PasswordAsk::give(std::optional<Credentials> credentials)
+{
+    std::lock_guard<std::mutex> lock(reply_->mutex);
+    if (reply_->done || reply_->abandoned) {
+        if (credentials)
+            credentials->password.fill('\0');
+        return;
+    }
+    reply_->credentials = std::move(credentials);
+    reply_->done = true;
+    reply_->changed.notify_all();
+}
+
+bool PasswordAsk::abandoned() const
+{
+    std::lock_guard<std::mutex> lock(reply_->mutex);
+    return reply_->abandoned;
+}
+
+std::optional<Credentials> PasswordAsk::wait(
+    const std::function<void(std::shared_ptr<PasswordAsk>)> &post,
+    const std::function<bool()> &stopped)
+{
+    auto ask = std::make_shared<PasswordAsk>();
+    const std::shared_ptr<Reply> reply = ask->reply_;
+    post(std::move(ask));
+    std::unique_lock<std::mutex> lock(reply->mutex);
+    // A stop sets no signal this wait could see, so look for it now and then.
+    while (!reply->done && !(stopped && stopped())) {
+        if (stopped)
+            reply->changed.wait_for(lock, std::chrono::milliseconds(100));
+        else
+            reply->changed.wait(lock);
+    }
+    if (!reply->done) {
+        reply->abandoned = true;
+        return std::nullopt;
+    }
+    return std::exchange(reply->credentials, std::nullopt);
+}
+
+Submission submissionFrom(std::optional<int> ippStatus, bool passwordDeclined)
+{
+    if (passwordDeclined)
+        return Submission::Refused;
+    // Only successful-ok. cupsPrintFiles2() cancels a job whose document got another
+    // successful status, such as successful-ok-ignored-or-substituted-attributes, and then
+    // leaves that status as the last one, after the document was sent.
+    if (!ippStatus || *ippStatus == 0x0000)
+        return Submission::Accepted;
+    if (*ippStatus <= 0x00ff)
+        return Submission::Failed;
+    // The client errors, such as bad-request, forbidden, not-authenticated and
+    // not-authorized, and CUPS's own authentication-canceled, PKI and upgrade-required,
+    // come before the server takes the request. Server errors and CUPS's internal error,
+    // which it also gives when it could not read an answer, may come after.
+    if ((*ippStatus >= 0x0400 && *ippStatus <= 0x04ff)
+        || (*ippStatus >= 0x1000 && *ippStatus <= 0x10ff))
+        return Submission::Refused;
+    return Submission::Failed;
+}
+
+Submission answeringPasswords(const PasswordAnswer &answer, const std::function<void()> &work)
+{
+    Answering state{answer};
+    Answering *const outer = std::exchange(answering, &state);
+    const auto restore = qScopeGuard([&state, outer] {
+        state.forgetPassword();
+        answering = outer;
+    });
+#ifdef Q_OS_LINUX
+    using LastError = int (*)();
+    using SetError = void (*)(int status, const char *message, int localize);
+    using SetServer = void (*)(const char *server);
+    static const auto lastError = reinterpret_cast<LastError>(cupsSymbol("cupsLastError"));
+    static const auto setError = reinterpret_cast<SetError>(cupsSymbol("_cupsSetError"));
+    static const auto setServer = reinterpret_cast<SetServer>(cupsSymbol("cupsSetServer"));
+    if (setCallback())
+        restoreCallback();
+    // An error left by an earlier request on this thread is not this work's.
+    if (setError)
+        setError(0, nullptr, 0);
+    const auto forget = qScopeGuard([&state, outer] {
+        answering = outer;
+        if (setCallback())
+            restoreCallback();
+        // The thread's connection keeps the credentials CUPS sent, and the user name
+        // given stays this thread's, so later work on the thread would use them.
+        if (state.answered && setServer)
+            setServer(nullptr);
+        if (state.userChanged)
+            Answering::setUser(QByteArray());
+    });
+    work();
+    if (state.refused)
+        return Submission::Refused;
+    std::optional<int> status = state.status;
+    // Without clearing an earlier error, the last one may not be this work's.
+    if (!status && lastError && setError)
+        status = lastError();
+    return submissionFrom(status, state.declined);
+#else
+    work();
+    if (state.refused)
+        return Submission::Refused;
+    return submissionFrom(state.status, state.declined);
+#endif
+}
+
+namespace testing {
+
+std::optional<Credentials> requestPassword(const QString &user, bool insecure)
+{
+    Q_ASSERT(answering);
+    std::optional<Credentials> given;
+    answering->ask(user, insecure, &given);
+    return given;
+}
+
+void refuseLastRequest()
+{
+    Q_ASSERT(answering);
+    answering->refused = true;
+}
+
+void setLastStatus(int ippStatus)
+{
+    Q_ASSERT(answering);
+    answering->status = ippStatus;
+}
+
+} // namespace testing
 
 std::optional<PrinterList> listPrinters()
 {

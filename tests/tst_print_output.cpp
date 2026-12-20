@@ -6,7 +6,9 @@
 #include "io/Background.h"
 #include "io/JobContext.h"
 #include "dialogs/PrintDialog.h"
+#include "dialogs/PrintPasswordDialog.h"
 #include "print/PrintLayout.h"
+#include "print/PrintServer.h"
 #include "print/PrinterSearch.h"
 #include "print/PrintPreviewWidget.h"
 #include "render/Document.h"
@@ -16,6 +18,7 @@
 #include "ui/MainWindow.h"
 #include "ui/TabPage.h"
 #include "ui/ViewerWidget.h"
+#include "ui/WaitBar.h"
 #include "security/MeasureExport.h"
 #include "Stalls.h"
 
@@ -25,6 +28,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QDir>
 #include <QFileDialog>
@@ -47,13 +51,17 @@
 #include <QScopeGuard>
 #include <QTimer>
 #include <QTransform>
+#include <QUuid>
 #include <QtTest>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <condition_variable>
 #include <mutex>
+#include <thread>
 
 using namespace mervin;
 
@@ -523,6 +531,12 @@ private slots:
     void stoppedFileOutputKeepsDestination_data();
     void stoppedFileOutputKeepsDestination();
     void printEndFailureIsReported();
+    void refusedPrintServerPasswordEndsTheJob();
+    void openPasswordRequestShowsNoWaitNotice();
+    void cancelledPasswordRequestIsNotAskedAgain();
+    void printServerFailuresAfterTheJob_data();
+    void printServerFailuresAfterTheJob();
+    void unencryptedPasswordRequestSaysSo();
     void measuredPreparationRunsInBackground();
     void stoppedMeasuredPreparationRemovesItsFiles();
     void editorCommitCanDeletePrintOwner();
@@ -2015,6 +2029,254 @@ void TstPrintOutput::printEndFailureIsReported()
     QTRY_COMPARE_WITH_TIMEOUT(dialogs.messages, QStringList{"Could not finish the print job."}, 10000);
     QVERIFY(reachedFinish);
     QVERIFY(!QFileInfo::exists(output));
+}
+
+// The print server asks for a password as the job is sent, on the job's worker. The
+// answer reaches it from a dialog on the GUI thread. When the server refuses it and the
+// user then cancels, the job is reported as failed and publishes nothing.
+void TstPrintOutput::refusedPrintServerPasswordEndsTheJob()
+{
+    RenderEngine engine;
+    MainWindow window(&engine, nullptr);
+    QVERIFY(mervin::testing::openAndWait(window, sourcePath_));
+    const QString output = files_.filePath("refused-password.pdf");
+    const QByteArray typed = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    std::mutex mutex;
+    std::optional<printing::Credentials> first;
+    std::optional<printing::Credentials> second;
+    bool asked = false;
+    printing::testing::setHook([&](const printing::testing::Event &event,
+                                  const printing::testing::PrinterCall &call) {
+        if (event.phase == printing::testing::Phase::FinishJob) {
+            auto answer = printing::testing::requestPassword(QStringLiteral("print-user"));
+            auto again = printing::testing::requestPassword(QStringLiteral("other-user"));
+            printing::testing::refuseLastRequest();
+            std::lock_guard<std::mutex> lock(mutex);
+            first = std::move(answer);
+            second = std::move(again);
+            asked = true;
+        }
+        return !call || call();
+    });
+    const auto clearHook = qScopeGuard([] { printing::testing::setHook({}); });
+    // The user answers the first request as another user and cancels the second.
+    QStringList shown;
+    QTimer answering;
+    QObject::connect(&answering, &QTimer::timeout, &window, [&] {
+        auto *dialog = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto *user = dialog->findChild<QLineEdit *>("printPasswordUser");
+        auto *password = dialog->findChild<QLineEdit *>("printPasswordField");
+        auto *ok = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+        const bool refused = dialog->findChild<QLabel *>("printPasswordRefused") != nullptr;
+        shown.append(user->text() + (refused ? QStringLiteral(" refused") : QString()));
+        if (shown.size() == 1) {
+            user->setText(QStringLiteral("print-account"));
+            QVERIFY(!ok->isEnabled());
+            password->setText(QString::fromLatin1(typed));
+            ok->click();
+        } else {
+            dialog->reject();
+        }
+    });
+    answering.start(10);
+    PrintInteraction dialogs(window, output);
+    QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
+    QTRY_COMPARE_WITH_TIMEOUT(dialogs.messages,
+                              QStringList{"The print server did not accept the print job."}, 10000);
+    QCOMPARE(shown, (QStringList{"print-user", "other-user refused"}));
+    std::lock_guard<std::mutex> lock(mutex);
+    QVERIFY(asked);
+    QVERIFY(first);
+    // Compared without QCOMPARE, which would print the user name and password on failure.
+    QVERIFY(first->user == QStringLiteral("print-account"));
+    QVERIFY(first->password == typed);
+    QVERIFY(!second);
+    QVERIFY(!QFileInfo::exists(output));
+}
+
+// A job waits for the printer long enough to show its wait notice, and then for the user
+// to answer the print server's password request. While the request is open, the tab does
+// not say that the printer is not answering.
+void TstPrintOutput::openPasswordRequestShowsNoWaitNotice()
+{
+    RenderEngine engine;
+    MainWindow window(&engine, nullptr);
+    QVERIFY(mervin::testing::openAndWait(window, sourcePath_));
+    auto *tab = window.findChild<TabPage *>();
+    auto *bar = tab ? tab->findChild<WaitBar *>() : nullptr;
+    QVERIFY(bar);
+    TabPage::setSlowDelayForTesting(50);
+    const auto restoreDelay = qScopeGuard([] { TabPage::setSlowDelayForTesting(TabPage::kSlowMs); });
+    std::atomic<bool> noticeShown{false};
+    printing::testing::setHook([&](const printing::testing::Event &event,
+                                  const printing::testing::PrinterCall &call) {
+        if (event.phase == printing::testing::Phase::FinishJob) {
+            for (int i = 0; i < 1000 && !noticeShown; ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            printing::testing::requestPassword(QStringLiteral("print-user"));
+            printing::testing::refuseLastRequest();
+        }
+        return !call || call();
+    });
+    const auto clearHook = qScopeGuard([] { printing::testing::setHook({}); });
+    // The request's dialog runs its own event loop, so a timer answers it. It looks at
+    // the bar well past the delay after which a job without progress shows its notice.
+    bool busyWhileAsked = false;
+    bool barHiddenWhileAsked = false;
+    QElapsedTimer asked;
+    QTimer answering;
+    QObject::connect(&answering, &QTimer::timeout, &window, [&] {
+        auto *dialog = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        if (!asked.isValid())
+            asked.start();
+        if (asked.elapsed() < 300)
+            return;
+        busyWhileAsked = tab->isBusy();
+        barHiddenWhileAsked = bar->isHidden();
+        dialog->reject();
+    });
+    answering.start(10);
+    PrintInteraction dialogs(window, files_.filePath("waiting-password.pdf"));
+    QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
+    // The window is not shown, so the bar's own state says whether the tab shows it.
+    QTRY_VERIFY_WITH_TIMEOUT(!bar->isHidden(), 10000);
+    noticeShown = true;
+    QTRY_COMPARE_WITH_TIMEOUT(dialogs.messages,
+                              QStringList{"The print server did not accept the print job."}, 10000);
+    QVERIFY(busyWhileAsked);
+    QVERIFY(barHiddenWhileAsked);
+}
+
+// After Cancel in the password dialog, a further request of the same job is refused
+// without showing the dialog again.
+void TstPrintOutput::cancelledPasswordRequestIsNotAskedAgain()
+{
+    RenderEngine engine;
+    MainWindow window(&engine, nullptr);
+    QVERIFY(mervin::testing::openAndWait(window, sourcePath_));
+    std::atomic<bool> asked{false};
+    std::atomic<bool> secondAnswered{true};
+    printing::testing::setHook([&](const printing::testing::Event &event,
+                                  const printing::testing::PrinterCall &call) {
+        if (event.phase == printing::testing::Phase::FinishJob) {
+            printing::testing::requestPassword(QStringLiteral("print-user"));
+            secondAnswered = printing::testing::requestPassword(QStringLiteral("print-user"))
+                                 .has_value();
+            asked = true;
+        }
+        return !call || call();
+    });
+    const auto clearHook = qScopeGuard([] { printing::testing::setHook({}); });
+    int shown = 0;
+    QTimer answering;
+    QObject::connect(&answering, &QTimer::timeout, &window, [&] {
+        if (auto *dialog = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget())) {
+            ++shown;
+            dialog->reject();
+        }
+    });
+    answering.start(10);
+    PrintInteraction dialogs(window, files_.filePath("cancelled-password.pdf"));
+    QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
+    // A second dialog would hold the job until the timer cancelled it too.
+    QTRY_VERIFY_WITH_TIMEOUT(asked, 10000);
+    QCOMPARE(shown, 1);
+    QVERIFY(!secondAnswered);
+    auto *tab = window.findChild<TabPage *>();
+    QVERIFY(tab);
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isBusy(), 10000);
+}
+
+void TstPrintOutput::printServerFailuresAfterTheJob_data()
+{
+    QTest::addColumn<int>("status");
+    QTest::addColumn<QStringList>("messages");
+    const QStringList refused{"The print server did not accept the print job."};
+    QTest::newRow("accepted") << 0x0000 << QStringList();
+    QTest::newRow("forbidden") << 0x0401 << refused;
+    QTest::newRow("not authorized") << 0x0403 << refused;
+    QTest::newRow("authentication canceled") << 0x1000 << refused;
+    // CUPS gives its internal error also when it could not read the server's answer.
+    QTest::newRow("internal error") << 0x0500 << QStringList{"Could not finish the print job."};
+    QTest::newRow("service unavailable") << 0x0502
+                                         << QStringList{"Could not finish the print job."};
+    // CUPS cancels a job whose document got another successful status.
+    QTest::newRow("ignored attributes") << 0x0001
+                                        << QStringList{"Could not finish the print job."};
+    QTest::newRow("conflicting attributes") << 0x0002
+                                            << QStringList{"Could not finish the print job."};
+}
+
+// After the job, the print server's status tells a refusal, before the server took the
+// job, from another failure, after which it may have taken it.
+void TstPrintOutput::printServerFailuresAfterTheJob()
+{
+    QFETCH(int, status);
+    QFETCH(QStringList, messages);
+    RenderEngine engine;
+    MainWindow window(&engine, nullptr);
+    QVERIFY(mervin::testing::openAndWait(window, sourcePath_));
+    const QString output = files_.filePath("status-%1.pdf").arg(status);
+    std::atomic<bool> finished{false};
+    printing::testing::setHook([&](const printing::testing::Event &event,
+                                  const printing::testing::PrinterCall &call) {
+        const bool ok = !call || call();
+        if (event.phase == printing::testing::Phase::FinishJob) {
+            printing::testing::setLastStatus(status);
+            finished = true;
+        }
+        return ok;
+    });
+    const auto clearHook = qScopeGuard([] { printing::testing::setHook({}); });
+    PrintInteraction dialogs(window, output);
+    QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
+    QTRY_VERIFY_WITH_TIMEOUT(finished, 10000);
+    auto *tab = window.findChild<TabPage *>();
+    QVERIFY(tab);
+    QTRY_VERIFY_WITH_TIMEOUT(!tab->isBusy(), 10000);
+    if (!messages.isEmpty())
+        QTRY_COMPARE_WITH_TIMEOUT(dialogs.messages, messages, 10000);
+    QCOMPARE(dialogs.messages, messages);
+    QCOMPARE(QFileInfo::exists(output), messages.isEmpty());
+}
+
+// A request whose password would go unencrypted over the network says so in its dialog,
+// and one that stays on this computer says nothing of it.
+void TstPrintOutput::unencryptedPasswordRequestSaysSo()
+{
+    RenderEngine engine;
+    MainWindow window(&engine, nullptr);
+    QVERIFY(mervin::testing::openAndWait(window, sourcePath_));
+    std::atomic<bool> asked{false};
+    printing::testing::setHook([&](const printing::testing::Event &event,
+                                  const printing::testing::PrinterCall &call) {
+        if (event.phase == printing::testing::Phase::FinishJob) {
+            printing::testing::requestPassword(QStringLiteral("print-user"), false);
+            printing::testing::requestPassword(QStringLiteral("print-user"), true);
+            asked = true;
+        }
+        return !call || call();
+    });
+    const auto clearHook = qScopeGuard([] { printing::testing::setHook({}); });
+    QList<bool> warned;
+    QTimer answering;
+    QObject::connect(&answering, &QTimer::timeout, &window, [&] {
+        auto *dialog = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        warned.append(dialog->findChild<QLabel *>("printPasswordInsecure") != nullptr);
+        dialog->findChild<QLineEdit *>("printPasswordField")->setText(QStringLiteral("x"));
+        dialog->accept();
+    });
+    answering.start(10);
+    PrintInteraction dialogs(window, files_.filePath("unencrypted-password.pdf"));
+    QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
+    QTRY_VERIFY_WITH_TIMEOUT(asked, 10000);
+    QCOMPARE(warned, (QList<bool>{false, true}));
 }
 
 // Checks measured preparation returns while held and produces a real flattened preview.

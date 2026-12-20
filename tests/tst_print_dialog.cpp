@@ -1,5 +1,7 @@
 #include "dialogs/PrintDialog.h"
+#include "dialogs/PrintPasswordDialog.h"
 #include "print/PrintPreviewWidget.h"
+#include "print/PrintServer.h"
 #include "render/Document.h"
 #include "render/RenderEngine.h"
 
@@ -8,6 +10,7 @@
 #include <QDialogButtonBox>
 #include <QAbstractItemView>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -29,11 +32,15 @@
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QUuid>
 #include <QtTest>
 
 #include <algorithm>
 #include <cmath>
+#include <future>
 #include <memory>
+#include <thread>
+#include <vector>
 
 using namespace mervin;
 
@@ -255,13 +262,14 @@ public:
                     PaperQuery paperQuery = {},
                     std::optional<printing::PrinterList> printers = std::nullopt,
                     PrinterCheck printerCheck = {}, PrinterSwitch printerSwitch = {},
-                    PrinterLookup printerLookup = {})
+                    PrinterLookup printerLookup = {}, PrinterPreparer preparer = {})
         : PrintDialog(printer, engine, document, rotation, initialOrientation, currentPage,
                       suggestedFileName, parent, std::move(paperQuery), std::move(printers),
                       std::move(printerCheck),
                       printerSwitch ? std::move(printerSwitch) : PrinterSwitch(switchWithoutPrinters),
                       printerLookup ? std::move(printerLookup)
-                                    : PrinterLookup([](const QString &) { return QPrinterInfo(); }))
+                                    : PrinterLookup([](const QString &) { return QPrinterInfo(); }),
+                      std::move(preparer))
     {
     }
 
@@ -273,6 +281,98 @@ private:
         if (name.isEmpty())
             printer.setOutputFormat(QPrinter::PdfFormat);
     }
+};
+
+// Prepares the QPrinters of chosen printers when the test answers, as a print server that
+// answers late would. Its QPrinters print on the printer `on` names for them, since test
+// printers do not exist.
+class FakePreparer
+{
+public:
+    QStringList requested;
+    QHash<const QPrinter *, QString> on;
+    int destroyed = 0;
+
+    ~FakePreparer()
+    {
+        for (std::thread &thread : askers_)
+            thread.join();
+    }
+
+    PrintDialog::PrinterPreparer preparer()
+    {
+        PrintDialog::PrinterPreparer preparer;
+        preparer.start = [this](const QString &name, std::optional<QPrinterInfo>, QPointer<QObject>,
+                                printing::PasswordAnswer answer,
+                                std::function<void(std::shared_ptr<PrintDialog::Preparation>)> done) {
+            requested.append(name);
+            pending_.append({name, std::move(answer), std::move(done)});
+        };
+        return preparer;
+    }
+
+    // From another thread, as the preparation would, the print server asks for a password
+    // while `name`'s QPrinter is prepared. The answer arrives in the future returned.
+    std::future<std::optional<printing::Credentials>> askPassword(const QString &name)
+    {
+        const auto request = std::ranges::find(pending_, name, &Pending::name);
+        Q_ASSERT(request != pending_.end());
+        auto answer = request->answer;
+        auto promise = std::make_shared<std::promise<std::optional<printing::Credentials>>>();
+        auto future = promise->get_future();
+        askers_.emplace_back([answer, promise] {
+            promise->set_value(answer({QStringLiteral("print-user"), false, false}));
+        });
+        return future;
+    }
+
+    PrintDialog::PrinterCheck check()
+    {
+        return [this](const QPrinter &printer, const QString &name) { return on.value(&printer) == name; };
+    }
+
+    // Answers the oldest request for `name`, with a QPrinter on it when it was found.
+    void answer(const QString &name, bool found = true)
+    {
+        const auto request = std::ranges::find(pending_, name, &Pending::name);
+        QVERIFY(request != pending_.end());
+        const Pending answered = *request;
+        pending_.erase(request);
+        auto result = std::make_shared<PrintDialog::Preparation>();
+        if (found)
+            result->printer = make(name);
+        answered.done(std::move(result));
+    }
+
+    qsizetype pending() const { return pending_.size(); }
+
+    std::unique_ptr<QPrinter> make(const QString &name)
+    {
+        auto printer = std::make_unique<Tracked>(*this);
+        configurePrinter(*printer);
+        on.insert(printer.get(), name);
+        return printer;
+    }
+
+private:
+    struct Tracked : QPrinter
+    {
+        explicit Tracked(FakePreparer &owner) : owner(owner) {}
+        ~Tracked() override
+        {
+            owner.on.remove(this);
+            ++owner.destroyed;
+        }
+        FakePreparer &owner;
+    };
+    struct Pending
+    {
+        QString name;
+        printing::PasswordAnswer answer;
+        std::function<void(std::shared_ptr<PrintDialog::Preparation>)> done;
+    };
+    QList<Pending> pending_;
+    std::vector<std::thread> askers_;
 };
 
 } // namespace
@@ -335,6 +435,22 @@ private slots:
     void newPrinterDetailsRefreshPaperSizes();
     void listsWithoutDetailsKeepTheSelectedPaperSizes();
     void savedChoicesUseTheListsDetails();
+    void chosenPrinterIsPreparedWhileTheDialogWorks();
+    void quickPreparationShowsNoWaitingNotice();
+    void preparationForAnotherPrinterChangesNothing();
+    void closedDialogDropsALatePreparation();
+    void preparationAsksForThePasswordOverTheDialog();
+    void passwordRequestsEndWithTheirPrinter();
+    void typingAPasswordIsNoInputInThePrintDialog();
+    void passwordRequestClosesWhenItsPrinterLeaves();
+    void printToFileWhileAPrinterIsPreparedAsksNobodyHere();
+    void printWaitsForAGonePrinterToBeAskedAgain();
+    void restoredPrinterWaitsForItsPaper();
+    void firstSearchWaitsForThePrinterItShows();
+    void printerWithDroppedDetailsIsPreparedAgain();
+    void stepsThatWaitedRunWhenTheWaitEndsOtherwise();
+    void printPressedWhileTheSystemDialogueWaitsChangesNothing();
+    void firstSearchRestoresSavedChoicesWhenItsPrinterIsGone();
 
 private:
     QTemporaryDir files_;
@@ -1269,23 +1385,28 @@ void TstPrintDialog::sheetAlwaysFitsAfterResizeAndOrientation()
     auto *landscape = dialog.findChild<QRadioButton *>("printLandscape");
     QVERIFY(preview && landscape);
     QTRY_VERIFY(preview->isReady());
-    const QRect portrait = matchingBounds(preview->grab().toImage(), true);
+    // The grab and the bounds found in it are in device pixels. A sheet the preview
+    // clipped would reach the grab's edge, where the preview otherwise shows its well.
+    const auto wholeSheet = [preview] {
+        const QImage image = preview->grab().toImage();
+        const QRect sheet = matchingBounds(image, true);
+        return image.rect().adjusted(1, 1, -1, -1).contains(sheet) ? sheet : QRect();
+    };
+    const QRect portrait = wholeSheet();
     QVERIFY(!portrait.isEmpty());
     QVERIFY(portrait.height() > portrait.width());
-    QVERIFY(preview->rect().contains(portrait));
     QVERIFY(std::abs(double(portrait.width()) / portrait.height() - 210.0 / 297.0) < 0.01);
 
     dialog.resize(dialog.width() + 240, dialog.height() + 160);
     QCoreApplication::processEvents();
-    const QRect enlarged = matchingBounds(preview->grab().toImage(), true);
+    const QRect enlarged = wholeSheet();
     QVERIFY(enlarged.width() > portrait.width());
     QVERIFY(enlarged.height() > portrait.height());
-    QVERIFY(preview->rect().contains(enlarged));
     landscape->setChecked(true);
     // Wait for the whole landscape sheet, not only a sheet wider than it is tall.
-    const auto landscapeSheet = [preview] {
-        const QRect sheet = matchingBounds(preview->grab().toImage(), true);
-        return !sheet.isEmpty() && preview->rect().contains(sheet)
+    const auto landscapeSheet = [&wholeSheet] {
+        const QRect sheet = wholeSheet();
+        return !sheet.isEmpty()
                && std::abs(double(sheet.width()) / sheet.height() - 297.0 / 210.0) < 0.01;
     };
     QTRY_VERIFY(landscapeSheet());
@@ -2780,6 +2901,618 @@ void TstPrintDialog::savedChoicesUseTheListsDetails()
     dialog.restorePreferences(saved);
     QCOMPARE(printers->currentData().toString(), QStringLiteral("Lab"));
     QCOMPARE(lookups, QStringList{"Lab"});
+}
+
+namespace {
+// A dialog on Office, given a QPrinter on it, with Home and Lab also listed.
+std::unique_ptr<TestPrintDialog> preparingDialog(QPrinter &printer, RenderEngine &engine,
+                                                 Document &document, FakePreparer &fake)
+{
+    configurePrinter(printer);
+    fake.on.insert(&printer, QStringLiteral("Office"));
+    return std::make_unique<TestPrintDialog>(&printer, &engine, &document, 0,
+        QPageLayout::Portrait, 1, "coloured", nullptr, onePaperEach(),
+        listOf({"Office", "Home", "Lab"}, "Office"), fake.check(), PrintDialog::PrinterSwitch(),
+        PrintDialog::PrinterLookup(), fake.preparer());
+}
+} // namespace
+
+// A chosen printer's QPrinter is prepared away from the GUI thread. Meanwhile the dialog
+// works, Print and the choices that need the printer wait, and the preview says what it
+// waits for once the answer is late.
+void TstPrintDialog::chosenPrinterIsPreparedWhileTheDialogWorks()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+    auto *paper = dialog->findChild<QComboBox *>("printPaperSize");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+    auto *copies = dialog->findChild<QSpinBox *>("printCopies");
+    auto *print = dialog->findChild<QPushButton *>("printConfirm");
+    auto *system = dialog->findChild<QPushButton *>("printSystemDialog");
+    auto *cancel = dialog->findChild<QPushButton *>("printCancel");
+    auto *preview = dialog->findChild<PrintPreviewWidget *>();
+    QVERIFY(printers && paper && toFile && copies && print && system && cancel && preview);
+    dialog->show();
+    toFile->setChecked(false);
+    // The given QPrinter is on the printer the dialog opens with, which waits for nothing.
+    QTRY_VERIFY(print->isEnabled());
+    QTRY_VERIFY(preview->isReady() && preview->message().isEmpty());
+    QVERIFY(fake.requested.isEmpty());
+
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    QCOMPARE(fake.requested, QStringList{"Home"});
+    QVERIFY(!print->isEnabled());
+    QVERIFY(!paper->isEnabled());
+    QVERIFY(!system->isEnabled());
+    QVERIFY(printers->isEnabled() && toFile->isEnabled() && copies->isEnabled() && cancel->isEnabled());
+    QVERIFY(preview->message().isEmpty());
+    QTRY_VERIFY(preview->message().contains(QStringLiteral("Home")));
+    copies->setValue(4);
+    QVERIFY(!print->isEnabled());
+
+    fake.answer(QStringLiteral("Home"));
+    QTRY_VERIFY(print->isEnabled());
+    QVERIFY(paper->isEnabled() && system->isEnabled());
+    QTRY_VERIFY(preview->isReady() && preview->message().isEmpty());
+    QCOMPARE(paperIds(*paper), (QList<QPageSize::PageSizeId>{QPageSize::Letter, QPageSize::A4}));
+    QCOMPARE(copies->value(), 4);
+    // The caller prints with the QPrinter prepared for Home.
+    const auto chosen = dialog->takePrinter();
+    QVERIFY(chosen);
+    QCOMPARE(fake.on.value(chosen.get()), QStringLiteral("Home"));
+    QCOMPARE(chosen->copyCount(), 4);
+}
+
+// An answer within the time before the waiting notice keeps the previous preview.
+void TstPrintDialog::quickPreparationShowsNoWaitingNotice()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+    auto *print = dialog->findChild<QPushButton *>("printConfirm");
+    auto *preview = dialog->findChild<PrintPreviewWidget *>();
+    QVERIFY(printers && toFile && print && preview);
+    dialog->show();
+    toFile->setChecked(false);
+    QTRY_VERIFY(print->isEnabled() && preview->isReady());
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    QVERIFY(preview->isReady());
+    // Watches the preview from the choice until well past the time the notice needs.
+    bool noticed = false;
+    const auto watch = [&](int ms) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (elapsed.elapsed() < ms) {
+            noticed = noticed || preview->message().contains(QStringLiteral("Home"));
+            QTest::qWait(5);
+        }
+    };
+    watch(100);
+    fake.answer(QStringLiteral("Home"));
+    watch(500);
+    QVERIFY(!noticed);
+    QVERIFY(print->isEnabled());
+}
+
+// A QPrinter that arrives for a printer no longer selected changes neither the selection
+// nor the user's choices, and is destroyed.
+void TstPrintDialog::preparationForAnotherPrinterChangesNothing()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+    auto *paper = dialog->findChild<QComboBox *>("printPaperSize");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+    auto *copies = dialog->findChild<QSpinBox *>("printCopies");
+    auto *print = dialog->findChild<QPushButton *>("printConfirm");
+    QVERIFY(printers && paper && toFile && copies && print);
+    dialog->show();
+    toFile->setChecked(false);
+    QTRY_VERIFY(print->isEnabled());
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Lab")));
+    QCOMPARE(fake.requested, (QStringList{"Home", "Lab"}));
+    copies->setValue(3);
+    const auto before = dialog->preferences();
+    fake.answer(QStringLiteral("Home"));
+    QCOMPARE(dialog->preferences(), before);
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Lab"));
+    QVERIFY(!print->isEnabled() && !paper->isEnabled());
+    QCOMPARE(fake.destroyed, 1);
+    QVERIFY(!dialog->takePrinter());
+    fake.answer(QStringLiteral("Lab"));
+    QTRY_VERIFY(print->isEnabled());
+    QCOMPARE(paperIds(*paper), (QList<QPageSize::PageSizeId>{QPageSize::Legal, QPageSize::A4}));
+    QCOMPARE(copies->value(), 3);
+}
+
+// Closing the dialog while a QPrinter is prepared leaves the late answer nothing to change,
+// and its QPrinter is destroyed.
+void TstPrintDialog::closedDialogDropsALatePreparation()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    {
+        QPrinter printer;
+        auto dialog = preparingDialog(printer, engine, *document, fake);
+        auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+        auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+        QVERIFY(printers && toFile);
+        dialog->show();
+        toFile->setChecked(false);
+        printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+        QCOMPARE(fake.pending(), 1);
+    }
+    fake.answer(QStringLiteral("Home"));
+    QCOMPARE(fake.destroyed, 1);
+}
+
+// The print server asks for a password while a chosen printer's QPrinter is prepared. A
+// dialog over the Print dialog asks, and its answer goes back to the preparation. Cancel
+// sends none and leaves the Print dialog usable.
+void TstPrintDialog::preparationAsksForThePasswordOverTheDialog()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+    auto *print = dialog->findChild<QPushButton *>("printConfirm");
+    QVERIFY(printers && toFile && print);
+    dialog->show();
+    QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+    toFile->setChecked(false);
+    const QByteArray typed = QUuid::createUuid().toByteArray(QUuid::WithoutBraces);
+    QList<QWidget *> parents;
+    bool cancel = false;
+    QTimer answering;
+    QObject::connect(&answering, &QTimer::timeout, dialog.get(), [&] {
+        auto *asking = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget());
+        if (!asking)
+            return;
+        parents.append(asking->parentWidget());
+        if (cancel) {
+            asking->reject();
+            return;
+        }
+        asking->findChild<QLineEdit *>("printPasswordField")->setText(QString::fromLatin1(typed));
+        asking->accept();
+    });
+    answering.start(10);
+
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    auto given = fake.askPassword(QStringLiteral("Home"));
+    QTRY_VERIFY(given.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+    const auto credentials = given.get();
+    QVERIFY(credentials);
+    QCOMPARE(credentials->user, QStringLiteral("print-user"));
+    // Compared without QCOMPARE, which would print the password on failure.
+    QVERIFY(credentials->password == typed);
+    fake.answer(QStringLiteral("Home"));
+    QTRY_VERIFY(print->isEnabled());
+
+    cancel = true;
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Lab")));
+    auto none = fake.askPassword(QStringLiteral("Lab"));
+    QTRY_VERIFY(none.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+    QVERIFY(!none.get());
+    fake.answer(QStringLiteral("Lab"), false);
+    QTRY_VERIFY(print->isEnabled());
+    QCOMPARE(parents, (QList<QWidget *>{dialog.get(), dialog.get()}));
+    QVERIFY(dialog->isVisible());
+}
+
+// A password request for a printer the dialog no longer waits for is refused without
+// asking, and so is one still open when the Print dialog closes, without leaving the
+// preparation waiting.
+void TstPrintDialog::passwordRequestsEndWithTheirPrinter()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+    QVERIFY(printers && toFile);
+    dialog->show();
+    QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+    toFile->setChecked(false);
+    int shown = 0;
+    bool closeDialog = false;
+    QTimer watching;
+    QObject::connect(&watching, &QTimer::timeout, [&] {
+        auto *asking = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget());
+        if (!asking)
+            return;
+        ++shown;
+        if (closeDialog)
+            dialog.reset();
+        else
+            asking->reject();
+    });
+    watching.start(10);
+
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Lab")));
+    auto stale = fake.askPassword(QStringLiteral("Home"));
+    QTRY_VERIFY(stale.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+    QVERIFY(!stale.get());
+    QCOMPARE(shown, 0);
+
+    closeDialog = true;
+    auto open = fake.askPassword(QStringLiteral("Lab"));
+    QTRY_VERIFY(open.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+    QVERIFY(!open.get());
+    QCOMPARE(shown, 1);
+    QVERIFY(!dialog);
+}
+
+// A printer whose QPrinter could not be prepared is asked about again at Print, as without
+// a preparer, and Print waits for that answer. Gone again, it is replaced as when a search
+// no longer finds it, and Print stays open and says so.
+void TstPrintDialog::printWaitsForAGonePrinterToBeAskedAgain()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+    auto *print = dialog->findChild<QPushButton *>("printConfirm");
+    auto *preview = dialog->findChild<PrintPreviewWidget *>();
+    QVERIFY(printers && toFile && print && preview);
+    dialog->show();
+    QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+    toFile->setChecked(false);
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    fake.answer(QStringLiteral("Home"), false);
+    QTRY_VERIFY(print->isEnabled());
+    print->click();
+    QCOMPARE(fake.requested, (QStringList{"Home", "Home"}));
+    QVERIFY(!print->isEnabled());
+    QVERIFY(dialog->isVisible());
+    fake.answer(QStringLiteral("Home"), false);
+    QVERIFY(dialog->isVisible());
+    QCOMPARE(dialog->result(), int(QDialog::Rejected));
+    QCOMPARE(listedPrinters(*printers), (QStringList{"Office", "Lab"}));
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+    QVERIFY(preview->message().contains(QStringLiteral("Home")));
+    // The replacing printer's QPrinter was ready, so nothing more was asked.
+    QCOMPARE(fake.requested.size(), 2);
+}
+
+// Saved choices that name another printer apply at once, except the paper, which waits
+// for that printer's paper sizes.
+void TstPrintDialog::restoredPrinterWaitsForItsPaper()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+    auto *paper = dialog->findChild<QComboBox *>("printPaperSize");
+    auto *copies = dialog->findChild<QSpinBox *>("printCopies");
+    auto *print = dialog->findChild<QPushButton *>("printConfirm");
+    QVERIFY(printers && paper && copies && print);
+    dialog->restorePreferences(savedForHome(*dialog));
+    dialog->show();
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
+    QCOMPARE(copies->value(), 3);
+    QCOMPARE(fake.requested, QStringList{"Home"});
+    QVERIFY(!paper->isEnabled() && !print->isEnabled());
+    // Home's paper sizes are not read before its QPrinter arrives.
+    QVERIFY(paper->findData(QVariant::fromValue(QPageSize(QPageSize::Letter))) < 0
+            || paper->currentData().value<QPageSize>().id() != QPageSize::Letter);
+    fake.answer(QStringLiteral("Home"));
+    QTRY_VERIFY(print->isEnabled());
+    QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::Letter);
+    QCOMPARE(dialog->preferences(), savedForHome(*dialog));
+}
+
+// The first search finds printers for a dialog that opened without them. What it would
+// have opened with shows once that printer's QPrinter arrives, while the user has changed
+// nothing, and not after the user's input.
+void TstPrintDialog::firstSearchWaitsForThePrinterItShows()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    for (const bool input : {false, true}) {
+        FakePreparer fake;
+        QPrinter printer;
+        configurePrinter(printer);
+        TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                               "coloured", nullptr, onePaperEach(), listOf({}), fake.check(),
+                               PrintDialog::PrinterSwitch(), PrintDialog::PrinterLookup(),
+                               fake.preparer());
+        auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+        QVERIFY(toFile);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+        dialog.updatePrinters({namedPrinters({"Office", "Home"}), "Home"});
+        QCOMPARE(fake.requested, QStringList{"Home"});
+        QVERIFY(toFile->isChecked());
+        // A click that changes no choice is input too.
+        if (input)
+            QTest::mouseClick(&dialog, Qt::LeftButton, {}, QPoint(2, 2));
+        fake.answer(QStringLiteral("Home"));
+        QCOMPARE(toFile->isChecked(), input);
+    }
+}
+
+// A printer chosen again keeps the QPrinter prepared for it, until a list without its
+// details makes the dialog read them again, which preparing a new QPrinter does.
+void TstPrintDialog::printerWithDroppedDetailsIsPreparedAgain()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+    auto *print = dialog->findChild<QPushButton *>("printConfirm");
+    QVERIFY(printers && toFile && print);
+    dialog->show();
+    toFile->setChecked(false);
+    const auto choose = [printers](const char *name) {
+        printers->setCurrentIndex(printers->findData(QString::fromLatin1(name)));
+    };
+    choose("Home");
+    fake.answer(QStringLiteral("Home"));
+    choose("Office");
+    choose("Home");
+    QCOMPARE(fake.requested, QStringList{"Home"});
+    QTRY_VERIFY(print->isEnabled());
+    choose("Office");
+    // A list without details, as one made on the GUI thread.
+    printing::PrinterList withoutDetails;
+    for (const char *name : {"Office", "Home", "Lab"})
+        withoutDetails.printers.append({QString::fromLatin1(name), QString(), std::nullopt});
+    withoutDetails.defaultName = QStringLiteral("Office");
+    dialog->updatePrinters(withoutDetails);
+    choose("Home");
+    QCOMPARE(fake.requested, (QStringList{"Home", "Home"}));
+    QVERIFY(!print->isEnabled());
+}
+
+// Restored choices name Home, whose paper waits for its QPrinter. Print to file, chosen
+// meanwhile, ends the wait, so the saved paper applies then, before the paper the user
+// picks next. A later answer for Home changes nothing of this, as on a dialog that
+// applies every step at once.
+void TstPrintDialog::stepsThatWaitedRunWhenTheWaitEndsOtherwise()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *paper = dialog->findChild<QComboBox *>("printPaperSize");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+    QVERIFY(paper && toFile);
+    dialog->restorePreferences(savedForHome(*dialog));
+    dialog->show();
+    QCOMPARE(fake.requested, QStringList{"Home"});
+    toFile->setChecked(true);
+    QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::Letter);
+    paper->setCurrentIndex(paper->findData(QVariant::fromValue(QPageSize(QPageSize::A4))));
+    toFile->setChecked(false);
+    fake.answer(QStringLiteral("Home"));
+    QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::A4);
+}
+
+// With Print to file selected, the system dialogue button waits for the selected printer's
+// QPrinter. Print pressed meanwhile does nothing, and the button goes on once it arrives.
+void TstPrintDialog::printPressedWhileTheSystemDialogueWaitsChangesNothing()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+    auto *print = dialog->findChild<QPushButton *>("printConfirm");
+    auto *system = dialog->findChild<QPushButton *>("printSystemDialog");
+    QVERIFY(printers && toFile && print && system);
+    dialog->show();
+    QVERIFY(toFile->isChecked());
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    QVERIFY(fake.requested.isEmpty());
+    system->click();
+    QCOMPARE(fake.requested, QStringList{"Home"});
+    QTRY_VERIFY(print->isEnabled());
+    print->click();
+    QVERIFY(dialog->isVisible());
+    fake.answer(QStringLiteral("Home"));
+    QCOMPARE(dialog->result(), int(QDialog::Accepted));
+    QVERIFY(dialog->useSystemDialog());
+    const auto chosen = dialog->takePrinter();
+    QVERIFY(chosen);
+    QCOMPARE(fake.on.value(chosen.get()), QStringLiteral("Home"));
+}
+
+// A dialog opened without printers with saved choices for Home. The first search finds
+// printers, but its default printer's QPrinter cannot be prepared. The saved choices still
+// apply, as when the search shows what the dialog would have opened with.
+void TstPrintDialog::firstSearchRestoresSavedChoicesWhenItsPrinterIsGone()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    configurePrinter(printer);
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "coloured", nullptr, onePaperEach(), listOf({}), fake.check(),
+                           PrintDialog::PrinterSwitch(), PrintDialog::PrinterLookup(),
+                           fake.preparer());
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    auto *copies = dialog.findChild<QSpinBox *>("printCopies");
+    QVERIFY(printers && toFile && copies);
+    dialog.restorePreferences(savedForHome(dialog));
+    dialog.show();
+    QVERIFY(toFile->isChecked());
+    dialog.updatePrinters({namedPrinters({"Office", "Home"}), "Office"});
+    QCOMPARE(fake.requested, QStringList{"Office"});
+    fake.answer(QStringLiteral("Office"), false);
+    QVERIFY(!toFile->isChecked());
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
+    QCOMPARE(copies->value(), 3);
+    QCOMPARE(fake.requested, (QStringList{"Office", "Home"}));
+}
+
+// A dialog opened without printers. The first search's printer asks for a password while
+// it is prepared. Typing the answer is no change of the user's in the Print dialog, so the
+// answer goes to the print server and the search's showing still applies.
+void TstPrintDialog::typingAPasswordIsNoInputInThePrintDialog()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    configurePrinter(printer);
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "coloured", nullptr, onePaperEach(), listOf({}), fake.check(),
+                           PrintDialog::PrinterSwitch(), PrintDialog::PrinterLookup(),
+                           fake.preparer());
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    QVERIFY(toFile);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QTimer answering;
+    QObject::connect(&answering, &QTimer::timeout, &dialog, [&] {
+        auto *asking = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget());
+        if (!asking)
+            return;
+        auto *field = asking->findChild<QLineEdit *>("printPasswordField");
+        QTest::keyClicks(field, QStringLiteral("x"));
+        QTest::keyClick(field, Qt::Key_Return);
+    });
+    answering.start(10);
+    dialog.updatePrinters({namedPrinters({"Office", "Home"}), "Home"});
+    QCOMPARE(fake.requested, QStringList{"Home"});
+    auto given = fake.askPassword(QStringLiteral("Home"));
+    QTRY_VERIFY(given.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+    QVERIFY(given.get().has_value());
+    fake.answer(QStringLiteral("Home"));
+    QVERIFY(!toFile->isChecked());
+}
+
+// A list without Home arrives while Home's password request is open. The request closes,
+// refused, as Home is no longer the printer the dialog waits for.
+void TstPrintDialog::passwordRequestClosesWhenItsPrinterLeaves()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    auto dialog = preparingDialog(printer, engine, *document, fake);
+    auto *printers = dialog->findChild<QComboBox *>("printPrinter");
+    auto *toFile = dialog->findChild<QCheckBox *>("printToFile");
+    QVERIFY(printers && toFile);
+    dialog->show();
+    QVERIFY(QTest::qWaitForWindowExposed(dialog.get()));
+    toFile->setChecked(false);
+    int seen = 0;
+    bool listed = false;
+    QTimer watching;
+    QObject::connect(&watching, &QTimer::timeout, dialog.get(), [&] {
+        auto *asking = qobject_cast<PrintPasswordDialog *>(QApplication::activeModalWidget());
+        if (!asking)
+            return;
+        if (!listed) {
+            listed = true;
+            dialog->updatePrinters(listOf({"Office", "Lab"}, "Office"));
+        } else if (++seen == 50) {
+            // Still open well after the list: close it, so the test ends.
+            asking->reject();
+        }
+    });
+    watching.start(10);
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    auto given = fake.askPassword(QStringLiteral("Home"));
+    QTRY_VERIFY(given.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+    QVERIFY(!given.get());
+    QVERIFY(listed);
+    QCOMPARE(seen, 0);
+    QCOMPARE(printers->currentData().toString(), QStringLiteral("Office"));
+}
+
+// Print to file ticked while Home is prepared ends the wait, and the choice's steps run.
+// Home's details are unread, and reading them would ask the print server on this thread,
+// so nothing does: the paper stays.
+void TstPrintDialog::printToFileWhileAPrinterIsPreparedAsksNobodyHere()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    FakePreparer fake;
+    QPrinter printer;
+    configurePrinter(printer);
+    fake.on.insert(&printer, QStringLiteral("Office"));
+    QStringList lookups;
+    // Only the default printer comes with details, as from a search.
+    printing::PrinterList list{{{QStringLiteral("Office"), QString(), QPrinterInfo()}}, "Office"};
+    for (const char *name : {"Home", "Lab"})
+        list.printers.append({QString::fromLatin1(name), QString(), std::nullopt});
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "coloured", nullptr, onePaperEach(), list, fake.check(),
+                           PrintDialog::PrinterSwitch(),
+                           [&lookups](const QString &name) {
+                               lookups.append(name);
+                               return QPrinterInfo();
+                           },
+                           fake.preparer());
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    QVERIFY(printers && paper && toFile && print);
+    dialog.show();
+    toFile->setChecked(false);
+    QTRY_VERIFY(print->isEnabled());
+    const QStringList before = lookups;
+    const QPageSize chosen = paper->currentData().value<QPageSize>();
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    toFile->setChecked(true);
+    QCOMPARE(lookups, before);
+    QVERIFY(paper->currentData().value<QPageSize>() == chosen);
+    QTRY_VERIFY(print->isEnabled());
+    fake.answer(QStringLiteral("Home"));
+    QCOMPARE(lookups, before);
+    QVERIFY(paper->currentData().value<QPageSize>() == chosen);
 }
 
 QTEST_MAIN(TstPrintDialog)

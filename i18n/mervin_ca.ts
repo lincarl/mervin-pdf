@@ -103,6 +103,11 @@ Warning after a native print failure. Submitted pages cannot be retracted.</extr
         <translation>No s’ha pogut acabar la feina d’impressió.</translation>
     </message>
     <message>
+        <source>The print server did not accept the print job.</source>
+        <extracomment>The print server, such as CUPS, refused the print job, as when the user canceled its request for a user name and password or the server did not accept them. The server took no pages.</extracomment>
+        <translation>El servidor d&apos;impressió no ha acceptat el treball d&apos;impressió.</translation>
+    </message>
+    <message>
         <source>Choose a different file name - use Save edits to write back to the original.</source>
         <extracomment>&quot;Save edits&quot; is a command in the Save menu. Use its translation here.</extracomment>
         <translation>Trieu un altre nom de fitxer. Utilitzeu Desa les edicions per escriure a l&apos;original.</translation>
@@ -931,6 +936,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>Cancel</source>
         <translation>Cancel·la</translation>
+    </message>
+    <message>
+        <source>Waiting for the print server to give the settings of %1.</source>
+        <extracomment>Shown in the print preview area after the user chose a printer, while the print server has not yet given that printer&apos;s settings, such as its paper sizes, which can take a while for a printer on the network or a print server that does not answer. %1 is the printer&apos;s name. Print waits until then.</extracomment>
+        <translation>S&apos;està esperant que el servidor d&apos;impressió doni la configuració de %1.</translation>
     </message>
     <message>
         <source>This document has no pages to print.</source>
@@ -3026,6 +3036,33 @@ Obriu la configuració del vostre sistema → Aplicacions predeterminades (o feu
     <message>
         <source>Copy property</source>
         <translation>Copia la propietat</translation>
+    </message>
+</context>
+<context>
+    <name>mervin::PrintPasswordDialog</name>
+    <message>
+        <source>The print server asks for a user name and password to print on %1.</source>
+        <extracomment>Asked when Print sends a job to a printer whose print server, such as CUPS, wants a user name and password first. %1 is the printer&apos;s name. Nothing has printed yet, and Cancel ends the print job.</extracomment>
+        <translation>El servidor d&apos;impressió demana un nom d&apos;usuari i una contrasenya per imprimir a %1.</translation>
+    </message>
+    <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>La connexió no està xifrada, de manera que altres usuaris de la xarxa podrien llegir la contrasenya.</translation>
+    </message>
+    <message>
+        <source>&amp;User name:</source>
+        <extracomment>The account name the print server knows the user by.</extracomment>
+        <translation>Nom d&apos;&amp;usuari:</translation>
+    </message>
+    <message>
+        <source>&amp;Password:</source>
+        <translation>&amp;Contrasenya:</translation>
+    </message>
+    <message>
+        <source>The print server did not accept that user name and password.</source>
+        <extracomment>Shown below the password field when the print server refused the user name and password given before for this print job.</extracomment>
+        <translation>El servidor d&apos;impressió no ha acceptat aquest nom d&apos;usuari i contrasenya.</translation>
     </message>
 </context>
 <context>

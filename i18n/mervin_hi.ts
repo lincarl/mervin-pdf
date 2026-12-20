@@ -103,6 +103,11 @@ Warning after a native print failure. Submitted pages cannot be retracted.</extr
         <translation>प्रिंट कार्य पूरा नहीं किया जा सका।</translation>
     </message>
     <message>
+        <source>The print server did not accept the print job.</source>
+        <extracomment>The print server, such as CUPS, refused the print job, as when the user canceled its request for a user name and password or the server did not accept them. The server took no pages.</extracomment>
+        <translation>प्रिंट सर्वर ने मुद्रण कार्य स्वीकार नहीं किया।</translation>
+    </message>
+    <message>
         <source>Choose a different file name - use Save edits to write back to the original.</source>
         <extracomment>&quot;Save edits&quot; is a command in the Save menu. Use its translation here.</extracomment>
         <translation>एक अलग फ़ाइल नाम चुनें - मूल पर वापस लिखने के लिए संपादन सहेजें का उपयोग करें।</translation>
@@ -931,6 +936,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>Cancel</source>
         <translation>रद्द करें</translation>
+    </message>
+    <message>
+        <source>Waiting for the print server to give the settings of %1.</source>
+        <extracomment>Shown in the print preview area after the user chose a printer, while the print server has not yet given that printer&apos;s settings, such as its paper sizes, which can take a while for a printer on the network or a print server that does not answer. %1 is the printer&apos;s name. Print waits until then.</extracomment>
+        <translation>प्रिंट सर्वर से %1 की सेटिंग्स मिलने की प्रतीक्षा की जा रही है।</translation>
     </message>
     <message>
         <source>This document has no pages to print.</source>
@@ -3026,6 +3036,33 @@ Open your system&apos;s Settings → Default Applications (or right-click a PDF 
     <message>
         <source>Copy property</source>
         <translation>गुण कॉपी करें</translation>
+    </message>
+</context>
+<context>
+    <name>mervin::PrintPasswordDialog</name>
+    <message>
+        <source>The print server asks for a user name and password to print on %1.</source>
+        <extracomment>Asked when Print sends a job to a printer whose print server, such as CUPS, wants a user name and password first. %1 is the printer&apos;s name. Nothing has printed yet, and Cancel ends the print job.</extracomment>
+        <translation>प्रिंट सर्वर %1 पर प्रिंट करने के लिए उपयोगकर्ता नाम और पासवर्ड माँग रहा है।</translation>
+    </message>
+    <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>कनेक्शन एन्क्रिप्टेड नहीं है, इसलिए नेटवर्क पर दूसरे लोग पासवर्ड पढ़ सकते हैं।</translation>
+    </message>
+    <message>
+        <source>&amp;User name:</source>
+        <extracomment>The account name the print server knows the user by.</extracomment>
+        <translation>&amp;उपयोगकर्ता नाम:</translation>
+    </message>
+    <message>
+        <source>&amp;Password:</source>
+        <translation>&amp;पासवर्ड:</translation>
+    </message>
+    <message>
+        <source>The print server did not accept that user name and password.</source>
+        <extracomment>Shown below the password field when the print server refused the user name and password given before for this print job.</extracomment>
+        <translation>प्रिंट सर्वर ने वह उपयोगकर्ता नाम और पासवर्ड स्वीकार नहीं किया।</translation>
     </message>
 </context>
 <context>

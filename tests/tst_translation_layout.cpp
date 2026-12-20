@@ -12,6 +12,7 @@
 #include "dialogs/MergeDialog.h"
 #include "dialogs/OcrPopup.h"
 #include "dialogs/PrintDialog.h"
+#include "dialogs/PrintPasswordDialog.h"
 #include "dialogs/RowList.h"
 #include "ui/WindowPlacement.h"
 #include "dialogs/SecurityDialog.h"
@@ -274,6 +275,8 @@ private slots:
     void renderFailure();
     void print_data() { addLanguageMatrix(); }
     void print();
+    void printPassword_data() { addLanguageMatrix(); }
+    void printPassword();
     void security_data() { addLanguageMatrix(); }
     void security();
     // Selects language, font and minimum-width rows for saved-file recovery warnings.
@@ -1720,6 +1723,27 @@ void TstTranslationLayout::renderFailure()
     QVERIFY(viewer->viewport()->rect().contains(notice->geometry()));
 }
 
+// The print server asks for a user name and password as a print job is sent, again after
+// refusing an answer, and the job then reports the refusal. A CUPS queue name has no
+// spaces to wrap at.
+void TstTranslationLayout::printPassword()
+{
+    const QString printer = QStringLiteral("HP_Color_LaserJet_Pro_MFP_M479fdw_Second_Floor");
+    mervin::PrintPasswordDialog first(printer, {QStringLiteral("engineering-office"), false});
+    inspect(first, QStringLiteral("Print server password"));
+    mervin::PrintPasswordDialog again(printer, {QStringLiteral("engineering-office"), true});
+    QVERIFY(again.findChild<QLabel *>(QStringLiteral("printPasswordRefused")));
+    inspect(again, QStringLiteral("Print server password refused"));
+    // Both notes at once, the password going unencrypted over the network.
+    mervin::PrintPasswordDialog insecure(printer, {QStringLiteral("engineering-office"), true, true});
+    QVERIFY(insecure.findChild<QLabel *>(QStringLiteral("printPasswordInsecure")));
+    inspect(insecure, QStringLiteral("Print server password over an unencrypted connection"));
+    QMessageBox refused(QMessageBox::Warning, MainWindow::tr("Print"),
+                        MainWindow::tr("The print server did not accept the print job."),
+                        QMessageBox::Ok);
+    inspect(refused, QStringLiteral("Print job refused by the print server"));
+}
+
 void TstTranslationLayout::print()
 {
     mervin::RenderEngine engine;
@@ -1826,6 +1850,40 @@ void TstTranslationLayout::print()
         messageArea, Qt::AlignCenter | Qt::TextWordWrap, gonePreview->message());
     QVERIFY2(messageArea.contains(messageNeeds),
              "The printer notice does not fit the print preview");
+
+    // The chosen printer's settings have not arrived yet, and the preview says so. The
+    // preparation never answers here.
+    QPrinter waitingPrinter;
+    waitingPrinter.setOutputFormat(QPrinter::PdfFormat);
+    waitingPrinter.setPageSize(QPageSize(QPageSize::A4));
+    PrintDialog::PrinterPreparer neverAnswers;
+    neverAnswers.start = [](const QString &, std::optional<QPrinterInfo>, QPointer<QObject>,
+                            mervin::printing::PasswordAnswer,
+                            std::function<void(std::shared_ptr<PrintDialog::Preparation>)>) {};
+    const QString office = QStringLiteral("Office test printer");
+    PrintDialog waitingDialog(&waitingPrinter, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+        QStringLiteral("structural-engineering-report"), nullptr, {},
+        mervin::printing::PrinterList{{{office, QString(), QPrinterInfo()},
+                                       {gone, QString(), QPrinterInfo()}},
+                                      office},
+        [office](const QPrinter &printer, const QString &name) {
+            return printer.outputFormat() == QPrinter::PdfFormat && name == office;
+        },
+        {}, [](const QString &) { return QPrinterInfo(); }, neverAnswers);
+    auto *waitingToFile = waitingDialog.findChild<QCheckBox *>(QStringLiteral("printToFile"));
+    auto *waitingPrinters = waitingDialog.findChild<QComboBox *>(QStringLiteral("printPrinter"));
+    auto *waitingPreview = waitingDialog.findChild<mervin::PrintPreviewWidget *>();
+    QVERIFY(waitingToFile && waitingPrinters && waitingPreview);
+    waitingDialog.setAttribute(Qt::WA_DontShowOnScreen);
+    waitingDialog.show();
+    waitingToFile->setChecked(false);
+    waitingPrinters->setCurrentIndex(waitingPrinters->findData(gone));
+    QTRY_VERIFY(waitingPreview->message().contains(gone.left(10)));
+    inspect(waitingDialog, QStringLiteral("Print waiting for the printer's settings"));
+    const QRect waitingArea = waitingPreview->rect().adjusted(20, 20, -20, -20);
+    QVERIFY2(waitingArea.contains(waitingPreview->fontMetrics().boundingRect(
+                 waitingArea, Qt::AlignCenter | Qt::TextWordWrap, waitingPreview->message())),
+             "The waiting notice does not fit the print preview");
 
     // The print job found the queue gone. Its message box shows the name as this does.
     QMessageBox printerGone(QMessageBox::Warning, MainWindow::tr("Print"), QString(),

@@ -2,6 +2,7 @@
 
 #include "print/PrintLayout.h"
 #include "print/PrintPreferences.h"
+#include "print/PrintServer.h"
 #include "print/PrinterSearch.h"
 
 #include <QDeadlineTimer>
@@ -13,10 +14,13 @@
 #include <QPageSize>
 #include <QPrinter>
 #include <QPrinterInfo>
+#include <QPointer>
+#include <QSet>
 #include <QString>
 
 #include <functional>
 #include <future>
+#include <memory>
 #include <optional>
 
 class QCheckBox;
@@ -69,6 +73,32 @@ public:
     // Tests replace it, as their printers do not exist, and to count these reads.
     using PrinterLookup = std::function<QPrinterInfo(const QString &printerName)>;
 
+    // A QPrinter prepared for a printer, with the details it was built from. Null when
+    // the printer could not be found, or the print server's password request was not
+    // answered.
+    struct Preparation
+    {
+        std::unique_ptr<QPrinter> printer;
+        QPrinterInfo details;
+    };
+    // Prepares the QPrinter for a chosen printer away from the GUI thread, as building it
+    // asks the print server, which for a printer it discovered on the network asks that
+    // printer too.
+    struct PrinterPreparer
+    {
+        // Prepares one for the printer `name`, from `details` when given, on another thread,
+        // where `answer` answers the print server's password requests, and then calls
+        // `done` on the GUI thread unless `context` is gone.
+        std::function<void(const QString &name, std::optional<QPrinterInfo> details,
+                           QPointer<QObject> context, mervin::printing::PasswordAnswer answer,
+                           std::function<void(std::shared_ptr<Preparation>)> done)> start;
+
+        explicit operator bool() const { return bool(start); }
+    };
+    // Prepares on a background thread. Use it only where Qt's print devices may be built
+    // on another thread while the GUI thread uses its own, as with CUPS on Linux.
+    static PrinterPreparer backgroundPreparer();
+
     // Supplied printers, and the default printer among them, replace the dialog's own
     // search.
     PrintDialog(QPrinter *printer, mervin::RenderEngine *engine, mervin::Document *document,
@@ -77,7 +107,11 @@ public:
                 PaperQuery paperQuery = {},
                 std::optional<mervin::printing::PrinterList> printers = std::nullopt,
                 PrinterCheck printerCheck = {}, PrinterSwitch printerSwitch = {},
-                PrinterLookup printerLookup = {});
+                PrinterLookup printerLookup = {}, PrinterPreparer preparer = {});
+
+    // With a preparer, the QPrinter the dialog prepared for the chosen printer, which
+    // replaces the one it was given. Null while the given one is in use.
+    std::unique_ptr<QPrinter> takePrinter();
 
     // Applies a newer search to the open dialog without resizing it. Added printers
     // join the list and removed ones leave it, and when the selected printer is gone,
@@ -125,10 +159,26 @@ private:
     void applyPrinters(const mervin::printing::PrinterList &list);
     void replaceSelectedPrinter(const QString &removed);
     void takePrinterDefaults(const QPrinter &printer);
-    void showOpenedWithPrinters(const std::optional<mervin::printing::Preferences> &saved);
+    void showOpenedWithPrinters(const std::optional<mervin::printing::Preferences> &saved,
+                                QPrinter &fresh);
     void refreshCapabilities(const mervin::printing::Printers &printers);
-    bool onPrinter(const QString &name) const;
-    bool useSelectedPrinter(QString *gone);
+    bool onPrinter(const QPrinter &printer, const QString &name) const;
+    enum class Use { Ready, Failed, Waiting };
+    Use useSelectedPrinter(QString *gone);
+    void useSystemDialogue();
+    bool waiting() const;
+    void updateWaiting();
+    void whenReady(std::function<void()> step);
+    bool usePreparedFor(const QString &name);
+    void dropDetails(const QString &name);
+    void startPreparation(const QString &name);
+    void prepared(const QString &name, std::shared_ptr<Preparation> result);
+    bool wanted(const QString &name) const;
+    void askPassword(const QString &name, const mervin::printing::PasswordRequest &request,
+                     const std::shared_ptr<mervin::printing::PasswordAsk> &ask);
+    void endUnwantedPassword();
+    QString waitingNotice(const QString &name) const;
+    void finishRestore(const mervin::printing::Preferences &saved, bool printerMissing);
     bool switchPrinter(const QString &name, bool again = false);
     QString printerGoneNotice(const QString &name) const;
     void showPrinterGone(const QString &name);
@@ -145,7 +195,37 @@ private:
     bool applyPrinterSettings(QString *error);
     void updateNavigation();
 
-    QPrinter *printer_; // non-owning
+    QPrinter *printer_; // the given one or prepared_
+    QPrinter *given_; // non-owning
+    // Set only with a preparer, which then puts the QPrinter on another printer.
+    PrinterPreparer preparer_;
+    std::unique_ptr<QPrinter> prepared_;
+    QSet<QString> reread_; // printers whose details were dropped, to be prepared anew
+    // The printer whose default paper waits for its details, chosen under Print to file.
+    QString defaultPaperFor_;
+    QSet<QString> preparing_;
+    // What waits for the selected printer's QPrinter, in the order it would have run.
+    std::function<void()> whenReady_;
+    QTimer *waitingNotice_ = nullptr;
+    bool noticeShown_ = false;
+    // Print or the system dialogue button, pressed while a gone printer is asked about
+    // again, goes on once the answer arrives.
+    enum class Resume { None, Print, SystemDialogue } resume_ = Resume::None;
+    QSet<QString> askedAgain_; // printers asked about again while Print is handled
+    QString commitGone_; // the first printer Print found gone, across those answers
+    bool replacing_ = false;
+    // The first search found printers for a dialog that opened without them, and showing
+    // what it would have opened with waits for this printer's QPrinter.
+    struct OpenedWith
+    {
+        QString printer;
+        std::optional<mervin::printing::Preferences> saved;
+        mervin::printing::Preferences shown;
+    };
+    std::optional<OpenedWith> openedWith_;
+    // The open password request of a printer that is prepared, and that printer.
+    QPointer<QDialog> asking_;
+    QString passwordFor_;
     int pageCount_ = 1;
     int currentPage_ = 1;
     int previewIndex_ = 0; // index into pages_, including repeated custom pages

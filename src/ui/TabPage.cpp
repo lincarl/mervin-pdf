@@ -2213,7 +2213,15 @@ void TabPage::pollJob()
             finishStoppedOperation();
             return;
         }
-        // Once shown, the bar stays until the operation ends, and names the latest step.
+        // An open question is not a drive or printer that does not answer, and the time
+        // the user takes to answer it is no wait either.
+        if (now.waitingForUser) {
+            waitBar_->hide();
+            quiet_.restart();
+            return;
+        }
+        // Once shown, the bar stays until the operation ends, unless the job asks the
+        // user something, and names the latest step.
         if (!waitBar_->isHidden() || quiet_.elapsed() >= slowDelayMs)
             showWaitBar(now);
         return;

@@ -103,6 +103,11 @@ Warning after a native print failure. Submitted pages cannot be retracted.</extr
         <translation>Den Drockoptrag konnt net ofgeschloss ginn.</translation>
     </message>
     <message>
+        <source>The print server did not accept the print job.</source>
+        <extracomment>The print server, such as CUPS, refused the print job, as when the user canceled its request for a user name and password or the server did not accept them. The server took no pages.</extracomment>
+        <translation>De Drockserver huet den Drockjob net ugeholl.</translation>
+    </message>
+    <message>
         <source>Choose a different file name - use Save edits to write back to the original.</source>
         <extracomment>&quot;Save edits&quot; is a command in the Save menu. Use its translation here.</extracomment>
         <translation>Wielt en aneren Dateinumm. Benotzt Ännerunge späicheren, fir an d&apos;Original ze schreiwen.</translation>
@@ -931,6 +936,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>Cancel</source>
         <translation>Ofbriechen</translation>
+    </message>
+    <message>
+        <source>Waiting for the print server to give the settings of %1.</source>
+        <extracomment>Shown in the print preview area after the user chose a printer, while the print server has not yet given that printer&apos;s settings, such as its paper sizes, which can take a while for a printer on the network or a print server that does not answer. %1 is the printer&apos;s name. Print waits until then.</extracomment>
+        <translation>Waart, bis den Drockserver d’Astellunge vun %1 liwwert.</translation>
     </message>
     <message>
         <source>This document has no pages to print.</source>
@@ -3026,6 +3036,33 @@ Open your system&apos;s Settings → Default Applications (or right-click a PDF 
     <message>
         <source>Copy property</source>
         <translation>Eegenschaft kopéieren</translation>
+    </message>
+</context>
+<context>
+    <name>mervin::PrintPasswordDialog</name>
+    <message>
+        <source>The print server asks for a user name and password to print on %1.</source>
+        <extracomment>Asked when Print sends a job to a printer whose print server, such as CUPS, wants a user name and password first. %1 is the printer&apos;s name. Nothing has printed yet, and Cancel ends the print job.</extracomment>
+        <translation>De Drockserver freet no engem Benotzernumm an engem Passwuert, fir op %1 ze drécken.</translation>
+    </message>
+    <message>
+        <source>The connection is not encrypted, so others on the network could read the password.</source>
+        <extracomment>Shown below the request when the password would go to the print server on another computer without encryption, so someone on the network could read it. The user can still give it.</extracomment>
+        <translation>D’Verbindung ass net verschlësselt, dofir kéinten anerer am Netzwierk d’Passwuert liesen.</translation>
+    </message>
+    <message>
+        <source>&amp;User name:</source>
+        <extracomment>The account name the print server knows the user by.</extracomment>
+        <translation>&amp;Benotzernumm:</translation>
+    </message>
+    <message>
+        <source>&amp;Password:</source>
+        <translation>&amp;Passwuert:</translation>
+    </message>
+    <message>
+        <source>The print server did not accept that user name and password.</source>
+        <extracomment>Shown below the password field when the print server refused the user name and password given before for this print job.</extracomment>
+        <translation>De Drockserver huet dee Benotzernumm an dat Passwuert net ugeholl.</translation>
     </message>
 </context>
 <context>

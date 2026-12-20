@@ -95,6 +95,7 @@ synonym still reads as a different concept next to the existing text.
 | Calibrate | Set the drawing scale using a line of known real length. |
 | Reset calibration | Remove the user's scale override and restore the scale embedded in the PDF. |
 | OCR script | A writing system, such as Latin or Cyrillic, rather than a program or text detection. |
+| Print server | The system service, such as CUPS, that takes print jobs for printers. It can ask for the user name and password of an account it knows, which is not a PDF password. |
 
 Short labels need their interface context. A search "match" is an occurrence of
 the query, and "Match case" distinguishes uppercase and lowercase letters.
@@ -332,6 +333,12 @@ a message box, as in Split's replacement question, goes through `fitFileSentence
 with the same half-screen width. It marks where the folder may wrap and shortens
 only a folder name that is still too wide.
 
+Thai writes words without spaces, and Qt finds the line breaks inside a Thai run only
+through libthai, which Windows does not have. There a run without spaces cannot wrap.
+In a narrow wrapped place, such as the Print dialog's preview notice, keep Thai runs
+short, with spaces at phrase boundaries and around a placeholder as Thai writing allows.
+Check such text with libthai unavailable, as on Windows.
+
 Run the translation and layout checks after building the test targets. For a
 local Linux run, set `mervin_build_dir` to your existing isolated build directory:
 
@@ -383,7 +390,7 @@ The fonts are test dependencies, not bundled application fonts. At runtime the
 app uses installed system fonts. Linux installations need fonts covering the
 selected language, such as Noto Sans and the corresponding Noto CJK families.
 
-`tst_translation_layout` opens the ten custom dialogs in `src/dialogs/`, plus the
+`tst_translation_layout` opens the eleven custom dialogs in `src/dialogs/`, plus the
 measurement and annotation panels, the Recent and main menu toolbar buttons, the
 document tab row, and a tab's slow load notice and wait bar in the main window, using
 real Qt widgets and the default dark stylesheet. It discovers every
@@ -398,6 +405,9 @@ pixel font size in the stylesheet retains that size.
 The scenarios include both calibration modes, all Settings pages, long filenames,
 populated lists, document security states, Split's replacement question and kept-file
 warning, print range validation and selected input, native print submission warnings,
+the print server's password request with its refusal and its warning about an unencrypted
+connection, the Print dialog waiting for a
+printer's settings,
 failed-page recovery, file and network errors. Toolbar checks scroll every command
 into view at compact widths while keeping the main menu visible. The slow
 load notice and the wait bar are checked at the main window's narrowest width, with a
