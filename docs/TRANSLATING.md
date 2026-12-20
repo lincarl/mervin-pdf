@@ -372,9 +372,9 @@ actions. At the default font and window size, Settings General must show every
 group without scrolling. `MERVIN_LAYOUT_DESKTOP=compact` checks smaller work areas
 and verifies that scrolling reaches each General control. In every mode, scrolling
 must reach each control and text in a dialog's `ContentScroll`, also at the smallest
-size, and the warnings and errors next to the footer must show in full. These modes show the
-windows instead of hiding them. Run desktop cases serially so concurrent windows
-do not affect placement. Linux runs do not establish Windows-only control fit.
+size, and the warnings and errors next to the footer must show in full. These modes
+show the windows instead of hiding them. Run desktop cases serially so concurrent
+windows do not affect placement. Linux runs do not establish Windows-only control fit.
 
 GitHub Actions supplies the same pinned Noto Sans fonts on Linux and Windows.
 The fetch script verifies every font and its SIL OFL license by SHA-256. The set

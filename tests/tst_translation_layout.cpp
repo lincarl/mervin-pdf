@@ -2094,6 +2094,7 @@ void TstTranslationLayout::security()
         QCOMPARE(unencodable.focusWidget(), open);
         QTRY_VERIFY(inView(unencodable, *open));
     }
+
     {
         // The wheel picks another algorithm while the sections fit, but not while they
         // scroll. Qt passes only real wheel events on to the scroll area.
