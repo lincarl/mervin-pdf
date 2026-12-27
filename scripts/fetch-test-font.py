@@ -3,7 +3,8 @@
 import hashlib
 from pathlib import Path
 import sys
-from urllib.request import urlopen
+
+from fetch_test_data import download
 
 
 REVISION = "523d033d6cb47f4a80c58a35753646f5c3608a78"  # Noto CJK Sans 2.004
@@ -77,8 +78,7 @@ def fetch(directory: Path) -> None:
         if target.exists() and hashlib.sha256(target.read_bytes()).hexdigest() == expected:
             continue
         url = remote if remote.startswith("https://") else BASE_URL + remote
-        with urlopen(url, timeout=60) as response:
-            data = response.read()
+        data = download(url)
         if hashlib.sha256(data).hexdigest() != expected:
             raise ValueError(f"Checksum mismatch for {name}")
         target.write_bytes(data)

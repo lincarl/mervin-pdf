@@ -1,13 +1,19 @@
 """Check verified test-dependency downloads without making network requests."""
 
 from contextlib import ExitStack, redirect_stdout
+import errno
 import hashlib
+from http.client import IncompleteRead
 import importlib.util
 import io
 from pathlib import Path
+import socket
+import ssl
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, call, patch
+from urllib.error import HTTPError, URLError
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +23,8 @@ def load_script(name):
     """Load a fetch script without invoking its command-line entry point."""
     spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+        spec.loader.exec_module(module)
     return module
 
 
@@ -32,18 +39,18 @@ class FetchTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
 
-    def run_case(self, kind, initial, response, fails=False):
-        """Fetch one pinned payload and return the observed requests and file bytes."""
-        module = load_script(f"fetch-test-{kind}")
+    def run_case(self, kind, initial, response, fails=False, *, failures=()):
         payload = b"verified test dependency\x00\xff"
         digest = hashlib.sha256(payload).hexdigest()
         name = "eng.traineddata" if kind == "tessdata" else "fixture.otf"
-        destination = self.directory / kind
-        destination.mkdir()
+        destination = Path(tempfile.mkdtemp(dir=self.directory))
         target = destination / name
         if initial is not None:
             target.write_bytes(initial)
         with ExitStack() as stack:
+            network = stack.enter_context(patch("urllib.request.urlopen"))
+            sleep = stack.enter_context(patch("time.sleep"))
+            module = load_script(f"fetch-test-{kind}")
             if kind == "font":
                 stack.enter_context(patch.object(module, "FILES", (("fixture.otf", name, digest),)))
                 expected_url = (
@@ -56,14 +63,13 @@ class FetchTests(unittest.TestCase):
                     "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/"
                     "e12c65a915945e4c28e237a9b52bc4a8f39a0cec/eng.traineddata"
                 )
-            network = stack.enter_context(patch.object(module, "urlopen"))
-            if isinstance(response, Exception):
-                network.side_effect = response
-            else:
-                network.return_value = io.BytesIO(payload if response is None else response)
+            if not isinstance(response, Exception):
+                response = io.BytesIO(payload if response is None else response)
+            network.side_effect = [*failures, response]
             output = stack.enter_context(redirect_stdout(io.StringIO()))
             if fails:
-                with self.assertRaises((ValueError, OSError)):
+                expected_error = type(response) if isinstance(response, Exception) else ValueError
+                with self.assertRaises(expected_error):
                     module.fetch(destination)
             else:
                 module.fetch(destination)
@@ -71,7 +77,9 @@ class FetchTests(unittest.TestCase):
             if initial == payload:
                 network.assert_not_called()
             else:
-                network.assert_called_once_with(expected_url, timeout=60)
+                requests = [call(expected_url, timeout=60)] * (1 + len(failures))
+                self.assertEqual(network.call_args_list, requests)
+            self.assertEqual(sleep.call_args_list, [call(1), call(2)][:len(failures)])
         return target.read_bytes() if target.exists() else None
 
     def test_missing_and_corrupt_caches_download_exact_bytes(self):
@@ -80,9 +88,6 @@ class FetchTests(unittest.TestCase):
             for initial in (None, b"corrupt cache"):
                 with self.subTest(kind=kind, initial=initial):
                     self.assertEqual(self.run_case(kind, initial, None), b"verified test dependency\x00\xff")
-                    for path in (self.directory / kind).iterdir():
-                        path.unlink()
-                    (self.directory / kind).rmdir()
 
     def test_verified_cache_never_downloads(self):
         """A verified cached payload needs no network access."""
@@ -102,6 +107,54 @@ class FetchTests(unittest.TestCase):
         for kind in ("font", "tessdata"):
             with self.subTest(kind=kind):
                 self.assertIsNone(self.run_case(kind, None, OSError("interrupted"), True))
+
+    def test_transient_failures_retry_the_same_download(self):
+        for kind in ("font", "tessdata"):
+            unreachable = OSError("host unreachable")
+            unreachable.winerror = 10065
+            for error in (
+                HTTPError(kind, 503, "Backend.max_conn reached", {}, None),
+                ConnectionResetError("connection reset"),
+                URLError(TimeoutError("connect timed out")),
+                URLError(ConnectionRefusedError("connection refused")),
+                URLError(socket.gaierror(socket.EAI_AGAIN, "temporary DNS failure")),
+                URLError(OSError(errno.ENETUNREACH, "network unreachable")),
+                URLError(OSError(errno.EHOSTUNREACH, "host unreachable")),
+                URLError(OSError(10051, "network unreachable")),
+                URLError(unreachable),
+                URLError(ssl.SSLEOFError("unexpected EOF during handshake")),
+            ):
+                with self.subTest(kind=kind, error=error):
+                    data = self.run_case(kind, None, None, failures=[error])
+                    self.assertEqual(data, b"verified test dependency\x00\xff")
+
+    def test_interrupted_reads_restart_the_download(self):
+        for kind in ("font", "tessdata"):
+            for error in (TimeoutError("read timed out"), IncompleteRead(b"partial")):
+                with self.subTest(kind=kind, error=error):
+                    response = MagicMock()
+                    response.__enter__.return_value.read.side_effect = error
+                    data = self.run_case(kind, None, None, failures=[response])
+                    self.assertEqual(data, b"verified test dependency\x00\xff")
+
+    def test_persistent_outage_stops_after_three_attempts(self):
+        for kind in ("font", "tessdata"):
+            with self.subTest(kind=kind):
+                errors = [HTTPError(kind, 503, "Service Unavailable", {}, None) for _ in range(3)]
+                self.assertIsNone(self.run_case(kind, None, errors[2], True, failures=errors[:2]))
+
+    def test_permanent_errors_and_rate_limits_fail_without_retry(self):
+        for kind in ("font", "tessdata"):
+            for error in (
+                HTTPError(kind, 404, "Not Found", {}, None),
+                HTTPError(kind, 429, "Too Many Requests", {}, None),
+                URLError(ssl.SSLCertVerificationError("certificate verification failed")),
+                URLError(ssl.SSLError("unsupported protocol")),
+                URLError(OSError("unknown error")),
+                URLError(socket.gaierror(socket.EAI_NONAME, "unknown host")),
+            ):
+                with self.subTest(kind=kind, error=error):
+                    self.assertIsNone(self.run_case(kind, None, error, True))
 
 
 if __name__ == "__main__":

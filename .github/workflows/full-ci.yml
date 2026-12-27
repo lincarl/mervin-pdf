@@ -459,6 +459,7 @@ jobs:
       - name: Fetch test data
         run: |
           python scripts/fetch-test-font.py build/test-fonts
+          if ($LASTEXITCODE -ne 0) { throw "Fetching test fonts failed" }
           python scripts/fetch-test-tessdata.py build/test-tessdata
 
       - name: Prepare patched Qt SDK
