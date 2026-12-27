@@ -52,8 +52,8 @@ language uses its own temporary profile. On Windows, one other test can run
 alongside the layout tests. The native clipboard test, both session-end tests,
 the render lifetime test and the performance tests run alone. On Linux, each
 non-layout test reserves half the slots.
-For older PR heads without these scheduling rules, CI limits concurrency to
-one test on Windows and two on Linux.
+If the checkout does not produce a `ctest-slots` file in the build directory,
+CI limits concurrency to one test on Windows and two on Linux.
 CI checks each CTest run's JUnit report against its full pre-run test list.
 
 Windows CI and release jobs bootstrap PowerShell 7.6.8 from its official archive
