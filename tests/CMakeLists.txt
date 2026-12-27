@@ -791,13 +791,15 @@ if(DEFINED ENV{MERVIN_CI_TEST_SLOTS} AND "$ENV{QT_QPA_PLATFORM}" STREQUAL "offsc
     if(NOT _mervin_slots MATCHES "^[1-9][0-9]*$")
         message(FATAL_ERROR "MERVIN_CI_TEST_SLOTS must be a positive integer")
     endif()
+    list(REMOVE_ITEM _mervin_registered_tests ${_mervin_layout_tests})
     if(WIN32)
-        set(_mervin_regular_slots ${_mervin_slots})
+        set_tests_properties(${_mervin_registered_tests} PROPERTIES RESOURCE_LOCK windows_non_layout)
+        set_tests_properties(tst_file_clipboard tst_session_end_workflow tst_session_end tst_render_lifetime
+            tst_perf_layout tst_perf_render tst_perf_startup PROPERTIES RUN_SERIAL TRUE)
     else()
         math(EXPR _mervin_regular_slots "(${_mervin_slots} + 1) / 2")
+        set_tests_properties(${_mervin_registered_tests} PROPERTIES PROCESSORS ${_mervin_regular_slots})
     endif()
-    list(REMOVE_ITEM _mervin_registered_tests ${_mervin_layout_tests})
-    set_tests_properties(${_mervin_registered_tests} PROPERTIES PROCESSORS ${_mervin_regular_slots})
     file(WRITE "${CMAKE_BINARY_DIR}/ctest-slots" "${_mervin_slots}\n")
 endif()
 
