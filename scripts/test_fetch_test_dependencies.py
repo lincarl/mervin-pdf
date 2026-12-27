@@ -7,7 +7,8 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
+from urllib.error import HTTPError
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,8 +33,7 @@ class FetchTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name)
 
-    def run_case(self, kind, initial, response, fails=False):
-        """Fetch one pinned payload and return the observed requests and file bytes."""
+    def run_case(self, kind, initial, response, fails=False, *, retry_delays=()):
         module = load_script(f"fetch-test-{kind}")
         payload = b"verified test dependency\x00\xff"
         digest = hashlib.sha256(payload).hexdigest()
@@ -57,13 +57,17 @@ class FetchTests(unittest.TestCase):
                     "e12c65a915945e4c28e237a9b52bc4a8f39a0cec/eng.traineddata"
                 )
             network = stack.enter_context(patch.object(module, "urlopen"))
-            if isinstance(response, Exception):
-                network.side_effect = response
-            else:
-                network.return_value = io.BytesIO(payload if response is None else response)
+            sleep = stack.enter_context(patch("time.sleep"))
+            if not isinstance(response, Exception):
+                response = io.BytesIO(payload if response is None else response)
+            network.side_effect = [
+                HTTPError(expected_url, 503, "Backend.max_conn reached", {}, None)
+                for _ in retry_delays
+            ] + [response]
             output = stack.enter_context(redirect_stdout(io.StringIO()))
             if fails:
-                with self.assertRaises((ValueError, OSError)):
+                expected_error = type(response) if isinstance(response, Exception) else ValueError
+                with self.assertRaises(expected_error):
                     module.fetch(destination)
             else:
                 module.fetch(destination)
@@ -71,7 +75,9 @@ class FetchTests(unittest.TestCase):
             if initial == payload:
                 network.assert_not_called()
             else:
-                network.assert_called_once_with(expected_url, timeout=60)
+                requests = [call(expected_url, timeout=60)] * (1 + len(retry_delays))
+                self.assertEqual(network.call_args_list, requests)
+            self.assertEqual(sleep.call_args_list, [call(delay) for delay in retry_delays])
         return target.read_bytes() if target.exists() else None
 
     def test_missing_and_corrupt_caches_download_exact_bytes(self):
@@ -102,6 +108,18 @@ class FetchTests(unittest.TestCase):
         for kind in ("font", "tessdata"):
             with self.subTest(kind=kind):
                 self.assertIsNone(self.run_case(kind, None, OSError("interrupted"), True))
+
+    def test_font_download_recovers_after_service_unavailable(self):
+        data = self.run_case("font", None, None, retry_delays=(1,))
+        self.assertEqual(data, b"verified test dependency\x00\xff")
+
+    def test_persistent_font_outage_stops_after_three_attempts(self):
+        error = HTTPError("fixture.otf", 503, "Service Unavailable", {}, None)
+        self.assertIsNone(self.run_case("font", None, error, True, retry_delays=(1, 2)))
+
+    def test_missing_remote_font_fails_without_retry(self):
+        error = HTTPError("fixture.otf", 404, "Not Found", {}, None)
+        self.assertIsNone(self.run_case("font", None, error, True))
 
 
 if __name__ == "__main__":
