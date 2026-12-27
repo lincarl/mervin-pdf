@@ -40,6 +40,12 @@ The reusable full CI workflow runs the following jobs.
 - Windows tests, MSI installation, upgrade, repair, uninstall, and wizard checks.
 - Windows MSIX installation, activation, upgrade, and uninstall checks.
 
+Full CI builds the app and tests with up to four parallel jobs on Linux and
+Windows, one per virtual CPU. To limit peak memory use, Ninja allows at most
+two of those jobs to link at once. Ubuntu 24.04 also uses four build jobs for
+qpdf 11 and the sanitizer job's release helper. These settings leave test
+execution, local builds and release packaging unchanged.
+
 The Ubuntu 24.04 test jobs remove the Qt and qpdf source/build scratch trees
 after their installed SDKs are ready. They preserve SDKs, provenance, logs,
 validation results, the official Qt support tree and MuPDF's cached tree.

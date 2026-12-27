@@ -236,7 +236,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DBUILD_DOC=OFF -DBUILD_STATIC_LIBS=OFF \
             -DUSE_IMPLICIT_CRYPTO=OFF -DREQUIRE_CRYPTO_NATIVE=ON \
             -DCMAKE_INSTALL_PREFIX="$PWD/dev-temp/qpdf" -DCMAKE_INSTALL_LIBDIR=lib
-          cmake --build dev-temp/qpdf-build --parallel 2
+          cmake --build dev-temp/qpdf-build --parallel 4
           cmake --install dev-temp/qpdf-build
       - name: Prepare patched Qt SDK
         uses: ./.github/actions/prepare-qt
@@ -281,16 +281,17 @@ jobs:
             # limit. Build the real release helper from this exact checkout.
             cmake -S . -B build/qpdf-worker -G Ninja -DCMAKE_BUILD_TYPE=Release -DMERVIN_BUILD_TESTS=OFF \
               -Dqpdf_DIR="$PWD/dev-temp/qpdf/lib/cmake/qpdf"
-            cmake --build build/qpdf-worker --parallel 2 --target MervinPDF
+            cmake --build build/qpdf-worker --parallel 4 --target MervinPDF
             flags+=("-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer")
             linker_flags+=" -fsanitize=address,undefined"
             flags+=("-DMERVIN_TEST_QPDF_EXECUTABLE=$PWD/build/qpdf-worker/MervinPDF")
           fi
           cmake -S . -B build/ci -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DMERVIN_BUILD_TESTS=ON \
+            -DCMAKE_JOB_POOLS=ci_link=2 -DCMAKE_JOB_POOL_LINK=ci_link \
             -Dqpdf_DIR="$PWD/dev-temp/qpdf/lib/cmake/qpdf" "-DCMAKE_EXE_LINKER_FLAGS=$linker_flags" "${flags[@]}"
       - name: Build
         run: |
-          cmake --build build/ci --parallel 2
+          cmake --build build/ci --parallel 4
           df -h "${{ github.workspace }}"
       - name: Test
         run: |
@@ -355,9 +356,10 @@ jobs:
         run: |
           python3 scripts/fetch-test-font.py build/test-fonts
           python3 scripts/fetch-test-tessdata.py build/test-tessdata
-          cmake --preset linux-bundled -B build/ci -DMERVIN_BUILD_TESTS=ON
+          cmake --preset linux-bundled -B build/ci -DMERVIN_BUILD_TESTS=ON \
+            -DCMAKE_JOB_POOLS=ci_link=2 -DCMAKE_JOB_POOL_LINK=ci_link
       - name: Build
-        run: cmake --build build/ci --parallel 2
+        run: cmake --build build/ci --parallel 4
       - name: Test
         run: |
           # Qt has its own RUNPATH, so build-tree tests need the selected zlib path.
@@ -482,7 +484,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Checking out vcpkg baseline failed" }
           & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE -ne 0) { throw "Bootstrapping vcpkg failed" }
-          cmake --preset x64-release -DCMAKE_BUILD_TYPE=Release "-DMERVIN_VERSION=$env:MERVIN_VERSION" -DMERVIN_BUILD_TESTS=ON "-DMUPDF_DIR=$env:MUPDF_DIR"
+          cmake --preset x64-release -DCMAKE_BUILD_TYPE=Release "-DMERVIN_VERSION=$env:MERVIN_VERSION" -DMERVIN_BUILD_TESTS=ON "-DMUPDF_DIR=$env:MUPDF_DIR" `
+            -DCMAKE_JOB_POOLS=ci_link=2 -DCMAKE_JOB_POOL_LINK=ci_link
           if ($LASTEXITCODE -ne 0) { throw "Configuring failed" }
 
       - name: Save vcpkg cache
@@ -492,7 +495,7 @@ jobs:
           path: ~\AppData\Local\vcpkg\archives
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Build
-        run: cmake --build --preset x64-release --parallel 2
+        run: cmake --build --preset x64-release --parallel 4
       - name: Test
         shell: pwsh
         run: |
