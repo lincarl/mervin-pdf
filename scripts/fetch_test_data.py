@@ -1,8 +1,13 @@
+import errno
 from http.client import IncompleteRead
 import socket
+import ssl
 import time
 from urllib.error import HTTPError, URLError
 import urllib.request
+
+
+WINSOCK_UNREACHABLE = (10051, 10065)
 
 
 def is_transient(error: Exception) -> bool:
@@ -12,7 +17,15 @@ def is_transient(error: Exception) -> bool:
         error = error.reason
     if isinstance(error, socket.gaierror):
         return error.errno == socket.EAI_AGAIN
-    return isinstance(error, (TimeoutError, ConnectionError, IncompleteRead))
+    if isinstance(error, ssl.SSLError):
+        return isinstance(error, ssl.SSLEOFError)
+    if isinstance(error, (TimeoutError, ConnectionError, IncompleteRead)):
+        return True
+    return isinstance(error, OSError) and (
+        error.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH)
+        or error.errno in WINSOCK_UNREACHABLE
+        or getattr(error, "winerror", None) in WINSOCK_UNREACHABLE
+    )
 
 
 def download(url: str) -> bytes:

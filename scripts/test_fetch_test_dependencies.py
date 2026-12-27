@@ -1,6 +1,7 @@
 """Check verified test-dependency downloads without making network requests."""
 
 from contextlib import ExitStack, redirect_stdout
+import errno
 import hashlib
 from http.client import IncompleteRead
 import importlib.util
@@ -109,12 +110,19 @@ class FetchTests(unittest.TestCase):
 
     def test_transient_failures_retry_the_same_download(self):
         for kind in ("font", "tessdata"):
+            unreachable = OSError("host unreachable")
+            unreachable.winerror = 10065
             for error in (
                 HTTPError(kind, 503, "Backend.max_conn reached", {}, None),
                 ConnectionResetError("connection reset"),
                 URLError(TimeoutError("connect timed out")),
                 URLError(ConnectionRefusedError("connection refused")),
                 URLError(socket.gaierror(socket.EAI_AGAIN, "temporary DNS failure")),
+                URLError(OSError(errno.ENETUNREACH, "network unreachable")),
+                URLError(OSError(errno.EHOSTUNREACH, "host unreachable")),
+                URLError(OSError(10051, "network unreachable")),
+                URLError(unreachable),
+                URLError(ssl.SSLEOFError("unexpected EOF during handshake")),
             ):
                 with self.subTest(kind=kind, error=error):
                     data = self.run_case(kind, None, None, failures=[error])
@@ -141,6 +149,7 @@ class FetchTests(unittest.TestCase):
                 HTTPError(kind, 404, "Not Found", {}, None),
                 HTTPError(kind, 429, "Too Many Requests", {}, None),
                 URLError(ssl.SSLCertVerificationError("certificate verification failed")),
+                URLError(ssl.SSLError("unsupported protocol")),
                 URLError(OSError("unknown error")),
                 URLError(socket.gaierror(socket.EAI_NONAME, "unknown host")),
             ):
