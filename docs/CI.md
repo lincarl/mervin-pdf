@@ -68,6 +68,19 @@ and its staged private runtime in the release workflow.
 Verification artifacts remain on the run that produced them, with their existing
 retention periods.
 
+## MuPDF caches for Linux packages
+
+AppImage and DEB share a MuPDF cache on Ubuntu 26.04. RPM uses a separate
+cache identified by the Fedora 44 container. The key includes the distribution
+and version, GCC target and version, MuPDF version and source checksum, build
+script hash and patch set. The three jobs run in parallel, so both Ubuntu jobs
+can build MuPDF on a cold cache.
+
+Only the headers, two static libraries and patch marker are cached. On a hit,
+the build script checks the marker and skips compilation. Each job checks the
+header and libraries, then runs the usual CMake patch check, application build,
+exported symbol check and package verification.
+
 ## Patched Qt SDK caches
 
 Every Linux and Windows build lane uses `.github/actions/prepare-qt`, including

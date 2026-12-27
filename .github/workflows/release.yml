@@ -300,20 +300,8 @@ jobs:
           vcpkg_root=$(bash scripts/bootstrap-vcpkg-linux.sh dev-temp/vcpkg)
           echo "VCPKG_ROOT=$vcpkg_root" >> "$GITHUB_ENV"
 
-      - name: Hash MuPDF patches
-        id: mupdf-patches
-        run: echo "id=$(bash scripts/build-mupdf-linux.sh --patch-set)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache MuPDF
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/src/mupdf-${{ env.MUPDF_VERSION }}-source
-          # The patch set's identity, as the build script records it, gives each
-          # MuPDF patch set its own cached build.
-          key: mupdf-${{ env.MUPDF_VERSION }}-${{ env.MUPDF_SHA256 }}-ubuntu2604-${{ steps.mupdf-patches.outputs.id }}
-
-      - name: Build MuPDF
-        run: echo "MUPDF_DIR=$(bash scripts/build-mupdf-linux.sh)" >> "$GITHUB_ENV"
+      - name: Prepare MuPDF
+        uses: ./.github/actions/prepare-linux-mupdf
 
       - name: Configure + build
         run: |
@@ -384,8 +372,8 @@ jobs:
           vcpkg_root=$(bash scripts/bootstrap-vcpkg-linux.sh dev-temp/vcpkg)
           echo "VCPKG_ROOT=$vcpkg_root" >> "$GITHUB_ENV"
 
-      - name: Build MuPDF
-        run: echo "MUPDF_DIR=$(bash scripts/build-mupdf-linux.sh)" >> "$GITHUB_ENV"
+      - name: Prepare MuPDF
+        uses: ./.github/actions/prepare-linux-mupdf
 
       - name: Configure + build
         run: |
@@ -432,7 +420,7 @@ jobs:
     steps:
       - name: Install platform build dependencies
         run: |
-          dnf install -y gcc-c++ make rpm-build git tar curl findutils which \
+          dnf install -y gcc-c++ make rpm-build git tar gzip zstd curl findutils which \
             unzip zip pkgconf nasm cpio patchelf \
             mesa-libGL-devel libxkbcommon-devel libxkbcommon-x11 xcb-util-cursor \
             xcb-util-wm xcb-util-keysyms xcb-util-image xcb-util-renderutil \
@@ -460,8 +448,8 @@ jobs:
           vcpkg_root=$(bash scripts/bootstrap-vcpkg-linux.sh dev-temp/vcpkg)
           echo "VCPKG_ROOT=$vcpkg_root" >> "$GITHUB_ENV"
 
-      - name: Build MuPDF
-        run: echo "MUPDF_DIR=$(bash scripts/build-mupdf-linux.sh)" >> "$GITHUB_ENV"
+      - name: Prepare MuPDF
+        uses: ./.github/actions/prepare-linux-mupdf
 
       - name: Configure + build
         run: |
