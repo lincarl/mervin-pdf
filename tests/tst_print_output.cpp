@@ -32,6 +32,7 @@
 #include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QDir>
+#include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -2006,7 +2007,14 @@ void TstPrintOutput::stoppedFileOutputKeepsDestination()
     QTRY_VERIFY_WITH_TIMEOUT(!job::destinationInUse(outputKey), 10000);
     QCOMPARE(bytes(output), before);
     QCOMPARE(QDir(files.path()).entryList(QDir::Files | QDir::Hidden), QStringList{"existing.pdf"});
-    QVERIFY(dialogs.messages.isEmpty());
+
+    // The worker posts completion after unlocking the file. Completion can queue a warning.
+    engine.shutdown();
+    QTRY_COMPARE_WITH_TIMEOUT(background::running(), 0, 10000);
+    QCoreApplication::sendPostedEvents(QCoreApplication::instance(), QEvent::MetaCall);
+    window.runTabChanges();
+    QVERIFY(!MainWindow::testing::hasQueuedTabChanges(window));
+    QVERIFY2(dialogs.messages.isEmpty(), qPrintable(dialogs.messages.join('\n')));
 }
 
 // Checks final printer submission failure is reported after the tab restores use.
