@@ -141,10 +141,10 @@ preprocessed source, including headers. A miss runs the compiler with the usual
 flags. The job still links the executables and runs the full required test suite.
 
 Only a push to `main` can save a snapshot after the sanitizer tests pass.
-The job limits the cache to 750 MB and reports hit and miss counts. Runs share
-one snapshot per runner architecture and ISO week (Monday to Sunday, UTC).
-PRs can restore it. A new week starts cold to limit storage use alongside the
-Qt SDK caches.
+The job limits the cache to 750 MB and reports hit and miss counts. Each runner
+architecture can save one snapshot per three-day period to limit storage use
+alongside the Qt SDK caches. Until a new snapshot is available, builds can
+restore the most recent matching snapshot. PRs only read these snapshots.
 
 ## Retries and repeated commits
 
