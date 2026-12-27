@@ -267,6 +267,28 @@ jobs:
           key: mupdf-1.28.6-ubuntu24-tests-v1-${{ steps.mupdf-patches.outputs.id }}
       - name: Build MuPDF
         run: echo "MUPDF_DIR=$(scripts/build-mupdf-linux.sh)" >> "$GITHUB_ENV"
+
+      - name: Set up sanitizer compiler cache
+        if: matrix.build == 'sanitize'
+        id: ccache
+        run: |
+          sudo apt-get install -y --no-install-recommends ccache
+          echo "period=$(( $(date -u +%s) / (3 * 86400) ))" >> "$GITHUB_OUTPUT"
+          {
+            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+            echo "CCACHE_MAXSIZE=750M"
+            echo "CCACHE_NODIRECT=1"
+            echo "CCACHE_COMPILERCHECK=content"
+          } >> "$GITHUB_ENV"
+      - name: Restore sanitizer compiler cache
+        if: matrix.build == 'sanitize'
+        id: ccache-restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-ubuntu24-${{ runner.arch }}-sanitize-v1-${{ steps.ccache.outputs.period }}
+          restore-keys: ccache-ubuntu24-${{ runner.arch }}-sanitize-v1-
+
       - name: Configure
         shell: bash
         run: |
@@ -277,6 +299,8 @@ jobs:
           # in each statically linked test executable.
           linker_flags="-Wl,--compress-debug-sections=zlib"
           if [ "${{ matrix.build }}" = sanitize ]; then
+            ccache --zero-stats
+            export CMAKE_CXX_COMPILER_LAUNCHER=ccache
             # ASan's virtual shadow cannot fit the helper's hard address-space
             # limit. Build the real release helper from this exact checkout.
             cmake -S . -B build/qpdf-worker -G Ninja -DCMAKE_BUILD_TYPE=Release -DMERVIN_BUILD_TESTS=OFF \
@@ -300,6 +324,20 @@ jobs:
           ctest --test-dir build/ci --show-only=json-v1 -LE optional-corpus > build/ci/expected-tests.json
           ctest --test-dir build/ci --output-on-failure --output-junit results.xml -LE optional-corpus --parallel "$slots" --timeout 180
           python3 scripts/check-test-results.py build/ci/results.xml --expected build/ci/expected-tests.json
+
+      - name: Trim sanitizer compiler cache and report statistics
+        if: matrix.build == 'sanitize'
+        run: |
+          ccache --cleanup
+          ccache --show-stats
+      - name: Save sanitizer compiler cache
+        if: >-
+          success() && matrix.build == 'sanitize' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && steps.ccache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.ccache-restore.outputs.cache-primary-key }}
 
   # Preserve the job ID used by reviewed-ci while testing the bundled release
   # dependencies. linux-tests remains the intentional qpdf 11.10 support lane.

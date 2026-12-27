@@ -133,6 +133,19 @@ The rebuilt Windows Qt DLLs and plugins lose Qt's original Authenticode
 signatures. The copied support DLLs retain theirs. Full native Windows CI must
 qualify the resulting application and installers before this selection ships.
 
+## Ubuntu 24.04 sanitizer compiler cache
+
+The sanitizer job uses `ccache` for C++ compilation, including the release helper
+built from the same commit. It checks the compiler contents, compiler flags and
+preprocessed source, including headers. A miss runs the compiler with the usual
+flags. The job still links the executables and runs the full required test suite.
+
+Only a push to `main` can save a snapshot after the sanitizer tests pass.
+The job limits the cache to 750 MB and reports hit and miss counts. Each runner
+architecture can save one snapshot per three-day period to limit storage use
+alongside the Qt SDK caches. Until a new snapshot is available, builds can
+restore the most recent matching snapshot. PRs only read these snapshots.
+
 ## Retries and repeated commits
 
 A trusted default-branch controller cancels superseded revisions and builds for
