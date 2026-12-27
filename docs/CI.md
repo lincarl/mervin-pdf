@@ -47,6 +47,12 @@ Both variants compress executable debug sections with zlib while retaining
 all DWARF information and sanitizer instrumentation. Disk usage is reported
 before and after cleanup and after the complete build.
 
+CTest can run up to eight offscreen translation layout tests together. Each
+language uses its own temporary profile. Other tests reserve all slots on
+Windows and half on Linux. For older PR heads that do not configure these
+reservations, CI limits concurrency to one test on Windows and two on Linux.
+CI checks each CTest run's JUnit report against its full pre-run test list.
+
 Windows CI and release jobs bootstrap PowerShell 7.6.8 from its official archive
 with a pinned SHA-256. WiX installation, MSI packaging, and MSI lifecycle checks
 use an isolated .NET SDK 10.0.402 with runtime 10.0.13, verified against the

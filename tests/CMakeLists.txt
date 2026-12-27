@@ -543,6 +543,7 @@ endforeach()
 
 set_target_properties(tst_translation_layout PROPERTIES WIN32_EXECUTABLE OFF)
 foreach(lang IN ITEMS ${QT_I18N_SOURCE_LANGUAGE} ${QT_I18N_TRANSLATED_LANGUAGES})
+    list(APPEND _mervin_layout_tests tst_translation_layout_${lang})
     add_test(NAME tst_translation_layout_${lang} COMMAND tst_translation_layout)
     set_tests_properties(tst_translation_layout_${lang} PROPERTIES
         ENVIRONMENT_MODIFICATION "${_mervin_test_env};MERVIN_TEST_LANGUAGE=set:${lang}"
@@ -774,14 +775,30 @@ set_tests_properties(tst_viewer_queries PROPERTIES
     ENVIRONMENT_MODIFICATION "${_mervin_test_env}"
     TIMEOUT 60)
 
+get_property(_mervin_registered_tests DIRECTORY PROPERTY TESTS)
+
 # File dialogs persist Qt history independently of Mervin's isolated profile.
 # Give every Linux test its own configuration folder, including parallel runs.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    get_property(_mervin_registered_tests DIRECTORY PROPERTY TESTS)
     foreach(_t IN LISTS _mervin_registered_tests)
         set_property(TEST ${_t} APPEND PROPERTY ENVIRONMENT_MODIFICATION
             "XDG_CONFIG_HOME=set:${CMAKE_CURRENT_BINARY_DIR}/test-config/${_t}")
     endforeach()
+endif()
+
+if(DEFINED ENV{MERVIN_CI_TEST_SLOTS} AND "$ENV{QT_QPA_PLATFORM}" STREQUAL "offscreen")
+    set(_mervin_slots "$ENV{MERVIN_CI_TEST_SLOTS}")
+    if(NOT _mervin_slots MATCHES "^[1-9][0-9]*$")
+        message(FATAL_ERROR "MERVIN_CI_TEST_SLOTS must be a positive integer")
+    endif()
+    if(WIN32)
+        set(_mervin_regular_slots ${_mervin_slots})
+    else()
+        math(EXPR _mervin_regular_slots "(${_mervin_slots} + 1) / 2")
+    endif()
+    list(REMOVE_ITEM _mervin_registered_tests ${_mervin_layout_tests})
+    set_tests_properties(${_mervin_registered_tests} PROPERTIES PROCESSORS ${_mervin_regular_slots})
+    file(WRITE "${CMAKE_BINARY_DIR}/ctest-slots" "${_mervin_slots}\n")
 endif()
 
 # A test built on its own must have the same helper executable as a full build.
