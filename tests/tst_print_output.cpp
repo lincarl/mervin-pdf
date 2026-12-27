@@ -11,6 +11,7 @@
 #include "print/PrintServer.h"
 #include "print/PrinterSearch.h"
 #include "print/PrintPreviewWidget.h"
+#include "recent/PathKey.h"
 #include "render/Document.h"
 #include "render/AnnotModel.h"
 #include "render/FormModel.h"
@@ -31,6 +32,7 @@
 #include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QDir>
+#include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -1980,7 +1982,7 @@ void TstPrintOutput::stoppedFileOutputKeepsDestination()
     QVERIFY(mervin::testing::openAndWait(window, sourcePath_));
     auto *tab = window.findChild<TabPage *>();
     QVERIFY(tab);
-    const int tasks = background::running();
+    const QString outputKey = fileKey(QFileInfo(output));
     std::atomic<bool> publishing{false};
     printing::testing::setHook([&](const printing::testing::Event &event,
                                   const printing::testing::PrinterCall &call) {
@@ -2000,11 +2002,19 @@ void TstPrintOutput::stoppedFileOutputKeepsDestination()
     tab->stopWaiting();
     QVERIFY(tab->isUsable());
     QCOMPARE(bytes(output), before);
+    QVERIFY(job::destinationInUse(outputKey));
     job::testing::release();
-    QTRY_VERIFY_WITH_TIMEOUT(background::running() <= tasks, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(!job::destinationInUse(outputKey), 10000);
     QCOMPARE(bytes(output), before);
     QCOMPARE(QDir(files.path()).entryList(QDir::Files | QDir::Hidden), QStringList{"existing.pdf"});
-    QVERIFY(dialogs.messages.isEmpty());
+
+    // The worker posts completion after unlocking the file. Completion can queue a warning.
+    engine.shutdown();
+    QTRY_COMPARE_WITH_TIMEOUT(background::running(), 0, 10000);
+    QCoreApplication::sendPostedEvents(QCoreApplication::instance(), QEvent::MetaCall);
+    window.runTabChanges();
+    QVERIFY(!MainWindow::testing::hasQueuedTabChanges(window));
+    QVERIFY2(dialogs.messages.isEmpty(), qPrintable(dialogs.messages.join('\n')));
 }
 
 // Checks final printer submission failure is reported after the tab restores use.
@@ -2372,7 +2382,6 @@ void TstPrintOutput::stoppedMeasuredPreparationRemovesItsFiles()
     QVERIFY(tab);
     tab->viewer()->loadMeasurements(
         {{0, MeasureKind::Distance, {{15, 80}, {85, 80}}}}, {}, MeasureUnit::Millimeter, 2, 2);
-    const int tasks = background::running();
     QString stage;
     job::testing::holdWhen([&](job::Step step, const QString &path) {
         if (step != job::Step::Writing || path == QDir::tempPath())
@@ -2387,8 +2396,7 @@ void TstPrintOutput::stoppedMeasuredPreparationRemovesItsFiles()
     QVERIFY(tab->isBusy());
     job::testing::release();
     QTRY_VERIFY_WITH_TIMEOUT(tab->isUsable(), 10000);
-    QTRY_VERIFY_WITH_TIMEOUT(background::running() <= tasks, 10000);
-    QVERIFY(!QFileInfo::exists(stage));
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(stage), 10000);
     QVERIFY(tab->viewer()->hasMeasurements());
     QVERIFY(!qobject_cast<PrintDialog *>(QApplication::activeModalWidget()));
 }
