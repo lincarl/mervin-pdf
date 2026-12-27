@@ -1,0 +1,38 @@
+name: Prepare MuPDF for Linux packages
+description: Restore or build the patched static libraries and headers for the native toolchain
+runs:
+  using: composite
+  steps:
+    - name: Identify MuPDF build inputs
+      id: build
+      shell: bash
+      run: |
+        set -u
+        source /etc/os-release
+        target=$(gcc -dumpmachine)
+        compiler=$(gcc -dumpfullversion)
+        script=$(sha256sum scripts/build-mupdf-linux.sh | cut -d' ' -f1)
+        patches=$(bash scripts/build-mupdf-linux.sh --patch-set)
+        echo "dir=$HOME/src/mupdf-$MUPDF_VERSION-source" >> "$GITHUB_OUTPUT"
+        echo "key=mupdf-release-$MUPDF_VERSION-$MUPDF_SHA256-$ID-$VERSION_ID-$target-gcc$compiler-$script-$patches" >> "$GITHUB_OUTPUT"
+
+    - name: Cache MuPDF headers and libraries
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        key: ${{ steps.build.outputs.key }}
+        path: |
+          ${{ steps.build.outputs.dir }}/include
+          ${{ steps.build.outputs.dir }}/build/release/libmupdf.a
+          ${{ steps.build.outputs.dir }}/build/release/libmupdf-third.a
+          ${{ steps.build.outputs.dir }}/build/release/mervin-patch-set.sha256
+
+    - name: Build or check MuPDF
+      shell: bash
+      env:
+        MUPDF_DIR: ${{ steps.build.outputs.dir }}
+      run: |
+        bash scripts/build-mupdf-linux.sh "$MUPDF_DIR"
+        test -s "$MUPDF_DIR/include/mupdf/fitz.h"
+        test -s "$MUPDF_DIR/build/release/libmupdf.a"
+        test -s "$MUPDF_DIR/build/release/libmupdf-third.a"
+        echo "MUPDF_DIR=$MUPDF_DIR" >> "$GITHUB_ENV"
