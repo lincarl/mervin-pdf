@@ -113,10 +113,12 @@ driver could have rounded or truncated the same dimensions independently
 to whole points and device pixels. It uses the same check when Windows
 and PostScript disagree on orientation.
 If PostScript reports a custom width or height one point below the printer's
-rounded minimum, Qt checks the physical sheet against the original metric
-limits. It keeps the size in millimeters only when both readings identify
-one supported size and each short dimension is exactly at its minimum.
-This also applies to paper returned by the Windows print dialog.
+rounded minimum, Qt checks both dimensions against the original metric limits.
+It recovers a default only if the readings identify a single supported size
+in tenths of a millimeter. That size can be slightly above the minimum.
+If the readings agree and fit the limits but lack that precision, Qt keeps
+the PostScript layout and driver settings for a job the Windows print dialog
+has already accepted.
 Use the headers and libraries from the same patched Qt build.
 The patch adds `QPageSize::MervinCustom`, an opt-in matching policy that
 keeps custom millimeter dimensions even when they match a standard size.

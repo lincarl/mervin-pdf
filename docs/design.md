@@ -2039,12 +2039,21 @@ On each axis, the two ranges must overlap after conversion to the same unit.
 The same measurements can resolve a PostScript custom size one point below
 the printer's rounded minimum. For example, a 50 mm width can appear as
 141 points and 1,181 pixels at 600 dpi, while Qt rounds the minimum to 142
-points. Qt first requires the readings to identify exactly one size in
-tenths of a millimeter on each axis. Applying the limits first could hide
-an equally plausible undersized sheet. Qt then checks the original Windows
-limits on both axes. Each short dimension must equal the corresponding
-minimum. Qt keeps the metric size for the layout and driver settings,
-including when the system print dialog returns the paper.
+points. Qt checks whether both measurement ranges overlap the printer's
+original metric limits. It rejects a sheet that falls outside either limit
+on either axis.
+To recover a default, the readings alone must identify a single width and
+height in tenths of a millimeter. Narrowing the ranges to the printer's
+limits first could hide an equally plausible undersized sheet. Qt keeps
+the measured dimensions even when they lie slightly above the minimum.
+For example, a 75.1 mm label can produce 212 points and 1,774 pixels at
+600 dpi on a printer whose 75 mm minimum rounds to 213 points.
+At lower resolutions several sizes can fit the readings. A dimension such
+as 57.15 mm can also fall between two tenths. In either case Qt skips the
+uncertain default. For a job already accepted by the Windows print dialog,
+Qt keeps the PostScript points, resolved orientation and driver settings
+when the readings agree and fit the limits. This preserves the job without
+guessing a metric size.
 The Windows print engine requests `QPageSize::MervinCustom` to keep the
 recovered size custom even when its dimensions match a named form.
 For instance, Qt defines Postcard as 284 × 419 points, while rounding
