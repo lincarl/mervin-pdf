@@ -199,7 +199,8 @@ OCR requires an installed Tesseract language model:
 Mervin fills existing AcroForm fields, including text boxes, check boxes, radio
 buttons, combo boxes, and list boxes. Settings > Forms controls whether Mervin
 automatically enters Fill Forms mode on open and whether it highlights fillable
-fields in that mode. Both options are on by default.
+fields in that mode. Both options are on by default. Changing the highlighting
+preference updates every tab in every open window.
 
 Filled values render immediately and are included when saving or printing. Read-only
 and signature fields are displayed but not edited. Creating form fields, XFA forms,

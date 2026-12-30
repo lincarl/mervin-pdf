@@ -552,6 +552,8 @@ MainWindow::MainWindow(mervin::RenderEngine *engine, mervin::WindowManager *wm, 
                 });
         connect(wm_, &mervin::WindowManager::memorySettingsChanged, this,
                 &MainWindow::applyMemorySettings);
+        connect(wm_, &mervin::WindowManager::highlightFormFieldsChanged, this,
+                &MainWindow::applyFormFieldHighlighting);
         // Another window changed automatic updates. Keep this copy current
         // so a later save does not undo the change.
         connect(wm_, &mervin::WindowManager::autoUpdateChanged, this,
@@ -2423,9 +2425,12 @@ bool MainWindow::applySettings(const mervin::Settings &next, QString *saveError)
         wm_->applyMemorySettings(settings_.unloadInactiveMinutes, settings_.closeToTray);
     else
         applyMemorySettings(settings_.unloadInactiveMinutes, settings_.closeToTray);
-    for (int i = 0; i < tabs_->count(); ++i)
-        if (auto *tp = qobject_cast<TabPage *>(tabs_->widget(i)))
-            tp->viewer()->setHighlightFormFields(settings_.highlightFormFields);
+    if (settings_.highlightFormFields != before.highlightFormFields) {
+        if (wm_)
+            wm_->setHighlightFormFields(settings_.highlightFormFields);
+        else
+            applyFormFieldHighlighting(settings_.highlightFormFields);
+    }
     // New marks in every window's open tabs take the new colour and author.
     if (settings_.annotationColor != before.annotationColor
         || settings_.annotationAuthor != before.annotationAuthor) {
@@ -2485,6 +2490,14 @@ bool MainWindow::applySettings(const mervin::Settings &next, QString *saveError)
         v->setAutoFormFill(settings_.autoFormFill);
     }
     return true;
+}
+
+void MainWindow::applyFormFieldHighlighting(bool on)
+{
+    settings_.highlightFormFields = on;
+    for (int i = 0; i < tabs_->count(); ++i)
+        if (auto *tp = qobject_cast<TabPage *>(tabs_->widget(i)))
+            tp->viewer()->setHighlightFormFields(on);
 }
 
 void MainWindow::applyAnnotationDefaultsToTabs()

@@ -337,6 +337,7 @@ private:
     mervin::PageTheme computeDocumentPageTheme() const;
     void applyDocumentThemeToViewers(); // re-apply the document theme to every tab
     void applyAnnotationDefaultsToTabs(); // settings_ colour + author to every tab's new marks
+    void applyFormFieldHighlighting(bool on);
     void syncComfortButton();       // moon/sun glyph + tooltip on the toolbar toggle
     void showRecentPanel();         // switch to Recent view from the toolbar button
     void setCommandBarMode(bool recentActive); // hide/show doc-only toolbar widget
