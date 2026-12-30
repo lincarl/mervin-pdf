@@ -431,6 +431,7 @@ private slots:
     void printerChangesSelectDefaultPaper();
     void printerPaperAliasesReuseEntries();
     void paperAliasesPreserveFirstAndDefaultForms();
+    void legacyA4IgnoresUnrelatedLandscapeStock();
     void nativePaperCapabilities_data();
     void nativePaperCapabilities();
     void nativePaperSwitchAndPdfFallback();
@@ -1270,6 +1271,29 @@ void TstPrintDialog::paperAliasesPreserveFirstAndDefaultForms()
     pdf->setChecked(true);
     QCOMPARE(choices->currentData().value<QPageSize>(), rotated);
     QCOMPARE(choices->findText(plain.name()), -1);
+}
+
+void TstPrintDialog::legacyA4IgnoresUnrelatedLandscapeStock()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    const QPageSize stock(QSize(842, 595), QStringLiteral("A4 rotated"), QPageSize::ExactMatch);
+    QVERIFY(printer.setPageSize(stock));
+    const QPageSize a4(QPageSize::A4);
+    const PrintDialog::PaperCapabilities forms{{stock, a4}, false, {}, {}};
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "coloured", nullptr, [forms](const QString &) { return forms; },
+                           listOf({"Home"}, "Home"), onAnyPrinter);
+    printing::Preferences saved;
+    saved.printerName = QStringLiteral("Home");
+    saved.paperKey = QStringLiteral("A4");
+    saved.paperPoints = QSizeF(595, 842);
+    dialog.restorePreferences(saved);
+    QCOMPARE(dialog.preferences().paperKey, saved.paperKey);
+    QCOMPARE(printer.pageLayout().pageSize(), a4);
 }
 
 // Models the same supported/default/custom-bound fields exposed by QPrinterInfo.

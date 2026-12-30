@@ -1999,14 +1999,18 @@ For forms sharing a name, key and size, Mervin uses the first reported ID
 unless a specific form is selected. On the same printer, Mervin restores the
 saved form when the name, Windows ID, key and dimensions still match. If the
 driver renumbers the form, a unique match on name, key and dimensions suffices.
+Older records may give a rotated or large sheet the key and dimensions from
+Qt's table. On the same printer, Mervin also checks that old mapping for forms
+now listed with their actual dimensions.
 When several forms match the key and size but the saved form is missing or unknown,
 Mervin prefers the active form on that printer or its default when switching
-printers. Otherwise it uses the first match.
+printers. Otherwise it uses the first direct match, then the first old mapping.
 On Windows, the patched Qt engine reads the printable margins from the current
-printer settings. It checks for a PostScript custom size before using a listed
-form. A listed Windows standard form keeps its ID even if the driver reports
-different dimensions from Qt's table. For a driver-defined form, Mervin
-distinguishes custom label sizes to the whole point reported by Qt. Changing paper
+printer settings. It checks for a PostScript custom size before using a
+driver-defined form. The printer default and the system dialog use the same
+rules to match paper IDs and dimensions. Explicit dimensions can override a
+stale paper ID. For a driver-defined form, Mervin distinguishes custom label
+sizes to the whole point reported by Qt. Changing paper
 queries the margins in the current orientation. Mervin sets the initial paper even
 when it matches if all four minimum margins are zero, which can mean Qt skipped
 the lookup. It also does this for printers that default to multiple copies, so
