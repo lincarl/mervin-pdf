@@ -6,17 +6,25 @@ Source https://github.com/qt/qtbase/blob/v6.12.0/src/printsupport/platform/windo
 Return false to QPainter::end() if the final EndPage or EndDoc fails.
 Always attempt both calls and preserve Qt's warnings and cleanup.
 Keep an exact supported Windows paper ID when Qt matches another form by name.
-Read that ID from the printer and system dialog and use it for margin queries.
+Read the accepted layout and margins without rewriting the driver settings.
+Use either a listed form or explicit dimensions for the job and margin queries.
 
 diff --git a/src/printsupport/platform/windows/qprintengine_win.cpp b/src/printsupport/platform/windows/qprintengine_win.cpp
 --- a/src/printsupport/platform/windows/qprintengine_win.cpp
 +++ b/src/printsupport/platform/windows/qprintengine_win.cpp
-@@ -159,10 +159,15 @@ bool QWin32PrintEngine::end()
-     QAlphaPaintEngine::end();
+@@ -35,6 +35,8 @@
+
+ QT_BEGIN_NAMESPACE
+
++extern bool qt_setWindowsPaper(DEVMODE *mode, const QPageSize &page, const QList<QPageSize> &forms);
++extern QMarginsF qt_windowsPrintMargins(HDC dc);
+ extern QPainterPath qt_regionToPath(const QRegion &region);
+ extern QMarginsF qt_convertMargins(const QMarginsF &margins, QPageLayout::Unit fromUnits, QPageLayout::Unit toUnits);
+
+@@ -160,16 +162,21 @@
      if (!continueCall())
          return true;
--
-+
+
 +    bool ok = true;
      if (d->hdc) {
 -        if (EndPage(d->hdc) <= 0) // end; printing done
@@ -30,13 +38,17 @@ diff --git a/src/printsupport/platform/windows/qprintengine_win.cpp b/src/prints
 +            ok = false;
 +        }
      }
-@@ -170,4 +175,4 @@ bool QWin32PrintEngine::end()
+
      d->state = QPrinter::Idle;
      d->reinit = true;
 -    return true;
 +    return ok;
  }
-@@ -1633,3 +1638,12 @@ void QWin32PrintEnginePrivate::setPageSize(const QPageSize &pageSize)
+
+ bool QWin32PrintEngine::newPage()
+@@ -1631,28 +1638,22 @@
+     Q_ASSERT(devMode);
+
      // Use the printer page size if supported
 -    const QPageSize printerPageSize = m_printDevice.supportedPageSize(pageSize);
 +    QPageSize printerPageSize = m_printDevice.supportedPageSize(pageSize);
@@ -50,60 +62,210 @@ diff --git a/src/printsupport/platform/windows/qprintengine_win.cpp b/src/prints
 +        }
 +    }
      const QPageSize usePageSize = printerPageSize.isValid() ? printerPageSize : pageSize;
-@@ -1641,5 +1655,8 @@ void QWin32PrintEnginePrivate::setPageSize(const QPageSize &pageSize)
-     if (printerPageSize.isValid()) {
-         has_custom_paper_size = false;
-+        if (!(devMode->dmFields & DM_PAPERSIZE) || devMode->dmPaperSize != usePageSize.windowsId())
-+            devMode->dmFields &= ~DM_FORMNAME;
-+        devMode->dmFields |= DM_PAPERSIZE;
-         devMode->dmPaperSize = m_pageLayout.pageSize().windowsId();
-         devMode->dmFields &= ~(DM_PAPERLENGTH | DM_PAPERWIDTH);
-         devMode->dmPaperWidth = 0;
-@@ -1665,3 +1682,18 @@ void QWin32PrintEnginePrivate::updatePageLayout()
-     m_pageLayout.setOrientation(devMode->dmOrientation == DMORIENT_LANDSCAPE ? QPageLayout::Landscape : QPageLayout::Portrait);
-+    if ((devMode->dmFields & DM_PAPERSIZE) && devMode->dmPaperSize > 0) {
-+        const auto supported = m_printDevice.supportedPageSizes();
-+        for (const QPageSize &form : supported) {
-+            if (form.windowsId() != devMode->dmPaperSize)
-+                continue;
-+            if ((devMode->dmFields & DM_PAPERWIDTH) && devMode->dmPaperWidth > 0
-+                && qRound(devMode->dmPaperWidth * 72.0 / 254) != form.sizePoints().width())
-+                break;
-+            if ((devMode->dmFields & DM_PAPERLENGTH) && devMode->dmPaperLength > 0
-+                && qRound(devMode->dmPaperLength * 72.0 / 254) != form.sizePoints().height())
-+                break;
-+            setPageSize(form);
-+            return;
+
+     const QMarginsF printable = m_printDevice.printableMargins(usePageSize, m_pageLayout.orientation(), resolution);
+     m_pageLayout.setPageSize(usePageSize, qt_convertMargins(printable, QPageLayout::Point, m_pageLayout.units()));
+
+-    // Setup if Windows custom size, i.e. not a known Windows ID
+-    if (printerPageSize.isValid()) {
+-        has_custom_paper_size = false;
+-        devMode->dmPaperSize = m_pageLayout.pageSize().windowsId();
+-        devMode->dmFields &= ~(DM_PAPERLENGTH | DM_PAPERWIDTH);
+-        devMode->dmPaperWidth = 0;
+-        devMode->dmPaperLength = 0;
+-    } else {
+-        has_custom_paper_size = true;
+-        devMode->dmPaperSize = DMPAPER_USER;
+-        devMode->dmFields |= DM_PAPERLENGTH | DM_PAPERWIDTH;
+-        // Size in tenths of a millimeter
+-        const QSizeF sizeMM = m_pageLayout.pageSize().size(QPageSize::Millimeter);
+-        devMode->dmPaperWidth = qRound(sizeMM.width() * 10.0);
+-        devMode->dmPaperLength = qRound(sizeMM.height() * 10.0);
+-    }
++    has_custom_paper_size = !qt_setWindowsPaper(devMode, usePageSize, m_printDevice.supportedPageSizes());
+     updateMetrics();
+ }
+
+@@ -1661,40 +1662,75 @@
+ {
+     Q_ASSERT(devMode);
+
+-    // Update orientation first as is needed to obtain printable margins when changing page size
+-    m_pageLayout.setOrientation(devMode->dmOrientation == DMORIENT_LANDSCAPE ? QPageLayout::Landscape : QPageLayout::Portrait);
+-    if (devMode->dmPaperSize >= DMPAPER_LAST) {
+-        // Is a custom size
+-        // Check if it is using the Postscript Custom Size first
+-        bool hasCustom = false;
++    m_pageLayout.setOrientation(devMode->dmOrientation == DMORIENT_LANDSCAPE
++                                ? QPageLayout::Landscape : QPageLayout::Portrait);
++    const int id = (devMode->dmFields & DM_PAPERSIZE) ? devMode->dmPaperSize : 0;
++    QPageSize paper;
++    bool custom = false;
++    if (hdc && (id >= DMPAPER_LAST || id == 0)) {
+         int feature = PSIDENT_GDICENTRIC;
+         if (ExtEscape(hdc, POSTSCRIPT_IDENTIFY,
+                       sizeof(DWORD), reinterpret_cast<LPCSTR>(&feature), 0, 0) >= 0) {
+-            PSFEATURE_CUSTPAPER custPaper;
++            PSFEATURE_CUSTPAPER ps = {};
+             feature = FEATURESETTING_CUSTPAPER;
+             if (ExtEscape(hdc, GET_PS_FEATURESETTING, sizeof(INT), reinterpret_cast<LPCSTR>(&feature),
+-                          sizeof(custPaper), reinterpret_cast<LPSTR>(&custPaper)) > 0) {
+-                // If orientation is 1 and width/height is 0 then it's not really custom
+-                if (!(custPaper.lOrientation == 1 && custPaper.lWidth == 0 && custPaper.lHeight == 0)) {
+-                    if (custPaper.lOrientation == 0 || custPaper.lOrientation == 2)
+-                        m_pageLayout.setOrientation(QPageLayout::Portrait);
+-                    else
+-                        m_pageLayout.setOrientation(QPageLayout::Landscape);
+-                    QPageSize pageSize = QPageSize(QSizeF(custPaper.lWidth, custPaper.lHeight),
+-                                                   QPageSize::Point);
+-                    setPageSize(pageSize);
+-                    hasCustom = true;
++                          sizeof(ps), reinterpret_cast<LPSTR>(&ps)) > 0
++                && ps.lWidth > 0 && ps.lHeight > 0) {
++                m_pageLayout.setOrientation(ps.lOrientation == 0 || ps.lOrientation == 2
++                                            ? QPageLayout::Portrait : QPageLayout::Landscape);
++                paper = QPageSize(QSizeF(ps.lWidth, ps.lHeight), QPageSize::Point,
++                                  QString(), QPageSize::ExactMatch);
++                custom = true;
++            }
 +        }
 +    }
-     if (devMode->dmPaperSize >= DMPAPER_LAST) {
-         // Is a custom size
++
++    if (!paper.isValid()) {
++        if (id > 0) {
++            const auto forms = m_printDevice.supportedPageSizes();
++            for (const QPageSize &form : forms) {
++                if (form.windowsId() == id) {
++                    paper = form;
++                    break;
+                 }
+             }
+         }
+-        if (!hasCustom) {
+-            QPageSize pageSize = QPageSize(QSizeF(devMode->dmPaperWidth / 10.0f, devMode->dmPaperLength / 10.0f),
+-                                           QPageSize::Millimeter);
+-            setPageSize(pageSize);
+-        }
+-    } else {
+-        // Is a supported size
+-        setPageSize(QPageSize(QPageSize::id(devMode->dmPaperSize)));
++
++        const auto dimensions = DM_PAPERWIDTH | DM_PAPERLENGTH;
++        const bool explicitSize = (devMode->dmFields & dimensions) == dimensions;
++        if ((explicitSize || id >= DMPAPER_LAST) && devMode->dmPaperWidth > 0 && devMode->dmPaperLength > 0) {
++            const QSizeF mm(devMode->dmPaperWidth / 10.0, devMode->dmPaperLength / 10.0);
++            const QSize points = (mm * (72.0 / 25.4)).toSize();
++            // Qt rounds driver forms within three points to a standard size.
++            const auto matches = [points](QSize size) {
++                return qAbs(size.width() - points.width()) <= 3
++                    && qAbs(size.height() - points.height()) <= 3;
++            };
++            // Unmarked dimensions may be stale. Use them over a listed form only
++            // when the device context confirms the custom size.
++            const auto deviceMatches = [&] {
++                const int dpiX = hdc ? GetDeviceCaps(hdc, LOGPIXELSX) : 0;
++                const int dpiY = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 0;
++                if (dpiX <= 0 || dpiY <= 0)
++                    return false;
++                QSize actual(qRound(GetDeviceCaps(hdc, PHYSICALWIDTH) * 72.0 / dpiX),
++                             qRound(GetDeviceCaps(hdc, PHYSICALHEIGHT) * 72.0 / dpiY));
++                if (m_pageLayout.orientation() == QPageLayout::Landscape)
++                    actual.transpose();
++                return matches(actual);
++            };
++            if (!paper.isValid() || (!matches(paper.sizePoints()) && (explicitSize || deviceMatches()))) {
++                paper = QPageSize(mm, QPageSize::Millimeter, QString(), QPageSize::ExactMatch);
++                custom = true;
++            }
++        }
++        if (!paper.isValid() && id > 0)
++            paper = QPageSize(QPageSize::id(id));
++    }
++    if (paper.isValid()) {
++        has_custom_paper_size = custom;
++        const QMarginsF margins = qt_windowsPrintMargins(hdc);
++        m_pageLayout.setPageSize(paper, qt_convertMargins(margins, QPageLayout::Point, m_pageLayout.units()));
+     }
+     updateMetrics();
+ }
 diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/printsupport/platform/windows/qwindowsprintdevice.cpp
 --- a/src/printsupport/platform/windows/qwindowsprintdevice.cpp
 +++ b/src/printsupport/platform/windows/qwindowsprintdevice.cpp
-@@ -232,8 +232,24 @@ QMarginsF QWindowsPrintDevice::printableMargins(const QPageSize &pageSize,
+@@ -207,6 +207,44 @@
+     return pageSize;
+ }
+
++bool qt_setWindowsPaper(DEVMODE *mode, const QPageSize &page, const QList<QPageSize> &forms)
++{
++    for (const QPageSize &form : forms) {
++        if (form.windowsId() <= 0 || form.windowsId() != page.windowsId() || form != page)
++            continue;
++        if (!(mode->dmFields & DM_PAPERSIZE) || mode->dmPaperSize != form.windowsId())
++            mode->dmFields &= ~DM_FORMNAME;
++        mode->dmFields &= ~(DM_PAPERLENGTH | DM_PAPERWIDTH);
++        mode->dmFields |= DM_PAPERSIZE;
++        mode->dmPaperSize = form.windowsId();
++        mode->dmPaperWidth = mode->dmPaperLength = 0;
++        return true;
++    }
++
++    const QSizeF mm = page.size(QPageSize::Millimeter);
++    mode->dmFields &= ~(DM_PAPERSIZE | DM_FORMNAME);
++    mode->dmFields |= DM_PAPERLENGTH | DM_PAPERWIDTH;
++    mode->dmPaperSize = 0;
++    mode->dmPaperWidth = qRound(mm.width() * 10);
++    mode->dmPaperLength = qRound(mm.height() * 10);
++    return false;
++}
++
++QMarginsF qt_windowsPrintMargins(HDC dc)
++{
++    if (!dc)
++        return {};
++    const int dpiX = GetDeviceCaps(dc, LOGPIXELSX);
++    const int dpiY = GetDeviceCaps(dc, LOGPIXELSY);
++    if (dpiX <= 0 || dpiY <= 0)
++        return {};
++    const int left = GetDeviceCaps(dc, PHYSICALOFFSETX);
++    const int top = GetDeviceCaps(dc, PHYSICALOFFSETY);
++    const int right = GetDeviceCaps(dc, PHYSICALWIDTH) - left - GetDeviceCaps(dc, HORZRES);
++    const int bottom = GetDeviceCaps(dc, PHYSICALHEIGHT) - top - GetDeviceCaps(dc, VERTRES);
++    return QMarginsF(left * 72.0 / dpiX, top * 72.0 / dpiY, right * 72.0 / dpiX, bottom * 72.0 / dpiY);
++}
++
+ QMarginsF QWindowsPrintDevice::printableMargins(const QPageSize &pageSize,
+                                                 QPageLayout::Orientation orientation,
+                                                 int resolution) const
+@@ -230,29 +268,11 @@
+         }
+
          HDC pDC = CreateDC(nullptr, wcharId(), nullptr, devMode);
 -        if (pageSize.id() == QPageSize::Custom || pageSize.windowsId() <= 0 || pageSize.windowsId() > DMPAPER_LAST) {
-+        bool useId = pageSize.id() != QPageSize::Custom && pageSize.windowsId() > 0
-+            && pageSize.windowsId() <= DMPAPER_LAST;
-+        if (!useId && pageSize.windowsId() > 0) {
-+            const auto supported = supportedPageSizes();
-+            for (const QPageSize &form : supported) {
-+                if (form.windowsId() == pageSize.windowsId() && form == pageSize) {
-+                    useId = true;
-+                    break;
-+                }
-+            }
-+        }
-+        if (!useId) {
-             devMode->dmPaperSize =  0;
-             devMode->dmPaperWidth = pageSize.size(QPageSize::Millimeter).width() * 10.0;
-             devMode->dmPaperLength = pageSize.size(QPageSize::Millimeter).height() * 10.0;
-         } else {
-+            if (!(devMode->dmFields & DM_PAPERSIZE) || devMode->dmPaperSize != pageSize.windowsId())
-+                devMode->dmFields &= ~DM_FORMNAME;
-+            devMode->dmFields |= DM_PAPERSIZE;
-+            devMode->dmFields &= ~(DM_PAPERLENGTH | DM_PAPERWIDTH);
-+            devMode->dmPaperWidth = devMode->dmPaperLength = 0;
-             devMode->dmPaperSize =  pageSize.windowsId();
-         }
+-            devMode->dmPaperSize =  0;
+-            devMode->dmPaperWidth = pageSize.size(QPageSize::Millimeter).width() * 10.0;
+-            devMode->dmPaperLength = pageSize.size(QPageSize::Millimeter).height() * 10.0;
+-        } else {
+-            devMode->dmPaperSize =  pageSize.windowsId();
+-        }
++        qt_setWindowsPaper(devMode, pageSize, supportedPageSizes());
+         devMode->dmPrintQuality = resolution;
+         devMode->dmOrientation = orientation == QPageLayout::Portrait ? DMORIENT_PORTRAIT : DMORIENT_LANDSCAPE;
+-        ResetDC(pDC, devMode);
+-        const int dpiWidth = GetDeviceCaps(pDC, LOGPIXELSX);
+-        const int dpiHeight = GetDeviceCaps(pDC, LOGPIXELSY);
+-        const qreal wMult = 72.0 / dpiWidth;
+-        const qreal hMult = 72.0 / dpiHeight;
+-        const qreal physicalWidth = GetDeviceCaps(pDC, PHYSICALWIDTH) * wMult;
+-        const qreal physicalHeight = GetDeviceCaps(pDC, PHYSICALHEIGHT) * hMult;
+-        const qreal printableWidth = GetDeviceCaps(pDC, HORZRES) * wMult;
+-        const qreal printableHeight = GetDeviceCaps(pDC, VERTRES) * hMult;
+-        const qreal leftMargin = GetDeviceCaps(pDC, PHYSICALOFFSETX)* wMult;
+-        const qreal topMargin = GetDeviceCaps(pDC, PHYSICALOFFSETY) * hMult;
+-        const qreal rightMargin = physicalWidth - leftMargin - printableWidth;
+-        const qreal bottomMargin = physicalHeight - topMargin - printableHeight;
+-        margins = QMarginsF(leftMargin, topMargin, rightMargin, bottomMargin);
++        if (pDC && ResetDC(pDC, devMode))
++            margins = qt_windowsPrintMargins(pDC);
+         if (separateDevMode)
+             free(devMode);
+         DeleteDC(pDC);

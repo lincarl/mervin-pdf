@@ -2002,8 +2002,10 @@ driver renumbers the form, a unique match on name, key and dimensions suffices.
 When several forms match the key and size but the saved form is missing or unknown,
 Mervin prefers the active form on that printer or its default when switching
 printers. Otherwise it uses the first match.
-On Windows, Qt reads the printable margins when it sets
-the paper, using the current orientation. Mervin sets the initial paper even
+On Windows, the patched Qt engine reads the printable margins from the current
+printer settings. It keeps custom dimensions from the system dialog and checks
+for a PostScript custom size before using a listed form. A change of paper
+queries the margins in the current orientation. Mervin sets the initial paper even
 when it matches if all four minimum margins are zero, which can mean Qt skipped
 the lookup. It also does this for printers that default to multiple copies, so
 the driver receives Qt's collation setting.
