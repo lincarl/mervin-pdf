@@ -3534,7 +3534,7 @@ Continue?</source>
     </message>
     <message>
         <source>The destination changed. Try again to review it.</source>
-        <extracomment>The output contents or target changed after this Security action was approved. Nothing was replaced. Security reopens with the same choices. Try again means choosing Encrypt, Remove Password or Strip Owner Restrictions again to check the destination and confirm any replacement of an existing file.</extracomment>
+        <extracomment>The destination file or its contents changed during a Security action or Windows Print to file. Nothing was replaced. Try again means repeating the action to check the destination and confirm any replacement.</extracomment>
         <translation>目标已更改。请重试以检查目标。</translation>
     </message>
     <message>

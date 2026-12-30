@@ -120,30 +120,6 @@ bool applyPage(QPrinter &printer, const QPageSize &paper, QPageLayout::Orientati
     return pageMatches(printer, paper, orientation);
 }
 
-bool applyJobOptions(QPrinter &printer, int copies, QPrinter::ColorMode colour,
-                     QPrinter::DuplexMode duplex, QPageLayout::Orientation orientation)
-{
-    const bool windows = printer.paintEngine()->type() == QPaintEngine::Windows;
-    const bool changeCopies = printer.copyCount() != copies;
-    if (changeCopies)
-        printer.setCopyCount(copies);
-    const bool changeColour = printer.colorMode() != colour;
-    if (changeColour)
-        printer.setColorMode(colour);
-    // Windows resolves automatic binding against the current orientation, which
-    // can still belong to the previous sheet or to a failed driver reset.
-    if (windows && duplex == QPrinter::DuplexAuto)
-        duplex = orientation == QPageLayout::Landscape
-            ? QPrinter::DuplexShortSide : QPrinter::DuplexLongSide;
-    const bool changeDuplex = printer.duplex() != duplex;
-    if (changeDuplex)
-        printer.setDuplex(duplex);
-    if (!windows || !(changeCopies || changeColour || changeDuplex))
-        return true;
-    return printer.copyCount() == copies && printer.colorMode() == colour
-        && printer.duplex() == duplex;
-}
-
 bool applyMargins(QPrinter &printer, const QMarginsF &preferred, QPageLayout::Unit units)
 {
     const QPageLayout current = printer.pageLayout();
@@ -560,8 +536,6 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     twoSidedCheck_ = new QCheckBox(tr("Print on both sides"), optionsBox);
     twoSidedCheck_->setObjectName(QStringLiteral("printTwoSided"));
     takePrinterDefaults(*printer_);
-    twoSidedCheck_->setEnabled(!printToFile_->isChecked());
-    connect(printToFile_, &QCheckBox::toggled, twoSidedCheck_, &QWidget::setDisabled);
     optionsForm->addRow(tr("Two-sided:"), twoSidedCheck_);
     settingsLayout->addWidget(optionsBox);
     settingsLayout->addStretch();
@@ -674,6 +648,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
         printerSelectionChanged_ = true;
         unswitchable_.clear();
         defaultPaperFor_.clear();
+        updateDuplexControl();
         endUnwantedPassword();
         // QPrinter can carry the previous device's paper size across setPrinterName().
         // Select the driver's default before any refresh applies the dialog's options.
@@ -734,13 +709,17 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
             resume_ = Resume::None;
             finishCommitting(false);
         }
+        updateDuplexControl();
         endUnwantedPassword();
         whenReady([this] {
             refreshPaperSizes(paperSizeCombo_->currentData().value<QPageSize>());
             schedulePreview();
         });
     });
-    connect(twoSidedCheck_, &QCheckBox::toggled, this, &PrintDialog::schedulePreview);
+    connect(twoSidedCheck_, &QCheckBox::toggled, this, [this](bool checked) {
+        twoSidedRequested_ = checked;
+        schedulePreview();
+    });
     // A paper the user picks replaces a printer's default that waits for its details.
     connect(paperSizeCombo_, &QComboBox::activated, this, [this] { defaultPaperFor_.clear(); });
     connect(previousButton_, &QPushButton::clicked, this, [this] {
@@ -918,7 +897,8 @@ void PrintDialog::takePrinterDefaults(const QPrinter &printer)
                                                         : mervin::printing::DuplexMode::LongSide;
     copiesSpin_->setValue(qMax(1, printer.copyCount()));
     colorCombo_->setCurrentIndex(printer.colorMode() == QPrinter::GrayScale ? 1 : 0);
-    twoSidedCheck_->setChecked(printer.duplex() != QPrinter::DuplexNone);
+    twoSidedRequested_ = nativeSettings_.duplex != QPrinter::DuplexNone;
+    updateDuplexControl();
 }
 
 // Shows what a dialog opened with the listed printers shows: the printer QPrinter
@@ -942,7 +922,7 @@ void PrintDialog::showOpenedWithPrinters(const std::optional<mervin::printing::P
         if (!saved || !saved->printToFile) {
             printToFile_->setChecked(false);
             printerCombo_->setEnabled(true);
-            twoSidedCheck_->setEnabled(true);
+            updateDuplexControl();
             refreshDefaultPaper(printer.pageLayout().pageSize());
         }
     }
@@ -983,15 +963,9 @@ void PrintDialog::refreshCapabilities(const mervin::printing::Printers &printers
         if (current == old || printToFile_->isChecked())
             continue;
         const QPageSize chosen = paperSizeCombo_->currentData().value<QPageSize>();
-        QPageSize paper = current.acceptedPaper(chosen);
-        if (!paper.isValid())
-            paper = current.acceptedPaper(selectedPrinterDefaultPageSize());
-        if (!paper.isValid() && !current.supported.isEmpty())
-            paper = current.supported.first();
-        if (!paper.isValid())
-            paper = chosen;
+        const QPageSize paper = supportedPaperOrDefault(chosen);
         refreshPaperSizes(paper);
-        if (!(paper == chosen))
+        if (!samePaper(paper, chosen))
             schedulePreview();
     }
 }
@@ -1079,6 +1053,7 @@ void PrintDialog::replaceSelectedPrinter(const QString &removed)
         // Print to file stays selected. Only a later native handoff uses the printer.
         const QSignalBlocker blocker(printerCombo_);
         printerCombo_->setCurrentIndex(index);
+        updateDuplexControl();
         printerSelectionChanged_ = true;
     } else {
         printerCombo_->setCurrentIndex(index);
@@ -1183,13 +1158,14 @@ void PrintDialog::useSystemDialogue()
     };
     const QPageLayout &layout = nativeSettings_.layout;
     const PaperCapabilities &capabilities = selectedPaperCapabilities();
+    const QPageSize chosen = paperSizeCombo_->currentData().value<QPageSize>();
     QPageSize paper = printerSelectionChanged_
-        ? capabilities.defaultPaper(selectedPrinterDefaultPageSize(), printer_->pageLayout().pageSize())
-        : capabilities.defaultPaper(layout.pageSize());
+        ? capabilities.defaultPaper(selectedPrinterDefaultPageSize(), chosen)
+        : supportedPaperOrDefault(layout.pageSize());
     if (!paper.isValid())
-        paper = capabilities.acceptedPaper(paperSizeCombo_->currentData().value<QPageSize>());
+        paper = capabilities.acceptedPaper(chosen);
     if (!paper.isValid()
-        || !applyJobOptions(*printer_, nativeSettings_.copies, nativeSettings_.colour,
+        || !applyJobOptions(nativeSettings_.copies, nativeSettings_.colour,
                             nativeSettings_.duplex, layout.orientation())) {
         failed(printerSettingsError(paper));
         return;
@@ -1290,6 +1266,7 @@ void PrintDialog::updateWaiting()
 void PrintDialog::dropDetails(const QString &name)
 {
     printers_.remove(name);
+    singleSidedPrinters_.remove(name);
     if (preparer_)
         reread_.insert(name);
 }
@@ -1624,14 +1601,14 @@ void PrintDialog::restorePreferences(const mervin::printing::Preferences &saved)
     const bool hasPrinter = !printerCombo_->currentData().toString().isEmpty();
     printToFile_->setChecked(saved.printToFile || !hasPrinter);
     printerCombo_->setEnabled(!printToFile_->isChecked());
-    twoSidedCheck_->setEnabled(!printToFile_->isChecked());
 
     (saved.orientation == QPageLayout::Landscape ? landscapeRadio_ : portraitRadio_)
         ->setChecked(true);
     copiesSpin_->setValue(saved.copies);
     duplexMode_ = saved.duplex == mervin::printing::DuplexMode::None
         ? mervin::printing::DuplexMode::LongSide : saved.duplex;
-    twoSidedCheck_->setChecked(saved.duplex != mervin::printing::DuplexMode::None);
+    twoSidedRequested_ = saved.duplex != mervin::printing::DuplexMode::None;
+    updateDuplexControl();
 
     const auto select = [](QComboBox *combo, int value) {
         const int index = combo->findData(value);
@@ -1739,16 +1716,10 @@ void PrintDialog::finishRestore(const mervin::printing::Preferences &saved, bool
                    }))
                 match = preferred;
         }
-        paper = capabilities.acceptedPaper(match.isValid() ? match : paper);
-        // A saved printer or stock may no longer exist. Start with an available
-        // sheet rather than leaving a stale choice that makes printing impossible.
-        if (!paper.isValid())
-            paper = capabilities.acceptedPaper(selectedPrinterDefaultPageSize());
-        if (!paper.isValid() && !capabilities.supported.isEmpty())
-            paper = capabilities.supported.first();
-    }
-    if (!paper.isValid())
+        paper = supportedPaperOrDefault(match.isValid() ? match : paper);
+    } else if (!paper.isValid()) {
         paper = printer_->pageLayout().pageSize();
+    }
     {
         const QSignalBlocker blocker(paperSizeCombo_);
         refreshPaperSizes(paper);
@@ -1756,8 +1727,10 @@ void PrintDialog::finishRestore(const mervin::printing::Preferences &saved, bool
     // Keep custom page order intact. A document that lost a selected page shows
     // the existing validation error instead of silently printing different pages.
     refreshPreview();
-    nativeSettings_.layout = printer_->pageLayout();
-    nativeSettings_.layout.setPageSize(paper);
+    if (paper.isValid()) {
+        nativeSettings_.layout = printer_->pageLayout();
+        nativeSettings_.layout.setPageSize(paper);
+    }
     nativeSettings_.layout.setOrientation(saved.orientation);
     printerSelectionChanged_ = false;
     if (opening_)
@@ -1976,6 +1949,13 @@ const PrintDialog::PaperCapabilities &PrintDialog::selectedPaperCapabilities()
     return found.value();
 }
 
+QPageSize PrintDialog::supportedPaperOrDefault(const QPageSize &preferred)
+{
+    const PaperCapabilities &capabilities = selectedPaperCapabilities();
+    const QPageSize accepted = capabilities.acceptedPaper(preferred);
+    return accepted.isValid() ? accepted : capabilities.defaultPaper(selectedPrinterDefaultPageSize());
+}
+
 void PrintDialog::refreshDefaultPaper(const QPageSize &reported, const QPageSize &previous)
 {
     if (printToFile_->isChecked())
@@ -2026,8 +2006,11 @@ void PrintDialog::refreshPaperSizes(const QPageSize &preferred)
         selectPaperSize(accepted);
     else if (preferred.isValid())
         selectPaperSize(preferred);
-    else
+    else {
         paperSizeCombo_->setCurrentIndex(-1);
+        nativeSettings_.layout = QPageLayout({}, nativeSettings_.layout.orientation(),
+                                             preferredMargins_, QPageLayout::Point);
+    }
 }
 
 QString PrintDialog::printerSettingsError(const QPageSize &paper) const
@@ -2041,6 +2024,56 @@ QString PrintDialog::printerSettingsError(const QPageSize &paper) const
         return tr("Choose a paper size.");
     }
     return tr("This printer does not support the selected paper size.");
+}
+
+void PrintDialog::updateDuplexControl()
+{
+    const bool supported = !singleSidedPrinters_.contains(printerCombo_->currentData().toString());
+    const QSignalBlocker blocker(twoSidedCheck_);
+    twoSidedCheck_->setChecked(supported && twoSidedRequested_);
+    twoSidedCheck_->setEnabled(supported && !printToFile_->isChecked());
+}
+
+bool PrintDialog::applyJobOptions(int copies, QPrinter::ColorMode colour,
+                                  QPrinter::DuplexMode duplex, QPageLayout::Orientation orientation)
+{
+    const bool windows = printer_->paintEngine()->type() == QPaintEngine::Windows;
+    const bool changeCopies = printer_->copyCount() != copies;
+    if (changeCopies)
+        printer_->setCopyCount(copies);
+    const bool changeColour = printer_->colorMode() != colour;
+    if (changeColour)
+        printer_->setColorMode(colour);
+    // Windows resolves automatic binding against the current orientation, which
+    // can still belong to the previous sheet or to a failed driver reset.
+    if (windows && duplex == QPrinter::DuplexAuto)
+        duplex = orientation == QPageLayout::Landscape
+            ? QPrinter::DuplexShortSide : QPrinter::DuplexLongSide;
+    if (duplex != QPrinter::DuplexNone
+        && singleSidedPrinters_.contains(printerCombo_->currentData().toString()))
+        duplex = QPrinter::DuplexNone;
+    const auto previous = printer_->duplex();
+    const bool changeDuplex = previous != duplex;
+    if (changeDuplex)
+        printer_->setDuplex(duplex);
+    if (!windows || !(changeCopies || changeColour || changeDuplex))
+        return true;
+    if (printer_->copyCount() != copies || printer_->colorMode() != colour)
+        return false;
+    const auto actual = printer_->duplex();
+    if (actual == duplex)
+        return true;
+    // Windows ignores unsupported duplex without resetting the device. A failed
+    // reset leaves an invalid layout and must still block the job.
+    if (previous != QPrinter::DuplexNone || actual != QPrinter::DuplexNone
+        || !printer_->pageLayout().isValid())
+        return false;
+    const QString name = printerCombo_->currentData().toString();
+    if (onPrinter(*printer_, name)) {
+        singleSidedPrinters_.insert(name);
+        updateDuplexControl();
+    }
+    return true;
 }
 
 bool PrintDialog::applyPrinterSettings(QString *error)
@@ -2082,7 +2115,7 @@ bool PrintDialog::applyPrinterSettings(QString *error)
     // A failed Windows reset leaves the rejected settings in the driver. Correct
     // them before retrying the sheet, then use the resulting margin limits.
     if (!paper.isValid()
-        || !applyJobOptions(*printer_, copiesSpin_->value(), colour, duplex, orientation)
+        || !applyJobOptions(copiesSpin_->value(), colour, duplex, orientation)
         || !applyPage(*printer_, paper, orientation, refreshPaperMargins_)) {
         paperLabel_->clear();
         *error = printerSettingsError(paper);

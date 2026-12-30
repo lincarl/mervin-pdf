@@ -86,11 +86,14 @@ This keeps custom dimensions, including sizes reported by PostScript drivers.
 Qt keeps the dimensions Windows lists for each paper form in tenths of a
 millimeter. It uses them alongside the driver's paper ID and form name to
 match the default and accepted paper before rounding can obscure the
-difference between two sizes. When a driver leaves the paper ID flag
-unset and supplies no other paper settings, Qt can confirm the default
-against the physical sheet dimensions in the printer context. For layout, Qt uses
-the driver's dimensions when they differ from the standard by more than
-three points.
+difference between two sizes.
+When the driver leaves the paper ID flag unset and supplies no other paper
+settings, Qt accepts the ID as the default only if the physical sheet matches
+that form alone. For example, Letter and Letter Borderless can match the same
+pixels even if one form uses rounded millimeters. In that case, Qt tries the
+queue settings at startup and reports no paper in a direct default lookup.
+For layout, Qt uses the driver's dimensions when they differ from the
+standard by more than three points.
 Paper limits round to points the same way as the sheet. Qt's exact millimeter lookup
 keeps custom sizes that would otherwise round to a standard size in points.
 When changing paper, Qt reads the printable margins from the updated job

@@ -27,7 +27,8 @@ bool DocumentOutput::snapshot(const Document &document, const MeasureDoc &measur
                == MeasureExport::Status::Ok;
 }
 
-bool DocumentOutput::replace(const QString &source, const QString &destination, QString *error)
+bool DocumentOutput::replace(const QString &source, const QString &destination, QString *error,
+                             const std::function<bool()> &mayReplace)
 {
     const auto fail = [&](const QString &message) {
         if (error)
@@ -48,6 +49,8 @@ bool DocumentOutput::replace(const QString &source, const QString &destination, 
     const QString folder = QFileInfo(destination).absolutePath();
     if (!job::writing(folder))
         return fail(job::notRunError());
+    if (mayReplace && !mayReplace())
+        return false;
     if (!output.open(QIODevice::WriteOnly))
         return fail(output.errorString());
     QByteArray buffer(1024 * 1024, Qt::Uninitialized);
@@ -71,6 +74,8 @@ bool DocumentOutput::replace(const QString &source, const QString &destination, 
         return fail(job::notRunError());
     if (!output.flush())
         return fail(output.errorString());
+    if (mayReplace && !mayReplace())
+        return false;
     if (!job::beginCommit(destination)) {
         output.cancelWriting(); // the destructor discards the temporary file
         return fail(job::notRunError());

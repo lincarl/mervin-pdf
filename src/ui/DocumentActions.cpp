@@ -122,10 +122,11 @@ struct PreparedPrintDocument
 // Carries printer start, page and final submission failures to GUI reporting.
 struct PrintResult
 {
-    enum class Failure { None, DestinationOpen, TemporaryFile, Start, PrinterGone, NextPage, Render,
-                         End, Refused, Write };
+    enum class Failure { None, DestinationOpen, DestinationChanged, TemporaryFile, Start,
+                         PrinterGone, NextPage, Render, End, Refused, Write };
     Failure failure = Failure::None;
     QString error;
+    std::optional<mervin::DestinationConsent> consent;
     int page = 0;
     int submittedPages = 0; // counted once per page, never once per band
 };
@@ -1216,10 +1217,9 @@ void MainWindow::finishSecurity(TabPage *tab, const std::shared_ptr<SecurityRequ
     if (result->destination == SecurityResult::Destination::OpenTab)
         failure = tr("The destination is open in a tab.");
     else if (result->destination == SecurityResult::Destination::Changed) {
-        //: The output contents or target changed after this Security action was approved.
-        //: Nothing was replaced. Security reopens with the same choices. Try again means
-        //: choosing Encrypt, Remove Password or Strip Owner Restrictions again to check
-        //: the destination and confirm any replacement of an existing file.
+        //: The destination file or its contents changed during a Security action or
+        //: Windows Print to file. Nothing was replaced. Try again means repeating
+        //: the action to check the destination and confirm any replacement.
         failure = SecurityDialog::tr("The destination changed. Try again to review it.");
     } else if (result->destination == SecurityResult::Destination::CheckFailed) {
         //: The destination could not be read to verify replacement consent. Nothing was
@@ -2435,6 +2435,7 @@ std::optional<mervin::printing::PrintOutput> mervin::printing::systemPrintOutput
         const QPointer<QFileDialog> picker(new QFileDialog(owner, title, suggested,
                                                            QStringLiteral("*.prn")));
         picker->setAcceptMode(QFileDialog::AcceptSave);
+        picker->setOption(QFileDialog::DontConfirmOverwrite);
         picker->setDefaultSuffix(QStringLiteral("prn"));
         const bool accepted = picker->exec() == QDialog::Accepted;
         const QString path = accepted && picker ? picker->selectedFiles().value(0) : QString();
@@ -2607,8 +2608,6 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     }
     if (pages.isEmpty())
         return;
-    if (wm_)
-        wm_->savePrintPreferences(request->sourceKey, preferences);
     // Transfers the configured printer to the worker that owns output and teardown.
     struct Work {
         std::unique_ptr<QPrinter> printer;
@@ -2639,9 +2638,9 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
                 result->failure = PrintResult::Failure::DestinationOpen;
                 return;
             }
-            if (!output.pdf && (!key.endsWith(QStringLiteral(".prn"), Qt::CaseInsensitive)
-                                || (!destination.exists() && destination.isSymbolicLink()))) {
-                result->failure = PrintResult::Failure::Start;
+            if (!output.pdf && (!result->consent || result->consent->key != key
+                                || destination.isSymbolicLink())) {
+                result->failure = PrintResult::Failure::DestinationChanged;
                 return;
             }
             if (!mervin::job::writing(QDir::tempPath()))
@@ -2695,9 +2694,11 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             return;
         if (driver) {
             using Result = mervin::printing::DriverOutput::Result;
-            const auto outcome = driver->publish(output.path, &result->error);
+            const auto outcome = driver->publish(output.path, *result->consent, &result->error);
             if (outcome == Result::Incomplete)
                 result->failure = PrintResult::Failure::End;
+            else if (outcome == Result::Changed)
+                result->failure = PrintResult::Failure::DestinationChanged;
             else if (outcome == Result::WriteFailed)
                 result->failure = PrintResult::Failure::Write;
         } else if (!mervin::DocumentOutput::replace(staged, output.path, &result->error)) {
@@ -2723,6 +2724,9 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             return;
         case PrintResult::Failure::DestinationOpen:
             message = tr("The destination is open in a tab.");
+            break;
+        case PrintResult::Failure::DestinationChanged:
+            message = SecurityDialog::tr("The destination changed. Try again to review it.");
             break;
         case PrintResult::Failure::TemporaryFile:
             message = tr("Could not prepare the document:\n%1").arg(result->error);
@@ -2763,7 +2767,89 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         }
         deliverPrintFailure(page, message, printer);
     };
-    page->startOperation(std::move(print));
+    if (output.path.isEmpty() || output.pdf) {
+        if (wm_)
+            wm_->savePrintPreferences(request->sourceKey, preferences);
+        page->startOperation(std::move(print));
+        return;
+    }
+
+    // The picker cannot tell us which version it would have asked to overwrite.
+    // Capture that version on the tab worker before asking about an existing file.
+    TabPage::Operation check;
+    check.destination = print.destination;
+    check.work = [output, result, open] {
+        if (!mervin::job::reading(output.path))
+            return;
+        if (QFileInfo(output.path).isSymbolicLink()) {
+            result->failure = PrintResult::Failure::DestinationChanged;
+            return;
+        }
+        result->consent = mervin::DestinationConsent::read(output.path, &result->error);
+        if (!result->consent) {
+            result->failure = PrintResult::Failure::Write;
+            return;
+        }
+        const QString &key = result->consent->key;
+        if (open.contains(key) || !mervin::job::reserveDestinations({key}))
+            result->failure = PrintResult::Failure::DestinationOpen;
+        else if (!key.endsWith(QStringLiteral(".prn"), Qt::CaseInsensitive))
+            result->failure = PrintResult::Failure::DestinationChanged;
+    };
+    check.finished = [page, request, output, result, preferences, print = std::move(print)]() mutable {
+        auto *window = page ? qobject_cast<MainWindow *>(page->window()) : nullptr;
+        if (!window)
+            return;
+        if (result->failure != PrintResult::Failure::None) {
+            print.finished();
+            return;
+        }
+        window->whenTabsCanChange([owner = QPointer<MainWindow>(window), page, request, output,
+                                   result, preferences, print = std::move(print)]() mutable {
+            const auto valid = [&] {
+                return owner && page && page->window() == owner && page->isUsable()
+                    && !page->isClosing() && !owner->closeConfirmed_
+                    && (!owner->wm_ || !owner->wm_->isClosing())
+                    && page->viewer()->document()->lifetime() == request->liveLifetime;
+            };
+            if (!valid() || !result->consent) {
+                if (page && !page->isClosing())
+                    deliverPrintFailure(page, tr("Could not start the print job."));
+                return;
+            }
+            const OperationScope operation(owner);
+            if (result->consent->exists) {
+                const auto canAsk = [&] {
+                    return valid() && !owner->hiddenToTray_ && owner->isVisible()
+                        && !owner->isMinimized() && owner->currentTab() == page;
+                };
+                if (!canAsk()) {
+                    deliverPrintFailure(page, tr("Could not start the print job."));
+                    return;
+                }
+                const QPointer<QMessageBox> question(new QMessageBox(QMessageBox::Question,
+                    tr("Print"), QString(), QMessageBox::Yes | QMessageBox::No, owner));
+                question->setWindowModality(Qt::WindowModal);
+                question->setDefaultButton(QMessageBox::No);
+                mervin::setTextWithName(*question,
+                    SecurityDialog::tr("\"%1\" already exists. Replace it?"),
+                    QFileInfo(output.path).fileName());
+                const bool accepted = question->exec() == QMessageBox::Yes;
+                delete question.data();
+                if (!accepted)
+                    return;
+                if (!canAsk()) {
+                    if (page && !page->isClosing())
+                        deliverPrintFailure(page, tr("Could not start the print job."));
+                    return;
+                }
+            }
+            if (owner->wm_)
+                owner->wm_->savePrintPreferences(request->sourceKey, preferences);
+            page->startOperation(std::move(print));
+        });
+    };
+    page->startOperation(std::move(check));
 }
 
 std::optional<mervin::printing::Credentials> MainWindow::askPrintPassword(

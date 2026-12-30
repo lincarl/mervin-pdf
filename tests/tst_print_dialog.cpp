@@ -62,6 +62,7 @@ public:
     bool rejectLayout = false;
     bool missingDefaultPaper = false;
     bool rejectDuplex = false;
+    bool ignoreDuplex = false;
     bool duplexChangesMargins = false;
 
     void setProperty(PrintEnginePropertyKey key, const QVariant &value) override
@@ -73,6 +74,8 @@ public:
         if (key == PPK_CopyCount || key == PPK_ColorMode || key == PPK_Duplex)
             ++jobWrites;
         if (key == PPK_Duplex) {
+            if (ignoreDuplex && value.toInt() != QPrinter::DuplexNone)
+                return;
             duplex_ = value;
             if (rejectDuplex && duplex_.toInt() != QPrinter::DuplexNone)
                 failedReset_ = true;
@@ -459,6 +462,8 @@ private slots:
     void repeatPageControlsAndIndependentOrientation();
     void preferencesRestoreAllChoices();
     void preferencesFallBackForUnavailablePrinterAndPaper();
+    void unavailablePaperUsesSafeFallback_data();
+    void unavailablePaperUsesSafeFallback();
     void customPaperKeepsMetricDimensions_data();
     void customPaperKeepsMetricDimensions();
     void preferencesHandleChangedPageCounts();
@@ -466,6 +471,9 @@ private slots:
     void previewOnlyWritesChangedPrinterSettings();
     void duplexChangesRespectPreferredMargins();
     void rejectedDuplexCanBeUndone();
+    void ignoredDuplexUsesSingleSided_data();
+    void ignoredDuplexUsesSingleSided();
+    void duplexChoiceSurvivesSingleSidedPrinter();
     void systemHandoffRejectsFailedReset();
     void windowsDefaultPaperInitializesDriver_data();
     void windowsDefaultPaperInitializesDriver();
@@ -481,6 +489,8 @@ private slots:
     void nativePaperSwitchAndPdfFallback();
     void systemHandoffKeepsSelectedPrinterDefault_data();
     void systemHandoffKeepsSelectedPrinterDefault();
+    void systemHandoffFromSavedPdfUsesPrinterDefault_data();
+    void systemHandoffFromSavedPdfUsesPrinterDefault();
     void systemHandoffRestoresPreferences_data();
     void systemHandoffRestoresPreferences();
     void systemHandoffRestoresRejectedLayout_data();
@@ -955,7 +965,8 @@ void TstPrintDialog::preferencesFallBackForUnavailablePrinterAndPaper()
 
     printers->setItemData(0, QVariant::fromValue(QPageSize()), Qt::UserRole + 1);
     dialog.restorePreferences(saved);
-    QCOMPARE(paper->currentData().value<QPageSize>(), stock);
+    QCOMPARE(paper->currentIndex(), -1);
+    QVERIFY(!confirm->isEnabled());
     saved.paperKey = stock.key();
     saved.paperPoints = stock.size(QPageSize::Point);
     dialog.restorePreferences(saved);
@@ -972,6 +983,68 @@ void TstPrintDialog::preferencesFallBackForUnavailablePrinterAndPaper()
     QCOMPARE(printer.outputFormat(), QPrinter::PdfFormat);
     QCOMPARE(printer.pageLayout().pageSize().size(QPageSize::Point), saved.paperPoints);
     QVERIFY(confirm->isEnabled());
+}
+
+void TstPrintDialog::unavailablePaperUsesSafeFallback_data()
+{
+    QTest::addColumn<bool>("refresh");
+    QTest::addColumn<bool>("offersA4");
+    QTest::newRow("restore with A4") << false << true;
+    QTest::newRow("restore needs a choice") << false << false;
+    QTest::newRow("refresh with A4") << true << true;
+    QTest::newRow("refresh needs a choice") << true << false;
+}
+
+void TstPrintDialog::unavailablePaperUsesSafeFallback()
+{
+    QFETCH(bool, refresh);
+    QFETCH(bool, offersA4);
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    const QPageSize letter(QPageSize::Letter);
+    const QPageSize a3(QPageSize::A3);
+    QVERIFY(printer.setPageSize(letter));
+    PrintDialog::PaperCapabilities forms{{QPageSize(QPageSize::EnvelopeDL), letter}, false, {}, {}};
+    if (offersA4)
+        forms.supported.append(QPageSize(QPageSize::A4));
+    if (refresh)
+        forms.supported.append(a3);
+    const auto list = listOf({"Office"}, "Office");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "fallback", nullptr, [&forms](const QString &) { return forms; },
+                           list, onAnyPrinter);
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
+    auto *preview = dialog.findChild<PrintPreviewWidget *>();
+    QVERIFY(paper && print && system && preview);
+    auto saved = dialog.preferences();
+    saved.setDestination(QStringLiteral("Office"), false, a3);
+    dialog.restorePreferences(saved);
+    if (refresh) {
+        QCOMPARE(printer.pageLayout().pageSize(), a3);
+        forms.supported.removeLast();
+        dialog.updatePrinters(list);
+    }
+    if (offersA4) {
+        QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::A4);
+    } else {
+        QCOMPARE(paper->currentIndex(), -1);
+        QVERIFY(!print->isEnabled());
+        system->click();
+        QVERIFY(!dialog.useSystemDialog());
+        QCOMPARE(preview->message(), QStringLiteral("Choose a paper size."));
+        const int index = paper->findData(QVariant::fromValue(letter));
+        QVERIFY(index >= 0);
+        paper->setCurrentIndex(index);
+    }
+    QTRY_VERIFY(print->isEnabled());
+    system->click();
+    QVERIFY(dialog.useSystemDialog());
+    QCOMPARE(printer.pageLayout().pageSize().id(), offersA4 ? QPageSize::A4 : QPageSize::Letter);
 }
 
 void TstPrintDialog::customPaperKeepsMetricDimensions_data()
@@ -1198,6 +1271,105 @@ void TstPrintDialog::rejectedDuplexCanBeUndone()
     QCOMPARE(printer.pageLayout().orientation(), QPageLayout::Landscape);
     QCOMPARE(printer.pageLayout().margins(QPageLayout::Point), QMarginsF(18, 24, 30, 36));
     QTRY_VERIFY(preview->isReady());
+}
+
+void TstPrintDialog::ignoredDuplexUsesSingleSided_data()
+{
+    QTest::addColumn<bool>("savedPdf");
+    QTest::addColumn<bool>("handoff");
+    QTest::newRow("print") << false << false;
+    QTest::newRow("system dialog") << false << true;
+    QTest::newRow("system dialog from PDF") << true << true;
+}
+
+void TstPrintDialog::ignoredDuplexUsesSingleSided()
+{
+    QFETCH(bool, savedPdf);
+    QFETCH(bool, handoff);
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter geometry;
+    configurePrinter(geometry);
+    RecordingPrintEngine properties(geometry.printEngine());
+    properties.ignoreDuplex = true;
+    WindowsPaintEngine windowsEngine;
+    EnginePrinter printer(&properties, &windowsEngine);
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "duplex", nullptr, onePaperEach(), listOf({"Office"}, "Office"),
+                           onAnyPrinter);
+    auto *twoSided = dialog.findChild<QCheckBox *>("printTwoSided");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
+    auto *next = dialog.findChild<QPushButton *>("printNextPage");
+    QVERIFY(twoSided && print && system && next);
+    auto saved = dialog.preferences();
+    saved.printToFile = savedPdf;
+    saved.duplex = printing::DuplexMode::ShortSide;
+    dialog.restorePreferences(saved);
+    QVERIFY(print->isEnabled());
+    if (!savedPdf) {
+        QVERIFY(!twoSided->isChecked());
+        QCOMPARE(dialog.preferences().duplex, printing::DuplexMode::None);
+        next->click();
+        QCOMPARE(properties.jobWrites, 1);
+    }
+    (handoff ? system : print)->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    QCOMPARE(dialog.useSystemDialog(), handoff);
+    QCOMPARE(printer.duplex(), QPrinter::DuplexNone);
+    QCOMPARE(properties.jobWrites, 1);
+}
+
+void TstPrintDialog::duplexChoiceSurvivesSingleSidedPrinter()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter geometry;
+    configurePrinter(geometry);
+    RecordingPrintEngine properties(geometry.printEngine());
+    WindowsPaintEngine windowsEngine;
+    EnginePrinter printer(&properties, &windowsEngine);
+    QString current = QStringLiteral("Home");
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+        "duplex", nullptr, onePaperEach(), listOf({"Home", "Office"}, "Home"),
+        [&](const QPrinter &, const QString &name) { return current == name; },
+        [&](QPrinter &device, const QString &name) {
+            current = name;
+            device.setDuplex(QPrinter::DuplexNone);
+            properties.ignoreDuplex = name == QStringLiteral("Office");
+        });
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *twoSided = dialog.findChild<QCheckBox *>("printTwoSided");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
+    QVERIFY(printers && twoSided && print && system);
+    auto saved = dialog.preferences();
+    saved.printToFile = false;
+    saved.duplex = printing::DuplexMode::ShortSide;
+    dialog.restorePreferences(saved);
+    QCOMPARE(printer.duplex(), QPrinter::DuplexShortSide);
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Office")));
+    QTRY_COMPARE(current, QStringLiteral("Office"));
+    QVERIFY(print->isEnabled());
+    QVERIFY(!twoSided->isChecked());
+    printers->setCurrentIndex(printers->findData(QStringLiteral("Home")));
+    QTRY_COMPARE(current, QStringLiteral("Home"));
+    QCOMPARE(printer.duplex(), QPrinter::DuplexShortSide);
+    QVERIFY(twoSided->isChecked());
+    QCOMPARE(dialog.preferences().duplex, printing::DuplexMode::ShortSide);
+
+    printer.setDuplex(QPrinter::DuplexLongSide);
+    properties.ignoreDuplex = true;
+    system->click();
+    QVERIFY(!dialog.useSystemDialog());
+    QVERIFY(!print->isEnabled());
+    QCOMPARE(printer.duplex(), QPrinter::DuplexLongSide);
+    properties.ignoreDuplex = false;
+    system->click();
+    QVERIFY(dialog.useSystemDialog());
+    QCOMPARE(printer.duplex(), QPrinter::DuplexShortSide);
 }
 
 void TstPrintDialog::systemHandoffRejectsFailedReset()
@@ -1732,6 +1904,42 @@ void TstPrintDialog::systemHandoffKeepsSelectedPrinterDefault()
     QVERIFY(dialog.useSystemDialog());
     // Native drivers may give equivalent paper sizes different display names.
     QVERIFY(printer.pageLayout().pageSize().isEquivalentTo(expected));
+}
+
+void TstPrintDialog::systemHandoffFromSavedPdfUsesPrinterDefault_data()
+{
+    QTest::addColumn<bool>("offersA4");
+    QTest::newRow("multiple labels") << false;
+    QTest::newRow("driver default before A4") << true;
+}
+
+void TstPrintDialog::systemHandoffFromSavedPdfUsesPrinterDefault()
+{
+    QFETCH(bool, offersA4);
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    const QPageSize label(QSizeF(100, 150), QPageSize::Millimeter, QStringLiteral("Shipping"),
+                          QPageSize::ExactMatch);
+    PrintDialog::PaperCapabilities forms{{QPageSize(QPageSize::EnvelopeDL), label}, false, {}, {}};
+    if (offersA4)
+        forms.supported.append(QPageSize(QPageSize::A4));
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "labels", nullptr, [forms](const QString &) { return forms; },
+                           listOf({"Labels"}, "Labels"), onAnyPrinter);
+    auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+    auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
+    QVERIFY(printers && system);
+    printers->setItemData(0, QVariant::fromValue(label), Qt::UserRole + 1);
+    auto saved = dialog.preferences();
+    saved.setDestination(QStringLiteral("Labels"), true, QPageSize(QPageSize::Letter));
+    dialog.restorePreferences(saved);
+    QCOMPARE(printer.pageLayout().pageSize().id(), QPageSize::Letter);
+    system->click();
+    QVERIFY(dialog.useSystemDialog());
+    QCOMPARE(printer.pageLayout().pageSize(), label);
 }
 
 void TstPrintDialog::systemHandoffRestoresPreferences_data()

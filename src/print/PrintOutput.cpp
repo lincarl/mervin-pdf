@@ -14,8 +14,11 @@
 
 #ifdef Q_OS_WIN
 #include "ipc/Handoff.h"
+#include <QScopeGuard>
+#include <QUuid>
 #include <qt_windows.h>
 #include <aclapi.h>
+#include <sddl.h>
 #endif
 
 namespace mervin::printing {
@@ -24,6 +27,22 @@ namespace {
 const QString prefix = QStringLiteral("MervinPDF-print-");
 
 #ifdef Q_OS_WIN
+// Elevated tokens can otherwise give ownership to the Administrators group.
+// Only this user and the system spooler need access, including to child files.
+PSECURITY_DESCRIPTOR jobSecurity()
+{
+    const QByteArray user = ipc::currentUser();
+    LPWSTR sid = nullptr;
+    if (user.isEmpty() || !ConvertSidToStringSidW(const_cast<char *>(user.constData()), &sid))
+        return nullptr;
+    const auto freeSid = qScopeGuard([&] { LocalFree(sid); });
+    const auto rules = QStringLiteral("O:%1D:P(A;OICI;FA;;;%1)(A;OICI;FA;;;SY)")
+                           .arg(QString::fromWCharArray(sid)).toStdWString();
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    return ConvertStringSecurityDescriptorToSecurityDescriptorW(
+               rules.c_str(), SDDL_REVISION_1, &descriptor, nullptr) ? descriptor : nullptr;
+}
+
 class Handle
 {
 public:
@@ -33,11 +52,11 @@ public:
     ~Handle() { close(); }
 
     bool open(const QString &path, DWORD access, DWORD share, DWORD mode = OPEN_EXISTING,
-              DWORD flags = 0)
+              DWORD flags = 0, SECURITY_ATTRIBUTES *security = nullptr)
     {
         const QString native = QDir::toNativeSeparators(path);
         file_ = CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),
-                            access | READ_CONTROL | FILE_READ_ATTRIBUTES, share, nullptr, mode,
+                            access | READ_CONTROL | FILE_READ_ATTRIBUTES, share, security, mode,
                             flags | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (file_ == INVALID_HANDLE_VALUE)
             error = GetLastError();
@@ -60,9 +79,12 @@ public:
                                               &owner, nullptr, nullptr, nullptr,
                                               &descriptor) != ERROR_SUCCESS)
             return false;
+        // The driver creates the output inside the private job directory. It can
+        // run as the spooler or under the elevated user's default owner.
         const bool trusted = owner
             && (EqualSid(owner, const_cast<char *>(user.constData()))
-                || (kind == Kind::Output && IsWellKnownSid(owner, WinLocalSystemSid)));
+                || (kind == Kind::Output && (IsWellKnownSid(owner, WinLocalSystemSid)
+                                             || IsWellKnownSid(owner, WinBuiltinAdministratorsSid))));
         LocalFree(descriptor);
         return trusted;
     }
@@ -104,7 +126,7 @@ struct DriverOutput::Stage
     Handle directory;
     Handle marker;
 
-    bool claim(const QString &folder, bool create)
+    bool claim(const QString &folder, SECURITY_ATTRIBUTES *security = nullptr)
     {
         BY_HANDLE_FILE_INFORMATION info{};
         if (!directory.open(folder, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -117,10 +139,13 @@ struct DriverOutput::Stage
                                           .arg(info.dwVolumeSerialNumber)
                                           .arg(info.nFileIndexHigh)
                                           .arg(info.nFileIndexLow);
-        if (marker.open(name, DELETE, 0, create ? CREATE_NEW : OPEN_EXISTING)
-            && marker.owned(Handle::Kind::Marker, info) && !info.nFileSizeHigh && !info.nFileSizeLow)
-            return true;
-        if (create)
+        if (marker.open(name, DELETE, 0, security ? CREATE_NEW : OPEN_EXISTING, 0, security)) {
+            if (marker.owned(Handle::Kind::Marker, info) && !info.nFileSizeHigh && !info.nFileSizeLow)
+                return true;
+            if (security)
+                marker.remove();
+        }
+        if (security)
             directory.remove();
         return false;
     }
@@ -154,14 +179,25 @@ struct DriverOutput::Stage
 
 DriverOutput::DriverOutput(const QString &temporaryRoot)
 {
+#ifdef Q_OS_WIN
+    PSECURITY_DESCRIPTOR descriptor = jobSecurity();
+    if (!descriptor)
+        return;
+    const auto freeDescriptor = qScopeGuard([&] { LocalFree(descriptor); });
+    SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
+    const QString folder = QDir(temporaryRoot).filePath(prefix + QUuid::createUuid().toString(QUuid::Id128));
+    const auto native = QDir::toNativeSeparators(folder).toStdWString();
+    if (!CreateDirectoryW(native.c_str(), &security))
+        return;
+    auto stage = std::make_shared<Stage>(folder);
+    if (!stage->claim(folder, &security))
+        return;
+#else
     QTemporaryDir directory(QDir(temporaryRoot).filePath(prefix + QStringLiteral("XXXXXX")));
     if (!directory.isValid())
         return;
     directory.setAutoRemove(false);
     auto stage = std::make_shared<Stage>(directory.path());
-#ifdef Q_OS_WIN
-    if (!stage->claim(directory.path(), true))
-        return;
 #endif
     stage_ = std::move(stage);
 }
@@ -185,12 +221,12 @@ DriverOutput::~DriverOutput()
 void DriverOutput::recover(const QString &temporaryRoot)
 {
     const QDir root(temporaryRoot);
-    const auto folders = root.entryList({prefix + QStringLiteral("??????")},
+    const auto folders = root.entryList({prefix + QString(32, QLatin1Char('?'))},
                                         QDir::Dirs | QDir::NoSymLinks, QDir::Unsorted);
     for (const QString &name : folders) {
         const QString folder = root.filePath(name);
         Stage stage(folder);
-        if (stage.claim(folder, false))
+        if (stage.claim(folder))
             stage.discard();
     }
 }
@@ -201,7 +237,8 @@ QString DriverOutput::path() const
     return stage_ ? stage_->file : QString();
 }
 
-DriverOutput::Result DriverOutput::publish(const QString &destination, QString *error,
+DriverOutput::Result DriverOutput::publish(const QString &destination,
+                                           const DestinationConsent &approved, QString *error,
                                            const std::function<void()> &pause) const
 {
     constexpr int pollMs = 50;
@@ -225,9 +262,25 @@ DriverOutput::Result DriverOutput::publish(const QString &destination, QString *
 #else
             const bool ready = true;
 #endif
-            if (ready && !job::stopped())
-                return DocumentOutput::replace(file, destination, error)
-                    ? Result::Published : Result::WriteFailed;
+            if (ready && !job::stopped()) {
+                Result failure = Result::WriteFailed;
+                const auto mayReplace = [&] {
+                    if (QFileInfo(destination).isSymbolicLink()) {
+                        failure = Result::Changed;
+                        return false;
+                    }
+                    const auto current = DestinationConsent::read(destination, error);
+                    if (!current)
+                        return false;
+                    if (*current != approved) {
+                        failure = Result::Changed;
+                        return false;
+                    }
+                    return true;
+                };
+                return DocumentOutput::replace(file, destination, error, mayReplace)
+                    ? Result::Published : failure;
+            }
             stableMs = 0;
         }
         if (waits >= maxWaits || job::stopped())

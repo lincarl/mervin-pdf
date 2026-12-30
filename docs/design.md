@@ -1936,7 +1936,8 @@ on the GUI thread, after a password request or when the search's thread does not
 has none. On Windows, where no search runs, the list the dialog opens
 with has every printer's. Those details replace the ones the dialog had, and when they
 give the selected printer other paper sizes, its paper list changes, keeping the chosen
-paper when the printer still offers it, else its default or first paper. A discovered
+paper when the printer still offers it. Otherwise Print looks for a usable
+default as described below. A discovered
 printer has details only in the list of a search that prepared a QPrinter for it, as the
 search Print starts usually does. Without them, the selected printer keeps the details
 and paper list the dialog has until it is chosen again, and details read earlier for any
@@ -2027,15 +2028,23 @@ difference. A printer that accepts custom stock can use the explicit dimensions.
 When Windows supplies conflicting dimensions without marking them as valid,
 Qt checks the physical sheet size reported by the driver. It keeps the
 marked form if both sizes fit the same pixels or the driver confirms neither.
-When a driver gives a paper ID without marking it as valid, a matching
-physical sheet can confirm that default in the absence of other paper settings.
+When a driver gives a paper ID without marking it as valid and supplies no
+other paper settings, the physical sheet can confirm that default only if
+it distinguishes the form from the others. Two named forms can produce
+the same pixel dimensions, even if the driver rounds one size differently.
 Qt reads the margins from the updated printer context. Mervin fits the
 preferred margins to the printer's limits after applying job settings,
 since two-sided printing can change the printable area. A rejected setting
 that invalidates the layout disables Print until a valid layout is restored.
-If the printer has no usable initial size, the dialog tries supported A4
-or the printer's only fixed size. After a printer switch without a usable
-default, it can also keep the previous paper if the printer accepts it.
+If Windows ignores a two-sided request and leaves a valid single-sided
+layout, Mervin clears and disables the checkbox for that printer. Switching
+back to a printer that supports two-sided printing restores the requested
+binding edge. A driver that selects the wrong binding edge still blocks Print.
+If a saved size is no longer available or a printer stops offering the
+selected size, the dialog tries the printer's default. After a printer
+switch without a usable default, it can keep the previous size if the new
+printer accepts it. When no suitable size remains, including on first use,
+the dialog tries supported A4 or the printer's only fixed size.
 If there is no match and several choices remain, the preview asks the
 user to choose a paper size before printing. Mervin sends the
 orientation when setting up the first sheet because the orientation of an
@@ -2170,6 +2179,11 @@ Print to file reserves and checks the destination against the source and open ta
 output begins. Mervin's own dialog writes a PDF. The Windows system dialog can also
 request the printer driver's output with `FILE:`. Mervin asks for a `.prn` filename
 before starting that job. Cancelling leaves the previous choices and file intact.
+For a driver file, the worker checks the destination and reads any existing
+contents before asking for overwrite confirmation. The default answer is No.
+The worker checks the resolved path and contents again under the write lock
+before opening the output and just before committing it. A changed destination
+or a symbolic link stops replacement.
 Both paths write to a private temporary file and close the printer before the worker
 replaces the destination through DocumentOutput. Stop before the guarded replacement
 keeps the destination's previous bytes.
@@ -2184,7 +2198,10 @@ untouched.
 If a driver still has the file open at cleanup, Mervin retries in the background
 for up to a minute. Windows startup also checks for abandoned jobs. An exclusive
 marker tied to the temporary directory identifies the job and protects active
-jobs. Mervin leaves files it cannot safely remove, including links, in place.
+jobs. Mervin creates the directory and marker with the current user as owner,
+giving access to that user and the Windows system account. This also applies
+when Mervin runs as administrator. Mervin leaves files it cannot safely remove,
+including links, in place.
 
 Closing tabs or windows commits active editors and offers Save, Discard, or
 Cancel for unsaved changes.
@@ -2339,8 +2356,10 @@ a document preserves fractions of a millimeter. Older records still use points.
 Saved choices also replace the defaults used when opening the native print dialog.
 On Windows this includes custom paper that the driver accepts by size but does
 not list as a form. After a printer switch, the native dialog uses the newly
-selected printer's default paper. If the printer reports no default, it keeps
-the current size.
+selected printer's default paper. If the printer reports no usable default,
+the native dialog can keep the current size only if that printer accepts it.
+The native dialog can also use the printer's default when a saved PDF size
+is unavailable on that printer.
 If the native dialog returns an invalid layout, Mervin reports that it
 could not start the job and keeps the previous saved choices.
 The native dialog supports All, Current page and numeric ranges. A saved custom

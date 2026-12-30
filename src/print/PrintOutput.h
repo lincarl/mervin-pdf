@@ -1,5 +1,7 @@
 #pragma once
 
+#include "io/DestinationConsent.h"
+
 #include <QPrinter>
 
 #include <functional>
@@ -33,8 +35,8 @@ public:
     DriverOutput &operator=(const DriverOutput &) = delete;
 
     QString path() const;
-    enum class Result { Published, Incomplete, WriteFailed };
-    Result publish(const QString &destination, QString *error,
+    enum class Result { Published, Incomplete, Changed, WriteFailed };
+    Result publish(const QString &destination, const DestinationConsent &approved, QString *error,
                    const std::function<void()> &pause = {}) const;
 #ifdef Q_OS_WIN
     static void recover(const QString &temporaryRoot);

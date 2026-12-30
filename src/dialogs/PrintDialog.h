@@ -192,6 +192,7 @@ private:
     void showNoPrinters();
     QPageSize selectedPrinterDefaultPageSize();
     const PaperCapabilities &selectedPaperCapabilities();
+    QPageSize supportedPaperOrDefault(const QPageSize &preferred);
     void refreshDefaultPaper(const QPageSize &reported, const QPageSize &previous = {});
     void refreshPaperSizes(const QPageSize &preferred);
     void selectPaperSize(const QPageSize &size, bool keepExisting = false);
@@ -199,6 +200,9 @@ private:
     void schedulePreview();
     void queuePreview(bool leading);
     bool refreshPreview();
+    void updateDuplexControl();
+    bool applyJobOptions(int copies, QPrinter::ColorMode colour, QPrinter::DuplexMode duplex,
+                         QPageLayout::Orientation orientation);
     bool applyPrinterSettings(QString *error);
     QString printerSettingsError(const QPageSize &paper) const;
     void updateNavigation();
@@ -261,6 +265,8 @@ private:
         int to = 1;
     } nativeSettings_;
     mervin::printing::DuplexMode duplexMode_ = mervin::printing::DuplexMode::LongSide;
+    bool twoSidedRequested_ = false;
+    QSet<QString> singleSidedPrinters_;
     PaperQuery paperQuery_;
     QHash<QString, PaperCapabilities> paperCapabilities_;
     QHash<QString, QPrinterInfo> printers_;
