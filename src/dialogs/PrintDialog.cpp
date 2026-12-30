@@ -1610,21 +1610,28 @@ void PrintDialog::finishRestore(const mervin::printing::Preferences &saved, bool
         };
         QPageSize match;
         bool ambiguous = false;
+        QPageSize named;
+        int namedCount = 0;
         for (const QPageSize &size : capabilities.supported) {
             if (!matches(size))
                 continue;
-            if (hasForm && size.name() == saved.paperName
-                && qMax(0, size.windowsId()) == saved.paperWindowsId) {
-                match = size;
-                ambiguous = false;
-                break;
+            if (hasForm && size.name() == saved.paperName) {
+                if (qMax(0, size.windowsId()) == saved.paperWindowsId) {
+                    match = size;
+                    ambiguous = false;
+                    break;
+                }
+                named = size;
+                ++namedCount;
             }
             if (match.isValid())
                 ambiguous = true;
             else
                 match = size;
         }
-        if (ambiguous) {
+        if (ambiguous && namedCount == 1 && !saved.paperName.isEmpty()) {
+            match = named;
+        } else if (ambiguous) {
             const QPageSize preferred = onPrinter(*printer_, name)
                 ? printer_->pageLayout().pageSize() : selectedPrinterDefaultPageSize();
             if (matches(preferred))
@@ -1826,9 +1833,11 @@ void PrintDialog::selectPaperSize(const QPageSize &size, bool keepExisting)
 {
     if (!size.isValid())
         return;
+    const bool namedForms = printToFile_ && !printToFile_->isChecked()
+        && !selectedPaperCapabilities().supported.isEmpty();
     for (int index = 0; index < paperSizeCombo_->count(); ++index) {
         const QPageSize existing = paperSizeCombo_->itemData(index).value<QPageSize>();
-        if (printToFile_ && !printToFile_->isChecked() && existing.name() != size.name())
+        if (namedForms && existing.name() != size.name())
             continue;
         if (existing.key() == size.key() && existing.isEquivalentTo(size)) {
             if (keepExisting)

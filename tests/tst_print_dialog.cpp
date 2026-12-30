@@ -1201,6 +1201,13 @@ void TstPrintDialog::paperAliasesPreserveFirstAndDefaultForms()
     QCOMPARE(reopened.pageLayout().pageSize(), plain);
     auto *choices = next.findChild<QComboBox *>("printPaperSize");
     QVERIFY(choices);
+    auto renumbered = selected;
+    renumbered.paperName = rotated.name();
+    renumbered.paperWindowsId = 300;
+    next.restorePreferences(renumbered);
+    QCOMPARE(choices->currentData().value<QPageSize>(), rotated);
+    next.restorePreferences(selected);
+    QCOMPARE(choices->currentData().value<QPageSize>(), plain);
     next.show();
     const int alternate = choices->findText(rotated.name());
     QVERIFY(alternate >= 0);
@@ -1284,7 +1291,8 @@ void TstPrintDialog::nativePaperSwitchAndPdfFallback()
         "coloured", nullptr, [&queries](const QString &name) {
             queries.append(name);
             if (name == QStringLiteral("A4"))
-                return PrintDialog::PaperCapabilities{{QPageSize(QPageSize::A4)}, false, {}, {}};
+                return PrintDialog::PaperCapabilities{{QPageSize(QSizeF(210, 297), QPageSize::Millimeter,
+                    QStringLiteral("A4 210 x 297 mm"), QPageSize::ExactMatch)}, false, {}, {}};
             if (name == QStringLiteral("Letter"))
                 return PrintDialog::PaperCapabilities{{QPageSize(QPageSize::Letter)}, false, {}, {}};
             return PrintDialog::PaperCapabilities{};
@@ -1323,6 +1331,8 @@ void TstPrintDialog::nativePaperSwitchAndPdfFallback()
     printers->setCurrentIndex(first + 2);
     QVERIFY(paper->count() >= 9);
     QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::A4);
+    QCOMPARE(paper->currentText(), QStringLiteral("A4 210 x 297 mm"));
+    QCOMPARE(paper->findText(QPageSize(QPageSize::A4).name()), -1);
     toFile->setChecked(true);
     const int a3 = paper->findData(QVariant::fromValue(QPageSize(QPageSize::A3)));
     QVERIFY(a3 >= 0);

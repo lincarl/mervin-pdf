@@ -2,9 +2,11 @@ Preserve Windows paper forms and report print failures in Qt 6.12.0.
 
 Modified by Mervin PDF on 2026-12-30.
 Source https://github.com/qt/qtbase/blob/v6.12.0/src/printsupport/platform/windows/qprintengine_win.cpp
+Source https://github.com/qt/qtbase/blob/v6.12.0/src/printsupport/platform/windows/qwindowsprintdevice.cpp
 Return false to QPainter::end() if the final EndPage or EndDoc fails.
 Always attempt both calls and preserve Qt's warnings and cleanup.
 Keep an exact supported Windows paper ID when Qt matches another form by name.
+Read that ID from the printer and system dialog and use it for margin queries.
 
 diff --git a/src/printsupport/platform/windows/qprintengine_win.cpp b/src/printsupport/platform/windows/qprintengine_win.cpp
 --- a/src/printsupport/platform/windows/qprintengine_win.cpp
@@ -48,3 +50,60 @@ diff --git a/src/printsupport/platform/windows/qprintengine_win.cpp b/src/prints
 +        }
 +    }
      const QPageSize usePageSize = printerPageSize.isValid() ? printerPageSize : pageSize;
+@@ -1641,5 +1655,8 @@ void QWin32PrintEnginePrivate::setPageSize(const QPageSize &pageSize)
+     if (printerPageSize.isValid()) {
+         has_custom_paper_size = false;
++        if (!(devMode->dmFields & DM_PAPERSIZE) || devMode->dmPaperSize != usePageSize.windowsId())
++            devMode->dmFields &= ~DM_FORMNAME;
++        devMode->dmFields |= DM_PAPERSIZE;
+         devMode->dmPaperSize = m_pageLayout.pageSize().windowsId();
+         devMode->dmFields &= ~(DM_PAPERLENGTH | DM_PAPERWIDTH);
+         devMode->dmPaperWidth = 0;
+@@ -1665,3 +1682,18 @@ void QWin32PrintEnginePrivate::updatePageLayout()
+     m_pageLayout.setOrientation(devMode->dmOrientation == DMORIENT_LANDSCAPE ? QPageLayout::Landscape : QPageLayout::Portrait);
++    if ((devMode->dmFields & DM_PAPERSIZE) && devMode->dmPaperSize > 0) {
++        const auto supported = m_printDevice.supportedPageSizes();
++        for (const QPageSize &form : supported) {
++            if (form.windowsId() != devMode->dmPaperSize)
++                continue;
++            if ((devMode->dmFields & DM_PAPERWIDTH) && devMode->dmPaperWidth > 0
++                && qRound(devMode->dmPaperWidth * 72.0 / 254) != form.sizePoints().width())
++                break;
++            if ((devMode->dmFields & DM_PAPERLENGTH) && devMode->dmPaperLength > 0
++                && qRound(devMode->dmPaperLength * 72.0 / 254) != form.sizePoints().height())
++                break;
++            setPageSize(form);
++            return;
++        }
++    }
+     if (devMode->dmPaperSize >= DMPAPER_LAST) {
+         // Is a custom size
+diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/printsupport/platform/windows/qwindowsprintdevice.cpp
+--- a/src/printsupport/platform/windows/qwindowsprintdevice.cpp
++++ b/src/printsupport/platform/windows/qwindowsprintdevice.cpp
+@@ -232,8 +232,24 @@ QMarginsF QWindowsPrintDevice::printableMargins(const QPageSize &pageSize,
+         HDC pDC = CreateDC(nullptr, wcharId(), nullptr, devMode);
+-        if (pageSize.id() == QPageSize::Custom || pageSize.windowsId() <= 0 || pageSize.windowsId() > DMPAPER_LAST) {
++        bool useId = pageSize.id() != QPageSize::Custom && pageSize.windowsId() > 0
++            && pageSize.windowsId() <= DMPAPER_LAST;
++        if (!useId && pageSize.windowsId() > 0) {
++            const auto supported = supportedPageSizes();
++            for (const QPageSize &form : supported) {
++                if (form.windowsId() == pageSize.windowsId() && form == pageSize) {
++                    useId = true;
++                    break;
++                }
++            }
++        }
++        if (!useId) {
+             devMode->dmPaperSize =  0;
+             devMode->dmPaperWidth = pageSize.size(QPageSize::Millimeter).width() * 10.0;
+             devMode->dmPaperLength = pageSize.size(QPageSize::Millimeter).height() * 10.0;
+         } else {
++            if (!(devMode->dmFields & DM_PAPERSIZE) || devMode->dmPaperSize != pageSize.windowsId())
++                devMode->dmFields &= ~DM_FORMNAME;
++            devMode->dmFields |= DM_PAPERSIZE;
++            devMode->dmFields &= ~(DM_PAPERLENGTH | DM_PAPERWIDTH);
++            devMode->dmPaperWidth = devMode->dmPaperLength = 0;
+             devMode->dmPaperSize =  pageSize.windowsId();
+         }

@@ -1997,8 +1997,9 @@ selected paper is supported. Paper names, keys and Windows paper IDs matter even
 when the dimensions match. Differently named printer forms have separate rows.
 For forms sharing a name, key and size, Mervin uses the first reported ID
 unless a specific form is selected. On the same printer, Mervin restores the
-saved form when the name, Windows ID, key and dimensions still match. When
-several forms match the key and size but the saved form is missing or unknown,
+saved form when the name, Windows ID, key and dimensions still match. If the
+driver renumbers the form, a unique match on name, key and dimensions suffices.
+When several forms match the key and size but the saved form is missing or unknown,
 Mervin prefers the active form on that printer or its default when switching
 printers. Otherwise it uses the first match.
 On Windows, Qt reads the printable margins when it sets
