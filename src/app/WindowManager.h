@@ -181,6 +181,7 @@ public:
     // user name) from Settings OK, already saved. Broadcasts
     // annotationDefaultsChanged so every window's open tabs use them for new marks.
     void setAnnotationDefaults(const QString &color, const QString &author);
+    void setHighlightFormFields(bool on) { emit highlightFormFieldsChanged(on); }
 
     // Automatic updates on or off. Persists to config and broadcasts
     // autoUpdateChanged: every window keeps a settings copy that it rewrites
@@ -335,6 +336,7 @@ signals:
     void recentVisibleCountChanged(int count);
     void recentSearchScopeChanged(const QString &scope);
     void annotationDefaultsChanged(const QString &color, const QString &author);
+    void highlightFormFieldsChanged(bool on);
     void memorySettingsChanged(int minutes, bool closeToTray);
 
 protected:

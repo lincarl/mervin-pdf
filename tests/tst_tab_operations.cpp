@@ -1297,6 +1297,38 @@ private slots:
         QVERIFY(QFileInfo::exists(out));
     }
 
+    void formHighlightSettingFollowsTabsInOtherWindows()
+    {
+        WindowManager manager;
+        MainWindow *source = manager.createWindow();
+        MainWindow *other = manager.createWindow();
+        const QString path = QStringLiteral(MERVIN_FIXTURE_PDF);
+        QVERIFY(mervin::testing::openAndWait(*other, path));
+        TabPage *first = currentTab(*other);
+        QVERIFY(first);
+        QVERIFY(mervin::testing::openAndWait(*other, path, true));
+        TabPage *second = currentTab(*other);
+        QVERIFY(second && second != first);
+        QVERIFY(first->viewer()->highlightFormFields());
+        QVERIFY(second->viewer()->highlightFormFields());
+
+        Settings next = Settings::load();
+        next.highlightFormFields = false;
+        bool applied = false;
+        QString error;
+        QVERIFY(QMetaObject::invokeMethod(source, "applySettings", Q_RETURN_ARG(bool, applied),
+                                          Q_ARG(mervin::Settings, next), Q_ARG(QString *, &error)));
+        QVERIFY2(applied, qPrintable(error));
+        QVERIFY(!second->viewer()->highlightFormFields());
+        QVERIFY(!first->viewer()->highlightFormFields());
+
+        auto *tabs = other->findChild<QTabWidget *>();
+        QVERIFY(tabs);
+        tabs->setCurrentWidget(first);
+        QCOMPARE(currentTab(*other), first);
+        QVERIFY(!first->viewer()->highlightFormFields());
+    }
+
     // While a test thread holds the busy tab's document, as a save job would, the
     // window answers switching tabs, the pointer over the tab, a resize, a theme change
     // and the form highlight setting without waiting for that thread, and asks the
@@ -1326,11 +1358,6 @@ private slots:
         QTRY_COMPARE(job::testing::held(), 1);
         QTRY_VERIFY(bar.bar->isVisible());
 
-        QAction *highlightFields = nullptr;
-        for (QAction *a : window->findChildren<QAction *>())
-            if (a->text() == QStringLiteral("Highlight Form Fields"))
-                highlightFields = a;
-        QVERIFY(highlightFields);
         auto *tabs = window->findChild<QTabWidget *>();
         QVERIFY(tabs);
         const int refusals = Document::testing::refusals();
@@ -1367,7 +1394,17 @@ private slots:
         answers("the dark theme", [&] { manager.setColorScheme(QStringLiteral("dark")); });
         answers("the light theme", [&] { manager.setColorScheme(QStringLiteral("light")); });
         answers("the comfort page theme", [&] { manager.setDocumentTheme(QStringLiteral("comfort")); });
-        answers("the form highlight setting", [&] { highlightFields->toggle(); });
+        answers("the form highlight setting", [&] {
+            Settings next = Settings::load();
+            QCOMPARE(busy->viewer()->highlightFormFields(), next.highlightFormFields);
+            next.highlightFormFields = !next.highlightFormFields;
+            bool applied = false;
+            QString error;
+            QVERIFY(QMetaObject::invokeMethod(window, "applySettings", Q_RETURN_ARG(bool, applied),
+                                              Q_ARG(mervin::Settings, next), Q_ARG(QString *, &error)));
+            QVERIFY2(applied, qPrintable(error));
+            QCOMPARE(busy->viewer()->highlightFormFields(), next.highlightFormFields);
+        });
         QVERIFY(busy->isBusy());
 
         held.release();
@@ -1375,7 +1412,6 @@ private slots:
         job::testing::release();
         QTRY_VERIFY_WITH_TIMEOUT(busy->isUsable(), 10000);
         QTRY_VERIFY(answers_.isEmpty());
-        highlightFields->toggle();
     }
 
     // Split stopped while it waits to commit its second file keeps only the first.

@@ -126,7 +126,6 @@ const char *lucideName(Glyph id)
     case Glyph::Thumbnails: return "layout-grid";
     case Glyph::Comments: return "message-square";
     case Glyph::SelectAll: return "square-dashed";
-    case Glyph::HighlightFields: return "highlighter";
     case Glyph::UiTheme: return "moon";
     case Glyph::Sun: return "sun";
     case Glyph::DocumentTheme: return "contrast";

@@ -51,7 +51,6 @@ enum class Glyph {
     Thumbnails,       // layout-grid
     Comments,         // message-square (toolbar Comment and the Comments panel)
     SelectAll,        // square-dashed
-    HighlightFields,  // highlighter
     UiTheme,          // moon (document-theme menu, comfort toggle at rest)
     Sun,              // sun (comfort toggle, active state)
     DocumentTheme,    // contrast

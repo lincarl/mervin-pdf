@@ -426,11 +426,6 @@ Tooltip of the toolbar&apos;s print button (verb).</extracomment>
         <translation>Koment: theksoni tekstin dhe shtoni komente me shënime ngjitëse</translation>
     </message>
     <message>
-        <source>Highlight Form Fields</source>
-        <extracomment>Menu toggle: tint the fillable form fields of the document.</extracomment>
-        <translation>Theksoni fushat e formularit</translation>
-    </message>
-    <message>
         <source>Zoom In</source>
         <translation>Zmadhoni</translation>
     </message>
@@ -502,11 +497,6 @@ Tooltip of the toolbar&apos;s print button (verb).</extracomment>
     <message>
         <source>Rotate, delete, extract, split or merge pages; document security</source>
         <translation>Rrotulloni, fshini, nxjerrni, ndani ose bashkoni faqet; siguria e dokumentit</translation>
-    </message>
-    <message>
-        <source>Text &amp; Forms</source>
-        <extracomment>Section heading in the main menu (nouns). Its items select all of the document&apos;s text and highlight form fields. The ampersand means &quot;and&quot;, not a keyboard mnemonic.</extracomment>
-        <translation>Teksti dhe formularët</translation>
     </message>
     <message>
         <source>Mervin cannot read this file&apos;s measurements. Measuring is off so that they stay unchanged.</source>

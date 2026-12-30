@@ -136,11 +136,10 @@ A submission warning describes pages sent to the printer system, not a count of
 physical sheets. Preserve the possibility that those pages have already printed,
 even after cancellation.
 
-Distinguish access-key ampersands from literal conjunctions. The plain menu
-heading "Text & Forms" means "Text and Forms". A translation that spells
-out the conjunction must not gain an access-key marker. A menu section heading
-reuses the words of the items under it, such as the word for forms in
-Highlight Form Fields.
+Distinguish access-key ampersands from literal conjunctions. When an ampersand
+means "and", a translation that spells out the conjunction must not gain an
+access-key marker. Use the same terms in a menu section heading and the items
+under it.
 
 For document failures, keep a failed read separate from a damaged format or a rejected
 open password. A read failure means the app could not obtain all the file bytes.

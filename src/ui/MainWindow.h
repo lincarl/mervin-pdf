@@ -337,6 +337,7 @@ private:
     mervin::PageTheme computeDocumentPageTheme() const;
     void applyDocumentThemeToViewers(); // re-apply the document theme to every tab
     void applyAnnotationDefaultsToTabs(); // settings_ colour + author to every tab's new marks
+    void applyFormFieldHighlighting(bool on);
     void syncComfortButton();       // moon/sun glyph + tooltip on the toolbar toggle
     void showRecentPanel();         // switch to Recent view from the toolbar button
     void setCommandBarMode(bool recentActive); // hide/show doc-only toolbar widget
@@ -501,7 +502,6 @@ private:
     QAction *ocrAction_ = nullptr;
     QAction *measureAction_ = nullptr;
     QAction *formAction_ = nullptr;                  // Fill Forms (checkable, Ctrl+Shift+F)
-    QAction *highlightFormFieldsAction_ = nullptr;   // More-menu toggle (mirrors the setting)
     QAction *commentAction_ = nullptr;               // Comment tool window (checkable, Ctrl+Shift+N)
     QAction *zoomInAction_ = nullptr;
     QAction *zoomOutAction_ = nullptr;

@@ -60,8 +60,7 @@ instead. Their labels return when the font and screen width allow them to fit.
 The main menu button (⋯) sits at the far end of the toolbar, which is always shown.
 Fill Forms sits between Measure and Comment on the toolbar and is enabled only
 when the active document has form fields. The main menu does not repeat commands
-that have a toolbar button. Its Text & Forms section holds Select All and
-Highlight Form Fields.
+that have a toolbar button. Select All appears between the panel controls and Settings.
 
 The Recent screen provides:
 
@@ -197,10 +196,11 @@ OCR requires an installed Tesseract language model:
 
 ## Forms
 
-Mervin fills existing AcroForm fields and can automatically enter form mode when a
-document contains them. Supported fields include text boxes, check boxes, radio
-buttons, combo boxes, and list boxes. Field highlighting can be enabled to make
-fillable and required fields easier to find.
+Mervin fills existing AcroForm fields, including text boxes, check boxes, radio
+buttons, combo boxes, and list boxes. Settings > Forms controls whether Mervin
+automatically enters Fill Forms mode on open and whether it highlights fillable
+fields in that mode. Both options are on by default. Changing the highlighting
+preference updates every tab in every open window.
 
 Filled values render immediately and are included when saving or printing. Read-only
 and signature fields are displayed but not edited. Creating form fields, XFA forms,

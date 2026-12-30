@@ -15,7 +15,7 @@ struct GlyphEntry {
     const char *name;
 };
 
-inline constexpr std::array<GlyphEntry, 53> kGlyphs{{
+inline constexpr std::array<GlyphEntry, 52> kGlyphs{{
     // Toolbar
     {Glyph::Recent, "Recent"},
     {Glyph::Open, "Open"},
@@ -47,7 +47,6 @@ inline constexpr std::array<GlyphEntry, 53> kGlyphs{{
     {Glyph::Thumbnails, "Thumbnails"},
     {Glyph::Comments, "Comments"},
     {Glyph::SelectAll, "SelectAll"},
-    {Glyph::HighlightFields, "HighlightFields"},
     {Glyph::UiTheme, "UiTheme"},
     {Glyph::Sun, "Sun"},
     {Glyph::DocumentTheme, "DocumentTheme"},
@@ -76,6 +75,6 @@ inline constexpr std::array<GlyphEntry, 53> kGlyphs{{
     {Glyph::Restore, "Restore"},
 }};
 
-inline constexpr const std::array<GlyphEntry, 53> &allGlyphs() { return kGlyphs; }
+inline constexpr const std::array<GlyphEntry, 52> &allGlyphs() { return kGlyphs; }
 
 } // namespace mervin::icons
