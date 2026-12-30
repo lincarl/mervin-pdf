@@ -2032,8 +2032,10 @@ marked form if both sizes fit the same pixels or the driver confirms neither.
 If Windows and PostScript report different orientations for custom paper,
 Qt uses the orientation that matches the physical sheet when only one fits.
 For this check and for queue settings, Qt compares the original PostScript
-dimensions with the sheet in device pixels. Each axis allows for half a
-point of rounding in the reported size and half a pixel on the device.
+dimensions with the sheet in device pixels. The driver can round or truncate
+each measurement independently. In either unit, a reported value of `n`
+can represent any length from `n - 0.5` up to but excluding `n + 1`.
+On each axis, the two ranges must overlap after conversion to the same unit.
 When opening or switching printers, Qt skips the queue lookup for
 a usable, unambiguous default. If the driver supplies a paper ID without
 marking any paper settings as valid, Qt checks the listed form against

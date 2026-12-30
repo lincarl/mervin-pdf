@@ -19,13 +19,14 @@ Keep fixed stock when the driver rounds a dimension by a tenth of a millimeter.
 Compare Windows forms in the driver's original tenths of a millimeter.
 Trust unmarked dimensions only when the device pixels distinguish them from the form.
 Require a listed form and matching device pixels for an unmarked default ID.
-Accept truncated pixels only when no form matches by rounding and no competing dimensions fit.
+For unmarked IDs, accept truncated pixels only if no form matches by rounding and no competing dimensions fit.
 Prefer a marked queue form on the same sheet when several forms match those pixels.
 Check unlisted defaults against the printer's custom paper limits.
 Ask the driver to combine queue paper with user preferences when opening and switching printers.
 Check the physical sheet and orientation before using combined or queue settings.
 Keep a working user form unless the driver can combine the queue form with user preferences.
-Check the physical sheet against the original whole PostScript points when resolving orientation.
+For PostScript custom paper, allow independent rounding or truncation of points and pixels
+when checking the queue's paper and resolving orientation.
 Keep unmarked IDs as a last resort for an active print job.
 Keep exact millimeter sizes distinct even when they round to the same points.
 Round valid custom paper limits like page sizes, without altering copy support.
@@ -709,9 +710,9 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +    bool matchesPostScript(QSize points) const
 +    {
 +        const auto matchesAxis = [](int length, int resolution, int actual) {
-+            // PostScript and the device can round the same length independently to points and pixels.
-+            return 2 * qAbs(qint64(length) * resolution - qint64(actual) * 72)
-+                    <= qint64(resolution) + 72;
++            // In either unit, rounding or truncation can report n for any length in [n - 0.5, n + 1).
++            return (2 * qint64(length) - 1) * resolution < (2 * qint64(actual) + 2) * 72
++                    && (2 * qint64(actual) - 1) * 72 < (2 * qint64(length) + 2) * resolution;
 +        };
 +        return !dpi.isEmpty() && !pixels.isEmpty()
 +                && matchesAxis(points.width(), dpi.width(), pixels.width())

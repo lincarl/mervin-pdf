@@ -108,10 +108,10 @@ Otherwise the print dialog resolves the paper.
 When opening or switching printers, Qt verifies the queue's paper
 by checking the accepted form and the physical sheet in the orientation
 the driver returns. It allows for rounding in both device pixels and
-registered paper sizes. For PostScript custom paper, Qt checks the driver's
-original whole points against the sheet, allowing for rounding to both
-points and pixels. It uses the same check when Windows and PostScript
-disagree on orientation.
+registered paper sizes. For PostScript custom paper, Qt checks whether the
+driver could have rounded or truncated the same dimensions independently
+to whole points and device pixels. It uses the same check when Windows
+and PostScript disagree on orientation.
 For layout, Qt uses the driver's dimensions when they differ from the
 standard by more than three points.
 Paper limits round to points the same way as the sheet. Qt's exact millimeter lookup
