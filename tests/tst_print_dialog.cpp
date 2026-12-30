@@ -424,6 +424,7 @@ private slots:
     void windowsDefaultPaperInitializesDriver();
     void printerChangesSelectDefaultPaper();
     void printerPaperAliasesReuseEntries();
+    void paperAliasesPreserveFirstAndDefaultForms();
     void nativePaperCapabilities_data();
     void nativePaperCapabilities();
     void nativePaperSwitchAndPdfFallback();
@@ -1150,6 +1151,41 @@ void TstPrintDialog::printerPaperAliasesReuseEntries()
         QCOMPARE(paper->currentData().value<QPageSize>(), defaults.at(i));
         QCOMPARE(paper->currentText(), defaults.at(i).name());
     }
+}
+
+void TstPrintDialog::paperAliasesPreserveFirstAndDefaultForms()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    const QPageSize preferred(QSizeF(210, 297), QPageSize::Millimeter,
+                              QStringLiteral("A4 borderless"), QPageSize::ExactMatch);
+    const QPageSize plain(QPageSize::A6);
+    const QPageSize rotated(QSizeF(105, 148), QPageSize::Millimeter,
+                            QStringLiteral("A6 rotated"), QPageSize::ExactMatch);
+    QVERIFY(printer.setPageSize(preferred));
+    const PrintDialog::PaperCapabilities forms{
+        {QPageSize(QPageSize::A4), preferred, plain, rotated}, false, {}, {}};
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                          "coloured", nullptr, [forms](const QString &) { return forms; },
+                          listOf({"Home"}, "Home"), onAnyPrinter);
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    QVERIFY(paper && toFile);
+    toFile->setChecked(false);
+    QCOMPARE(paper->count(), 2);
+    QCOMPARE(paper->currentData().value<QPageSize>(), preferred);
+    const auto saved = dialog.preferences();
+    {
+        const QSignalBlocker blocked(paper);
+        paper->setCurrentIndex(1 - paper->currentIndex());
+        QCOMPARE(paper->currentData().value<QPageSize>(), plain);
+    }
+    dialog.restorePreferences(saved);
+    QCOMPARE(paper->currentData().value<QPageSize>(), preferred);
+    QCOMPARE(printer.pageLayout().pageSize(), preferred);
 }
 
 // Models the same supported/default/custom-bound fields exposed by QPrinterInfo.

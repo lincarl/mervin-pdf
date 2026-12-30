@@ -1605,10 +1605,20 @@ void PrintDialog::finishRestore(const mervin::printing::Preferences &saved, bool
     QPageSize paper(saved.paperPoints, QPageSize::Point, QString(), QPageSize::ExactMatch);
     if (!printToFile_->isChecked()) {
         const PaperCapabilities &capabilities = selectedPaperCapabilities();
-        for (const QPageSize &reported : capabilities.supported) {
-            if (reported.key() == saved.paperKey && reported.isEquivalentTo(paper)) {
-                paper = reported;
-                break;
+        // Saved preferences identify a size, not the driver's variant of that size.
+        // Prefer the active form when it is one of several matches.
+        const auto matches = [&](const QPageSize &size) {
+            return size.key() == saved.paperKey && size.isEquivalentTo(paper);
+        };
+        const auto first = std::ranges::find_if(capabilities.supported, matches);
+        if (first != capabilities.supported.cend()) {
+            paper = *first;
+            if (std::find_if(first + 1, capabilities.supported.cend(), matches)
+                != capabilities.supported.cend()) {
+                const QPageSize preferred = onPrinter(*printer_, printerCombo_->currentData().toString())
+                    ? printer_->pageLayout().pageSize() : selectedPrinterDefaultPageSize();
+                if (matches(preferred))
+                    paper = preferred;
             }
         }
         paper = capabilities.acceptedPaper(paper);
@@ -1803,13 +1813,15 @@ QPageSize PrintDialog::selectedPrinterDefaultPageSize()
 }
 
 // Reuse equivalent paper keys while retaining the selected driver's exact definition.
-void PrintDialog::selectPaperSize(const QPageSize &size)
+void PrintDialog::selectPaperSize(const QPageSize &size, bool keepExisting)
 {
     if (!size.isValid())
         return;
     for (int index = 0; index < paperSizeCombo_->count(); ++index) {
         const QPageSize existing = paperSizeCombo_->itemData(index).value<QPageSize>();
         if (existing.key() == size.key() && existing.isEquivalentTo(size)) {
+            if (keepExisting)
+                return;
             paperSizeCombo_->setItemData(index, QVariant::fromValue(size));
             paperSizeCombo_->setItemText(index, size.name());
             paperSizeCombo_->setCurrentIndex(index);
@@ -1859,13 +1871,14 @@ void PrintDialog::refreshPaperSizes(const QPageSize &preferred)
         for (QPageSize::PageSizeId id : kCommonSizes)
             paperSizeCombo_->addItem(QPageSize(id).name(), QVariant::fromValue(QPageSize(id)));
     } else {
+        // Keep the first form for each key and size unless the selected form overrides it.
         for (const QPageSize &paper : capabilities.supported)
-            selectPaperSize(paper);
+            selectPaperSize(paper, true);
         if (capabilities.custom) {
             for (QPageSize::PageSizeId id : kCommonSizes) {
                 const QPageSize paper = capabilities.acceptedPaper(QPageSize(id));
                 if (paper.isValid())
-                    selectPaperSize(paper);
+                    selectPaperSize(paper, true);
             }
         }
     }

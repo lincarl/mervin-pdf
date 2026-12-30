@@ -189,7 +189,7 @@ private:
     QPageSize selectedPrinterDefaultPageSize();
     const PaperCapabilities &selectedPaperCapabilities();
     void refreshPaperSizes(const QPageSize &preferred);
-    void selectPaperSize(const QPageSize &size);
+    void selectPaperSize(const QPageSize &size, bool keepExisting = false);
     void updatePageLayoutControls();
     void schedulePreview();
     void queuePreview(bool leading);

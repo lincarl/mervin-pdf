@@ -1994,7 +1994,10 @@ Setting the same paper, orientation, copies or colour again can make the Windows
 driver repeat its setup. When opening Print or updating the preview, Mervin checks
 the current printer's settings and only writes changes. It still checks that the
 selected paper is supported. Paper names, keys and Windows paper IDs matter even
-when the dimensions match. On Windows, Qt reads the printable margins when it sets
+when the dimensions match. For forms sharing a key and size, the list keeps the
+first reported form unless a specific form is selected. Saved choices identify
+the size and key, so restoring them prefers a matching form already in use.
+On Windows, Qt reads the printable margins when it sets
 the paper, using the current orientation. Mervin sets the initial paper even
 when it matches if all four minimum margins are zero, which can mean Qt skipped
 the lookup. It also does this for printers that default to multiple copies, so
