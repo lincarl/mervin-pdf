@@ -121,6 +121,11 @@ explicit dimension conflicts with the form.
 An unresolved size cannot serve as a default. If the readings agree and fit
 the limits, a job already accepted by Windows keeps its PostScript layout
 and driver settings.
+For an unresolved size on the same printer, the Windows print dialog can
+return the previous `QPageSize` in its `_mervin_reprintPaper` property for
+future jobs. Qt checks the registered form or custom dimensions against
+both readings, the metric limits and the paper settings Windows marked
+as valid. This uses the measurements already taken for the current job.
 Use the headers and libraries from the same patched Qt build.
 The patch adds `QPageSize::MervinCustom`, an opt-in matching policy that
 keeps custom millimeter dimensions even when they match a standard size.

@@ -157,7 +157,8 @@ public:
         QString windowsPrinter;
 
         void rememberDestination(mervin::printing::Preferences &saved, const QString &printer,
-                                 bool pdf, const QPageLayout &layout) const;
+                                 bool pdf, const QPageLayout &layout,
+                                 const QPageSize &reprintPaper) const;
     };
 
     // The caller should open the native print dialog instead of using this selection.

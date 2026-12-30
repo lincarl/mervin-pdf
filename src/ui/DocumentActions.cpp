@@ -42,6 +42,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPageLayout>
+#include <QPageSize>
 #include <QPainter>
 #include <QPointer>
 #include <QPrintDialog>
@@ -58,6 +59,7 @@
 
 #include <QTimer>
 #include <QToolButton>
+#include <QVariant>
 #include <QWidgetAction>
 
 #include <algorithm>
@@ -2598,6 +2600,8 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         native->setOption(QAbstractPrintDialog::PrintPageRange, true);
         native->setOption(QAbstractPrintDialog::PrintCurrentPage, true);
         const bool accepted = native->exec() == QDialog::Accepted;
+        const QPageSize reprintPaper = accepted && native
+            ? native->property("_mervin_reprintPaper").value<QPageSize>() : QPageSize();
         delete native.data();
         if (!accepted || !owner || !page || !page->isUsable())
             return;
@@ -2639,7 +2643,8 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
                 pages.append(p);
             break;
         }
-        system->rememberDestination(preferences, printer->printerName(), output.pdf, layout);
+        system->rememberDestination(preferences, printer->printerName(), output.pdf, layout,
+                                    reprintPaper);
         preferences.copies = printer->copyCount();
         using mervin::printing::DuplexMode;
         switch (printer->duplex()) {

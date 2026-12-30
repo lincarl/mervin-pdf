@@ -2055,6 +2055,16 @@ If the size remains uncertain or falls between tenths, Qt skips that default.
 For a job already accepted by the Windows print dialog, Qt keeps the PostScript
 points, resolved orientation and driver settings when the readings agree
 and fit the limits.
+In that case, Qt can suggest the paper sent to the dialog for a future job
+on the same printer. It uses the tenths of a millimeter sent for custom paper
+or the registered dimensions of a listed form. The form must still match
+the original page size and name, and its Windows ID must be unique.
+Converting the form's rounded points back to millimeters could turn a
+50 × 150 mm label into a 50.1 × 149.9 mm label.
+Qt sets `_mervin_reprintPaper` on the dialog only if both dimensions fit
+the points, pixels and metric limits and no explicit paper setting conflicts.
+For example, the same 425 points can describe a 150.2 mm label, but
+1,772 pixels at 300 dpi rule it out.
 For recovered custom sizes, the Windows print engine requests
 `QPageSize::MervinCustom` even when the dimensions match a standard size.
 For instance, Qt defines Postcard as 284 × 419 points, while rounding
@@ -2431,13 +2441,15 @@ is unavailable on that printer.
 Windows can accept a PostScript sheet whose reported width or height falls
 one point below the printer's rounded minimum. The current job keeps the
 settings Windows accepted.
-If Windows prints to the same printer and the reported size cannot be reused,
-Mervin saves the paper it passed to Windows only if rounding or truncating
-each dimension to whole points can explain both reported values. This also
-applies when Print to file was checked in Mervin.
-For a different size, a listed form, another printer or PDF output, Mervin
-saves the accepted paper. If that paper is unavailable next time, the usual
-paper fallback applies.
+For another job on the same printer, Mervin can keep the paper it passed to
+Windows if the accepted size cannot be reused. Qt must confirm that both
+original dimensions fit the printer's limits and agree with the reported
+points and physical pixels. Mervin checks the form name and Windows paper
+ID before keeping that paper. This also applies to native `.prn` output and
+when Print to file was checked in Mervin before opening the Windows dialog.
+Without that confirmation, or for a usable size, another printer or PDF
+output, Mervin saves the accepted paper. If that paper is unavailable next
+time, the usual paper fallback applies.
 If the native dialog returns an invalid layout, Mervin reports that it
 could not start the job and keeps the previous saved choices.
 The native dialog supports All, Current page and numeric ranges. A saved custom

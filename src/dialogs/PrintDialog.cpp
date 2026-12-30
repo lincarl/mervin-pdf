@@ -88,17 +88,6 @@ bool samePaper(const QPageSize &current, const QPageSize &paper)
     return current == paper && current.windowsId() == paper.windowsId();
 }
 
-bool matchesPostScriptPoints(const QPageSize &paper, QSize points)
-{
-    const QSizeF mm = paper.size(QPageSize::Millimeter);
-    const auto matches = [](qreal millimeters, int reported) {
-        // Windows takes tenths of a millimeter. PostScript can round or truncate each axis.
-        const qreal exact = qRound(millimeters * 10) * 72.0 / 254;
-        return reported == qRound(exact) || reported == int(exact);
-    };
-    return matches(mm.width(), points.width()) && matches(mm.height(), points.height());
-}
-
 bool pageMatches(const QPrinter &printer, const QPageSize &paper, QPageLayout::Orientation orientation)
 {
     const QPageLayout layout = printer.pageLayout();
@@ -1572,15 +1561,15 @@ mervin::printing::Settings PrintDialog::printSettings() const
 
 void PrintDialog::SystemHandoff::rememberDestination(mervin::printing::Preferences &saved,
                                                      const QString &printer, bool pdf,
-                                                     const QPageLayout &layout) const
+                                                     const QPageLayout &layout,
+                                                     const QPageSize &reprintPaper) const
 {
     QPageSize selected = layout.pageSize();
     if (!pdf && !windowsPrinter.isEmpty() && printer == windowsPrinter
+        && reprintPaper.isValid() && samePaper(reprintPaper, paper)
         && capabilities.custom && capabilities.minimum.isValid()) {
-        const QSize points = selected.sizePoints();
-        const QSize gap = capabilities.minimum.sizePoints() - points;
-        if (qMax(gap.width(), gap.height()) == 1 && matchesPostScriptPoints(paper, points)
-            && !capabilities.acceptedPaper(selected).isValid())
+        const QSize gap = capabilities.minimum.sizePoints() - selected.sizePoints();
+        if (qMax(gap.width(), gap.height()) == 1 && !capabilities.acceptedPaper(selected).isValid())
             selected = paper;
     }
     saved.setDestination(printer, pdf, selected);
