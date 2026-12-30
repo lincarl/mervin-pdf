@@ -427,11 +427,6 @@ Warning after a native print failure. Submitted pages cannot be retracted.</extr
         <translation>評註：醒目標示文字並新增便利貼評註</translation>
     </message>
     <message>
-        <source>Highlight Form Fields</source>
-        <extracomment>Menu toggle: tint the fillable form fields of the document.</extracomment>
-        <translation>醒目標示表單欄位</translation>
-    </message>
-    <message>
         <source>Zoom In</source>
         <translation>放大</translation>
     </message>
@@ -503,11 +498,6 @@ Warning after a native print failure. Submitted pages cannot be retracted.</extr
     <message>
         <source>Rotate, delete, extract, split or merge pages; document security</source>
         <translation>旋轉、刪除、擷取、分割或合併頁面，以及文件安全性</translation>
-    </message>
-    <message>
-        <source>Text &amp; Forms</source>
-        <extracomment>Section heading in the main menu (nouns). Its items select all of the document&apos;s text and highlight form fields. The ampersand means &quot;and&quot;, not a keyboard mnemonic.</extracomment>
-        <translation>文字與表單</translation>
     </message>
     <message>
         <source>Mervin cannot read this file&apos;s measurements. Measuring is off so that they stay unchanged.</source>

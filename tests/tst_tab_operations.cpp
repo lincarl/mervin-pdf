@@ -1326,11 +1326,6 @@ private slots:
         QTRY_COMPARE(job::testing::held(), 1);
         QTRY_VERIFY(bar.bar->isVisible());
 
-        QAction *highlightFields = nullptr;
-        for (QAction *a : window->findChildren<QAction *>())
-            if (a->text() == QStringLiteral("Highlight Form Fields"))
-                highlightFields = a;
-        QVERIFY(highlightFields);
         auto *tabs = window->findChild<QTabWidget *>();
         QVERIFY(tabs);
         const int refusals = Document::testing::refusals();
@@ -1367,7 +1362,17 @@ private slots:
         answers("the dark theme", [&] { manager.setColorScheme(QStringLiteral("dark")); });
         answers("the light theme", [&] { manager.setColorScheme(QStringLiteral("light")); });
         answers("the comfort page theme", [&] { manager.setDocumentTheme(QStringLiteral("comfort")); });
-        answers("the form highlight setting", [&] { highlightFields->toggle(); });
+        answers("the form highlight setting", [&] {
+            Settings next = Settings::load();
+            QCOMPARE(busy->viewer()->highlightFormFields(), next.highlightFormFields);
+            next.highlightFormFields = !next.highlightFormFields;
+            bool applied = false;
+            QString error;
+            QVERIFY(QMetaObject::invokeMethod(window, "applySettings", Q_RETURN_ARG(bool, applied),
+                                              Q_ARG(mervin::Settings, next), Q_ARG(QString *, &error)));
+            QVERIFY2(applied, qPrintable(error));
+            QCOMPARE(busy->viewer()->highlightFormFields(), next.highlightFormFields);
+        });
         QVERIFY(busy->isBusy());
 
         held.release();
@@ -1375,7 +1380,6 @@ private slots:
         job::testing::release();
         QTRY_VERIFY_WITH_TIMEOUT(busy->isUsable(), 10000);
         QTRY_VERIFY(answers_.isEmpty());
-        highlightFields->toggle();
     }
 
     // Split stopped while it waits to commit its second file keeps only the first.

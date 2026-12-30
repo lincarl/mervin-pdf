@@ -426,11 +426,6 @@ Tooltip of the toolbar&apos;s print button (verb).</extracomment>
         <translation>Commentar: marcar text ed agiuntar notizias</translation>
     </message>
     <message>
-        <source>Highlight Form Fields</source>
-        <extracomment>Menu toggle: tint the fillable form fields of the document.</extracomment>
-        <translation>Marcar champs da formular</translation>
-    </message>
-    <message>
         <source>Zoom In</source>
         <translation>Engrondir</translation>
     </message>
@@ -502,11 +497,6 @@ Tooltip of the toolbar&apos;s print button (verb).</extracomment>
     <message>
         <source>Rotate, delete, extract, split or merge pages; document security</source>
         <translation>Rotar, stizzar, extrair, separar u unir paginas; segirezza dal document</translation>
-    </message>
-    <message>
-        <source>Text &amp; Forms</source>
-        <extracomment>Section heading in the main menu (nouns). Its items select all of the document&apos;s text and highlight form fields. The ampersand means &quot;and&quot;, not a keyboard mnemonic.</extracomment>
-        <translation>Text &amp; formulars</translation>
     </message>
     <message>
         <source>Mervin cannot read this file&apos;s measurements. Measuring is off so that they stay unchanged.</source>

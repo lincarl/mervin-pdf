@@ -429,11 +429,6 @@ Tooltip of the toolbar&apos;s print button (verb).</extracomment>
         <translation>Comentariu: evidențiați textul și adăugați comentarii cu note lipicioase</translation>
     </message>
     <message>
-        <source>Highlight Form Fields</source>
-        <extracomment>Menu toggle: tint the fillable form fields of the document.</extracomment>
-        <translation>Evidențiați câmpuri de formular</translation>
-    </message>
-    <message>
         <source>Zoom In</source>
         <translation>Măriți</translation>
     </message>
@@ -505,11 +500,6 @@ Tooltip of the toolbar&apos;s print button (verb).</extracomment>
     <message>
         <source>Rotate, delete, extract, split or merge pages; document security</source>
         <translation>Rotiți, ștergeți, extrageți, împărțiți sau îmbinați pagini; securitatea documentelor</translation>
-    </message>
-    <message>
-        <source>Text &amp; Forms</source>
-        <extracomment>Section heading in the main menu (nouns). Its items select all of the document&apos;s text and highlight form fields. The ampersand means &quot;and&quot;, not a keyboard mnemonic.</extracomment>
-        <translation>Text și formulare</translation>
     </message>
     <message>
         <source>Mervin cannot read this file&apos;s measurements. Measuring is off so that they stay unchanged.</source>

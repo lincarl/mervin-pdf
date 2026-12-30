@@ -970,20 +970,6 @@ void MainWindow::createActions()
     connect(commentAction_, &QAction::toggled, this, &MainWindow::toggleComment);
     addAction(commentAction_); // keep the shortcut live even outside any menu
 
-    //: Menu toggle: tint the fillable form fields of the document.
-    highlightFormFieldsAction_ = new QAction(tr("Highlight Form Fields"), this);
-    highlightFormFieldsAction_->setCheckable(true);
-    highlightFormFieldsAction_->setProperty("rightCheck", true); // see RightCheckMenu
-    highlightFormFieldsAction_->setChecked(settings_.highlightFormFields);
-    connect(highlightFormFieldsAction_, &QAction::toggled, this, [this](bool on) {
-        settings_.highlightFormFields = on;
-        settings_.save();
-        // Apply to every open viewer (the setting is window/app-wide).
-        for (int i = 0; i < tabs_->count(); ++i)
-            if (auto *t = qobject_cast<TabPage *>(tabs_->widget(i)))
-                t->viewer()->setHighlightFormFields(on);
-    });
-
     zoomInAction_ = new QAction(tr("Zoom In"), this);
     zoomInAction_->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Equal),
                                  QKeySequence(Qt::CTRL | Qt::Key_Plus)});
@@ -1400,12 +1386,7 @@ void MainWindow::createMenus()
     }
     mainMenu->addSeparator();
 
-    //: Section heading in the main menu (nouns). Its items select all of the document's
-    //: text and highlight form fields. The ampersand means "and", not a
-    //: keyboard mnemonic.
-    addSectionHeader(mainMenu, tr("Text & Forms"));
     mainMenu->addAction(selectAllAction_);
-    mainMenu->addAction(highlightFormFieldsAction_);
     mainMenu->addSeparator();
 
     // Document-theme defaults live in Settings; the toolbar toggles Traditional/Comfort. The
@@ -1647,7 +1628,6 @@ void MainWindow::applyActionIcons()
     setGlyph(singleAction_, Glyph::SinglePage);
     setGlyph(twoPageAction_, Glyph::TwoPageSpread);
     setGlyph(selectAllAction_, Glyph::SelectAll);
-    setGlyph(highlightFormFieldsAction_, Glyph::HighlightFields);
     setGlyph(alwaysOnTopAction_, Glyph::AlwaysOnTop);
     setGlyph(settingsAction_, Glyph::Settings);
     if (outlineDock_)
@@ -2443,12 +2423,6 @@ bool MainWindow::applySettings(const mervin::Settings &next, QString *saveError)
         wm_->applyMemorySettings(settings_.unloadInactiveMinutes, settings_.closeToTray);
     else
         applyMemorySettings(settings_.unloadInactiveMinutes, settings_.closeToTray);
-    // Keep the More-menu toggle in sync and push the highlight setting to every
-    // open tab (it is window/app-wide, like the menu toggle does).
-    if (highlightFormFieldsAction_) {
-        QSignalBlocker block(highlightFormFieldsAction_);
-        highlightFormFieldsAction_->setChecked(settings_.highlightFormFields);
-    }
     for (int i = 0; i < tabs_->count(); ++i)
         if (auto *tp = qobject_cast<TabPage *>(tabs_->widget(i)))
             tp->viewer()->setHighlightFormFields(settings_.highlightFormFields);
@@ -2703,10 +2677,6 @@ void MainWindow::wireCurrentViewer(ViewerWidget *v)
     });
     viewerConns_ << connect(v, &ViewerWidget::annotationsChanged, this,
                             [this] { refreshCommentsSidebar(); });
-    // Persist the last-used markup style when the user picks it in the Comment
-    // panel (mirrors highlightFormFieldsAction_ - settings_ is the authoritative
-    // in-memory copy, so a later closeEvent save won't clobber it). The default
-    // colour is no longer a panel control; it lives in Settings.
     if (TabPage *tab = currentTab()) {
         if (mervin::AnnotPanel *ap = tab->annotPanel()) {
             viewerConns_ << connect(ap, &mervin::AnnotPanel::highlightStyleChanged, this,

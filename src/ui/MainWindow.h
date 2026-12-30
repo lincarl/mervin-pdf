@@ -501,7 +501,6 @@ private:
     QAction *ocrAction_ = nullptr;
     QAction *measureAction_ = nullptr;
     QAction *formAction_ = nullptr;                  // Fill Forms (checkable, Ctrl+Shift+F)
-    QAction *highlightFormFieldsAction_ = nullptr;   // More-menu toggle (mirrors the setting)
     QAction *commentAction_ = nullptr;               // Comment tool window (checkable, Ctrl+Shift+N)
     QAction *zoomInAction_ = nullptr;
     QAction *zoomOutAction_ = nullptr;

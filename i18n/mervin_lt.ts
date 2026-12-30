@@ -429,11 +429,6 @@ Tooltip of the toolbar&apos;s print button (verb).</extracomment>
         <translation>Komentuoti: paryškinkite tekstą ir pridėkite lipniųjų lapelių komentarų</translation>
     </message>
     <message>
-        <source>Highlight Form Fields</source>
-        <extracomment>Menu toggle: tint the fillable form fields of the document.</extracomment>
-        <translation>Pažymėkite formos laukus</translation>
-    </message>
-    <message>
         <source>Zoom In</source>
         <translation>Priartinti</translation>
     </message>
@@ -505,11 +500,6 @@ Tooltip of the toolbar&apos;s print button (verb).</extracomment>
     <message>
         <source>Rotate, delete, extract, split or merge pages; document security</source>
         <translation>Pasukti, ištrinti, išskleisti, padalinti ar sujungti puslapius; dokumentų saugumas</translation>
-    </message>
-    <message>
-        <source>Text &amp; Forms</source>
-        <extracomment>Section heading in the main menu (nouns). Its items select all of the document&apos;s text and highlight form fields. The ampersand means &quot;and&quot;, not a keyboard mnemonic.</extracomment>
-        <translation>Tekstas ir formos</translation>
     </message>
     <message>
         <source>Mervin cannot read this file&apos;s measurements. Measuring is off so that they stay unchanged.</source>
