@@ -179,6 +179,10 @@ QPageSize PrintDialog::PaperCapabilities::acceptedPaper(const QPageSize &paper) 
     if (!paper.isValid())
         return {};
     for (const QPageSize &reported : supported) {
+        if (samePaper(reported, paper))
+            return reported;
+    }
+    for (const QPageSize &reported : supported) {
         if (reported.key() == paper.key() && reported.isEquivalentTo(paper))
             return reported;
     }
@@ -837,8 +841,14 @@ void PrintDialog::updatePrinters(const mervin::printing::PrinterList &list)
 
 void PrintDialog::setDefaultPaper(QPrinter &printer, const QPageSize &paper)
 {
-    if (paper.isValid() && !samePaper(printer.pageLayout().pageSize(), paper))
-        printer.setPageSize(paper);
+    const QPageLayout layout = printer.pageLayout();
+    // Qt can leave zero margin limits for Windows forms it cannot map. It also
+    // enables collation after creating the device context, pending the first reset.
+    const bool initialize = printer.paintEngine()->type() == QPaintEngine::Windows
+        && (layout.minimumMargins().isNull() || printer.copyCount() > 1);
+    const QPageSize size = paper.isValid() ? paper : layout.pageSize();
+    if (size.isValid() && (initialize || !samePaper(layout.pageSize(), size)))
+        printer.setPageSize(size);
 }
 
 // The choices a dialog opens with that come from its QPrinter.

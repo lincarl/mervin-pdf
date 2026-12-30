@@ -1995,8 +1995,12 @@ driver repeat its setup. When opening Print or updating the preview, Mervin chec
 the current printer's settings and only writes changes. It still checks that the
 selected paper is supported. Paper names, keys and Windows paper IDs matter even
 when the dimensions match. On Windows, Qt reads the printable margins when it sets
-the paper, using the current orientation. After a change of orientation or printer,
-Mervin sets the paper once in the chosen orientation to refresh those limits.
+the paper, using the current orientation. Mervin sets the initial paper even
+when it matches if all four minimum margins are zero, which can mean Qt skipped
+the lookup. It also does this for printers that default to multiple copies, so
+the driver receives Qt's collation setting.
+After a change of orientation or printer, Mervin sets the paper in the chosen
+orientation to refresh those limits.
 
 Switching the QPrinter to a printer asks the print server for that printer's device,
 and its details when the dialog has none, which for a printer discovered on the network

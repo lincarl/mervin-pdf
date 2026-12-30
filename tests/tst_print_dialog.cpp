@@ -56,6 +56,7 @@ public:
     explicit RecordingPrintEngine(QPrintEngine *base) : base_(base) {}
     QList<PrintEnginePropertyKey> layoutWrites;
     int jobWrites = 0;
+    bool hasHardwareMargins = false;
 
     void setProperty(PrintEnginePropertyKey key, const QVariant &value) override
     {
@@ -70,6 +71,11 @@ public:
     }
     QVariant property(PrintEnginePropertyKey key) const override
     {
+        if (key == PPK_QPageLayout && hasHardwareMargins) {
+            auto layout = base_->property(key).value<QPageLayout>();
+            layout.setMinimumMargins(QMarginsF(1, 1, 1, 1));
+            return QVariant::fromValue(layout);
+        }
         return key == PPK_Duplex ? duplex_ : base_->property(key);
     }
     bool newPage() override { return base_->newPage(); }
@@ -414,6 +420,8 @@ private slots:
     void preferencesHandleChangedPageCounts();
     void previewOnlyWritesChangedPrinterSettings_data();
     void previewOnlyWritesChangedPrinterSettings();
+    void windowsDefaultPaperInitializesDriver_data();
+    void windowsDefaultPaperInitializesDriver();
     void printerChangesSelectDefaultPaper();
     void printerPaperAliasesReuseEntries();
     void nativePaperCapabilities_data();
@@ -978,6 +986,7 @@ void TstPrintDialog::previewOnlyWritesChangedPrinterSettings()
     configurePrinter(geometry);
     QVERIFY(geometry.setPageOrientation(QPageLayout::Portrait));
     RecordingPrintEngine properties(geometry.printEngine());
+    properties.hasHardwareMargins = windows;
     WindowsPaintEngine windowsEngine;
     EnginePrinter printer(&properties, windows ? &windowsEngine : geometry.paintEngine());
     PrintDialog::setDefaultPaper(printer, QPageSize(QPageSize::A4));
@@ -1016,6 +1025,29 @@ void TstPrintDialog::previewOnlyWritesChangedPrinterSettings()
         expected.append(QPrintEngine::PPK_QPageSize);
     QCOMPARE(properties.layoutWrites, expected);
     QCOMPARE(properties.jobWrites, 2);
+}
+
+void TstPrintDialog::windowsDefaultPaperInitializesDriver_data()
+{
+    QTest::addColumn<bool>("hasMargins");
+    QTest::addColumn<int>("copies");
+    QTest::newRow("unconfirmed margins") << false << 1;
+    QTest::newRow("driver collation") << true << 2;
+}
+
+void TstPrintDialog::windowsDefaultPaperInitializesDriver()
+{
+    QFETCH(bool, hasMargins);
+    QFETCH(int, copies);
+    QPrinter geometry;
+    configurePrinter(geometry);
+    geometry.setCopyCount(copies);
+    RecordingPrintEngine properties(geometry.printEngine());
+    properties.hasHardwareMargins = hasMargins;
+    WindowsPaintEngine windowsEngine;
+    EnginePrinter printer(&properties, &windowsEngine);
+    PrintDialog::setDefaultPaper(printer, QPageSize(QPageSize::A4));
+    QCOMPARE(properties.layoutWrites, QList{QPrintEngine::PPK_QPageSize});
 }
 
 void TstPrintDialog::printerChangesSelectDefaultPaper()
@@ -1133,6 +1165,9 @@ void TstPrintDialog::nativePaperCapabilities_data()
     QTest::newRow("A4") << fixed << a4 << a4;
     QTest::newRow("Letter keeps driver definition")
         << fixed << QPageSize(QPageSize::Letter) << letter;
+    QTest::newRow("exact driver form wins over same-key alias")
+        << PrintDialog::PaperCapabilities{{QPageSize(QPageSize::Letter), letter}, false, {}, {}}
+        << letter << letter;
     QTest::newRow("unsupported A3") << fixed << QPageSize(QPageSize::A3) << QPageSize();
     const auto custom = [](double width, double height) {
         return QPageSize(QSizeF(width, height), QPageSize::Point,
