@@ -29,6 +29,7 @@ Keep a working user form unless the driver can combine the queue form with user 
 For PostScript custom paper, allow independent rounding or truncation of points and pixels
 when checking the queue's paper and resolving orientation.
 Recover a one-point shortfall near a custom paper minimum from unambiguous in-range measurements.
+Use marked Windows dimensions to distinguish sizes that fit the same points and pixels.
 Keep the accepted PostScript job when the sheet fits but its metric size is uncertain.
 Keep the accepted custom size in millimeters when applying a full layout.
 Allow callers to keep a custom metric size even when it exactly matches a standard form.
@@ -661,7 +662,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
              }
 
          }
-@@ -178,33 +185,510 @@
+@@ -178,33 +185,520 @@
 
      m_havePageSizes = true;
      QWindowsPrinterInfo *info = windowsDeviceLookup()->data();
@@ -866,10 +867,12 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +    }
 +
 +    bool unique() const { return low == high && low <= std::numeric_limits<short>::max(); }
++    bool contains(int tenths) const { return low <= tenths && tenths <= high; }
 +};
 +
 +static QPageSize windowsPaperNearMinimum(const QWindowsPaper &paper, HDC dc,
-+                                         const QWindowsPaperLimits &limits, bool acceptedJob)
++                                         const QWindowsPaperLimits &limits, QSize markedTenths,
++                                         bool acceptedJob)
 +{
 +    const QSize points = paper.postScriptPoints;
 +    const QSize gap = limits.minimum - points;
@@ -891,11 +894,18 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +    if (!width.overlaps(minimum.width(), maximum.width())
 +        || !height.overlaps(minimum.height(), maximum.height()))
 +        return {};
-+    if (!width.unique() || !height.unique())
++    QSize tenths;
++    if (width.unique() && height.unique()) {
++        tenths = QSize(int(width.low), int(height.low));
++    } else if (width.contains(markedTenths.width()) && height.contains(markedTenths.height())
++               && markedTenths.expandedTo(minimum) == markedTenths
++               && markedTenths.boundedTo(maximum) == markedTenths) {
++        tenths = markedTenths;
++    } else {
 +        return acceptedJob ? paper.page : QPageSize();
++    }
 +
 +    // A standard size with these millimeters can use different whole points and a stock ID.
-+    const QSize tenths(int(width.low), int(height.low));
 +    const QPageSize page(QSizeF(tenths) / 10, QPageSize::Millimeter, {}, QPageSize::MervinCustom);
 +    return limits.contains(page.sizePoints()) ? page : QPageSize();
 +}
@@ -1042,7 +1052,8 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +        const auto limits = customLimits();
 +        if (paper.custom && limits.supported && !limits.minimum.isEmpty()
 +            && paper.postScriptPoints.expandedTo(limits.minimum) != paper.postScriptPoints) {
-+            paper.page = windowsPaperNearMinimum(paper, dc, limits, !defaultPrinter);
++            paper.page = windowsPaperNearMinimum(paper, dc, limits, markedSize ? size : QSize(),
++                                                 !defaultPrinter);
 +        } else if (defaultPrinter && !limits.contains(paper.page.sizePoints())) {
 +            paper.page = QPageSize();
 +        }
@@ -1194,7 +1205,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
  }
 
  QMarginsF QWindowsPrintDevice::printableMargins(const QPageSize &pageSize,
-@@ -223,36 +707,18 @@
+@@ -223,36 +717,18 @@
          bool separateDevMode = false;
          if (!devMode) {
              // GetPrinter() didn't include the DEVMODE. Get it a different way.
@@ -1235,7 +1246,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          if (separateDevMode)
              free(devMode);
          DeleteDC(pDC);
-@@ -282,7 +748,7 @@
+@@ -282,7 +758,7 @@
  {
      int resolution = 72;  // TODO Set a sensible default?
 
@@ -1244,7 +1255,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default resolution
          if (pDevMode->dmFields & DM_YRESOLUTION) {
              if (pDevMode->dmPrintQuality > 0)
-@@ -331,7 +797,7 @@
+@@ -331,7 +807,7 @@
  {
      QPrint::InputSlot inputSlot = QPlatformPrintDevice::defaultInputSlot();
 
@@ -1253,7 +1264,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default input slot
          if (pDevMode->dmFields & DM_DEFAULTSOURCE) {
              QPrint::InputSlot tempSlot =
-@@ -379,7 +845,7 @@
+@@ -379,7 +855,7 @@
  {
      QPrint::DuplexMode duplexMode = QPrint::DuplexNone;
 
@@ -1262,7 +1273,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default duplex mode
          if (pDevMode->dmFields & DM_DUPLEX) {
              if (pDevMode->dmDuplex == DMDUP_VERTICAL)
-@@ -414,7 +880,7 @@
+@@ -414,7 +890,7 @@
 
      QPrint::ColorMode colorMode = QPrint::GrayScale;
 
@@ -1271,7 +1282,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default color mode
          if (pDevMode->dmFields & DM_COLOR && pDevMode->dmColor == DMCOLOR_COLOR)
              colorMode = QPrint::Color;
-@@ -506,16 +972,15 @@
+@@ -506,16 +982,15 @@
      // Min/Max custom size is in tenths of a millimeter
      const qreal multiplier = qt_pointMultiplier(QPageLayout::Millimeter);
      auto printerId = wcharId();

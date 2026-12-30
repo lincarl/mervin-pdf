@@ -150,8 +150,19 @@ public:
     // first search after opening can restore them again (see updatePrinters()).
     void restorePreferences(const mervin::printing::Preferences &preferences);
 
+    struct SystemHandoff
+    {
+        QPageSize paper;
+        PaperCapabilities capabilities;
+        bool windows = false;
+
+        void rememberDestination(mervin::printing::Preferences &saved, const QString &printer,
+                                 bool pdf, const QPageLayout &layout) const;
+    };
+
     // The caller should open the native print dialog instead of using this selection.
-    bool useSystemDialog() const { return useSystemDialog_; }
+    bool useSystemDialog() const { return systemHandoff_.has_value(); }
+    std::optional<SystemHandoff> systemHandoff() const { return systemHandoff_; }
 
 private:
     void showEvent(QShowEvent *event) override;
@@ -246,7 +257,7 @@ private:
     QPageLayout::Orientation initialOrientation_;
     QMarginsF preferredMargins_;
     QList<int> pages_;
-    bool useSystemDialog_ = false;
+    std::optional<SystemHandoff> systemHandoff_;
     bool printerSelectionChanged_ = false;
     bool refreshPaperMargins_ = false;
     bool previewPending_ = false;

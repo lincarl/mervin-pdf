@@ -497,6 +497,8 @@ private slots:
     void systemHandoffFromSavedPdfUsesPrinterDefault();
     void systemHandoffRestoresPreferences_data();
     void systemHandoffRestoresPreferences();
+    void systemPaperRememberedForReprint_data();
+    void systemPaperRememberedForReprint();
     void systemHandoffRestoresRejectedLayout_data();
     void systemHandoffRestoresRejectedLayout();
     void restoredDuplexReachesPrinter();
@@ -2171,6 +2173,77 @@ void TstPrintDialog::systemHandoffRestoresPreferences()
     QCOMPARE(printer.printRange(), static_cast<QPrinter::PrintRange>(expectedRange));
     QCOMPARE(printer.fromPage(), range ? 2 : 1);
     QCOMPARE(printer.toPage(), 3);
+}
+
+void TstPrintDialog::systemPaperRememberedForReprint_data()
+{
+    QTest::addColumn<QString>("destination");
+    QTest::addColumn<bool>("pdf");
+    QTest::addColumn<QPageSize>("accepted");
+    QTest::addColumn<bool>("listed");
+    QTest::addColumn<bool>("keepHandoff");
+    const QString labels = QStringLiteral("Labels");
+    const QPageSize shortLabel(QSize(141, 425), QString(), QPageSize::ExactMatch);
+    QTest::newRow("one point below minimum") << labels << false << shortLabel << false << true;
+    QTest::newRow("listed below custom minimum") << labels << false << shortLabel << true << false;
+    QTest::newRow("at minimum")
+        << labels << false << QPageSize(QSize(142, 510), QString(), QPageSize::ExactMatch)
+        << false << false;
+    QTest::newRow("different printer")
+        << QStringLiteral("Office") << false << shortLabel << false << false;
+    QTest::newRow("PDF") << labels << true << shortLabel << false << false;
+}
+
+void TstPrintDialog::systemPaperRememberedForReprint()
+{
+    QFETCH(QString, destination);
+    QFETCH(bool, pdf);
+    QFETCH(QPageSize, accepted);
+    QFETCH(bool, listed);
+    QFETCH(bool, keepHandoff);
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter geometry;
+    configurePrinter(geometry);
+    RecordingPrintEngine properties(geometry.printEngine());
+    WindowsPaintEngine windowsEngine;
+    EnginePrinter printer(&properties, &windowsEngine);
+    const QPageSize label(QSizeF(50, 150), QPageSize::Millimeter, QStringLiteral("Shipping"),
+                          QPageSize::ExactMatch);
+    const QPageSize a4(QPageSize::A4);
+    PrintDialog::PaperCapabilities stock{{a4, label}, true,
+        QPageSize(QSize(142, 142), QString(), QPageSize::ExactMatch), {}};
+    if (listed)
+        stock.supported.append(accepted);
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "labels", nullptr, [stock](const QString &) { return stock; },
+                           listOf({"Labels"}, "Labels"), onAnyPrinter);
+    printing::Preferences saved;
+    saved.setDestination(QStringLiteral("Labels"), false, label);
+    dialog.restorePreferences(saved);
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
+    QVERIFY(paper && system);
+    paper->setCurrentIndex(paper->findData(QVariant::fromValue(a4)));
+    QTRY_COMPARE(printer.pageLayout().pageSize(), a4);
+    system->click();
+    const auto handoff = dialog.systemHandoff();
+    QVERIFY(handoff);
+    QCOMPARE(printer.pageLayout().pageSize(), label);
+    saved = dialog.preferences();
+    const QPageLayout layout(accepted, QPageLayout::Landscape, {});
+    handoff->rememberDestination(saved, destination, pdf, layout);
+    const auto restored = printing::Preferences::fromJson(saved.toJson());
+    const QPageSize expected = keepHandoff ? label : accepted;
+    QCOMPARE(restored.printerName, destination);
+    QCOMPARE(restored.printToFile, pdf);
+    QCOMPARE(restored.orientation, QPageLayout::Landscape);
+    QCOMPARE(restored.paperKey, expected.key());
+    QCOMPARE(restored.paperPoints, expected.size(QPageSize::Point));
+    QCOMPARE(restored.paperMillimeters, keepHandoff ? QSizeF(50, 150) : QSizeF());
+    QCOMPARE(restored.paperName, pdf ? QString() : expected.name());
+    QCOMPARE(restored.paperWindowsId, pdf ? 0 : expected.windowsId());
 }
 
 void TstPrintDialog::systemHandoffRestoresRejectedLayout_data()

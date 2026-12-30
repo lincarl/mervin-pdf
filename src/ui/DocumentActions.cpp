@@ -2576,7 +2576,7 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     auto &pages = request->pages;
     auto &settings = request->settings;
     auto &preferences = request->preferences;
-    const bool system = dialog && dialog->useSystemDialog();
+    const auto system = dialog ? dialog->systemHandoff() : std::nullopt;
     if (dialog) {
         pages = dialog->selectedPages();
         settings = dialog->printSettings();
@@ -2639,10 +2639,7 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
                 pages.append(p);
             break;
         }
-        // The native dialog can change the destination, paper and page selection.
-        // Remember only accepted Print choices, including the settings it used.
-        preferences.setDestination(printer->printerName(), output.pdf, layout.pageSize());
-        preferences.orientation = layout.orientation();
+        system->rememberDestination(preferences, printer->printerName(), output.pdf, layout);
         preferences.copies = printer->copyCount();
         using mervin::printing::DuplexMode;
         switch (printer->duplex()) {

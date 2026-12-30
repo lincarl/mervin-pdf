@@ -1194,7 +1194,8 @@ void PrintDialog::useSystemDialogue()
     }
     printer_->setFromTo(nativeSettings_.from, nativeSettings_.to);
     printer_->setPrintRange(nativeSettings_.range);
-    useSystemDialog_ = true;
+    systemHandoff_ = SystemHandoff{paper, capabilities,
+                                   printer_->paintEngine()->type() == QPaintEngine::Windows};
     accepted = true;
     QDialog::accept();
 }
@@ -1555,6 +1556,24 @@ mervin::printing::Settings PrintDialog::printSettings() const
     settings.columns = columnsSpin_->value();
     settings.pageOrientation = static_cast<PageOrientation>(pageOrientationCombo_->currentData().toInt());
     return settings;
+}
+
+void PrintDialog::SystemHandoff::rememberDestination(mervin::printing::Preferences &saved,
+                                                     const QString &printer, bool pdf,
+                                                     const QPageLayout &layout) const
+{
+    QPageSize selected = layout.pageSize();
+    if (windows && !pdf && !saved.printToFile && !printer.isEmpty() && printer == saved.printerName
+        && capabilities.custom && capabilities.minimum.isValid()
+        && selected.id() == QPageSize::Custom && selected.definitionUnits() == QPageSize::Point) {
+        // PostScript can truncate a dimension below the minimum. The accepted job can
+        // print, but applying those whole points to a new job would fail.
+        const QSize gap = capabilities.minimum.sizePoints() - selected.sizePoints();
+        if (qMax(gap.width(), gap.height()) == 1 && !capabilities.acceptedPaper(selected).isValid())
+            selected = paper;
+    }
+    saved.setDestination(printer, pdf, selected);
+    saved.orientation = layout.orientation();
 }
 
 mervin::printing::Preferences PrintDialog::preferences() const

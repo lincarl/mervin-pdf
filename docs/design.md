@@ -2042,18 +2042,16 @@ the printer's rounded minimum. For example, a 50 mm width can appear as
 points. Qt checks whether both measurement ranges overlap the printer's
 original metric limits. It rejects a sheet that falls outside either limit
 on either axis.
-To recover a default, the readings alone must identify a single width and
-height in tenths of a millimeter. Narrowing the ranges to the printer's
-limits first could hide an equally plausible undersized sheet. Qt keeps
-the measured dimensions even when they lie slightly above the minimum.
-For example, a 75.1 mm label can produce 212 points and 1,774 pixels at
-600 dpi on a printer whose 75 mm minimum rounds to 213 points.
-At lower resolutions several sizes can fit the readings. A dimension such
-as 57.15 mm can also fall between two tenths. In either case Qt skips the
-uncertain default. For a job already accepted by the Windows print dialog,
-Qt keeps the PostScript points, resolved orientation and driver settings
-when the readings agree and fit the limits. This preserves the job without
-guessing a metric size.
+Qt keeps a uniquely measured size in tenths of a millimeter, even slightly
+above the minimum. Narrowing the ranges to the printer's limits first could
+hide an equally plausible undersized sheet.
+At 300 dpi, 50 × 150 mm and 50 × 150.1 mm labels can produce the same points
+and pixels. Qt uses the width and length Windows marks as valid to resolve
+such a tie only if both dimensions fit the readings and the metric limits.
+If the size remains uncertain or falls between tenths, Qt skips that default.
+For a job already accepted by the Windows print dialog, Qt keeps the PostScript
+points, resolved orientation and driver settings when the readings agree
+and fit the limits.
 The Windows print engine requests `QPageSize::MervinCustom` to keep the
 recovered size custom even when its dimensions match a named form.
 For instance, Qt defines Postcard as 284 × 419 points, while rounding
@@ -2427,6 +2425,12 @@ selected printer's default paper. If the printer reports no usable default,
 the native dialog can keep the current size only if that printer accepts it.
 The native dialog can also use the printer's default when a saved PDF size
 is unavailable on that printer.
+If the PostScript size falls one point below the printer's rounded minimum
+and Qt cannot recover exact metric dimensions, Mervin cannot safely reapply
+that size. The current job keeps the settings Windows accepted.
+When both dialogs use the same printer for native output, Mervin saves
+the validated paper size it passed to the Windows dialog for next time.
+This can differ from an unsaved preview choice. PDF export is unaffected.
 If the native dialog returns an invalid layout, Mervin reports that it
 could not start the job and keeps the previous saved choices.
 The native dialog supports All, Current page and numeric ranges. A saved custom
