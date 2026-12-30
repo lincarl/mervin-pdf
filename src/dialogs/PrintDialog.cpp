@@ -1665,7 +1665,7 @@ void PrintDialog::finishRestore(const mervin::printing::Preferences &saved, bool
 {
     QPageSize paper = saved.paperMillimeters.isEmpty()
         ? QPageSize(saved.paperPoints, QPageSize::Point, QString(), QPageSize::ExactMatch)
-        : QPageSize(saved.paperMillimeters, QPageSize::Millimeter, QString(), QPageSize::ExactMatch);
+        : mervin::printing::restoreCustomMetricPaper(saved.paperMillimeters);
     if (!printToFile_->isChecked()) {
         const PaperCapabilities &capabilities = selectedPaperCapabilities();
         const QString name = printerCombo_->currentData().toString();

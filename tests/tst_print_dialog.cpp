@@ -1095,24 +1095,41 @@ void TstPrintDialog::systemHandoffRestoresMarginsAfterPaperChoice()
     QCOMPARE(printer.pageLayout().margins(QPageLayout::Point), QMarginsF(42, 24, 42, 36));
 }
 
+template <typename PageSize>
+static void addCustomPostcardRow()
+{
+    if constexpr (requires { PageSize::MervinCustom; }) {
+        QTest::newRow("custom postcard")
+            << PageSize(QSizeF(100, 148), PageSize::Millimeter, QString(), PageSize::MervinCustom)
+            << QSizeF(283, 420) << QStringLiteral("Custom.100x148mm");
+    }
+}
+
 void TstPrintDialog::customPaperKeepsMetricDimensions_data()
 {
-    QTest::addColumn<QSizeF>("millimeters");
+    QTest::addColumn<QPageSize>("label");
     QTest::addColumn<QSizeF>("points");
-    QTest::newRow("label") << QSizeF(100, 150) << QSizeF(283, 425);
-    QTest::newRow("fractional near a postcard") << QSizeF(100.3, 148.6) << QSizeF(284, 421);
+    QTest::addColumn<QString>("key");
+    QTest::newRow("label")
+        << QPageSize(QSizeF(100, 150), QPageSize::Millimeter, QString(), QPageSize::ExactMatch)
+        << QSizeF(283, 425) << QStringLiteral("Custom.100x150mm");
+    QTest::newRow("fractional near a postcard")
+        << QPageSize(QSizeF(100.3, 148.6), QPageSize::Millimeter, QString(), QPageSize::ExactMatch)
+        << QSizeF(284, 421) << QStringLiteral("Custom.100.3x148.6mm");
+    addCustomPostcardRow<QPageSize>();
 }
 
 void TstPrintDialog::customPaperKeepsMetricDimensions()
 {
-    QFETCH(QSizeF, millimeters);
+    QFETCH(QPageSize, label);
     QFETCH(QSizeF, points);
+    QFETCH(QString, key);
     RenderEngine engine;
     auto document = engine.openDocument(sourcePath_);
     QVERIFY(document);
     QPrinter printer;
     configurePrinter(printer);
-    const QPageSize label(millimeters, QPageSize::Millimeter, QString(), QPageSize::ExactMatch);
+    const QSizeF millimeters = label.definitionSize();
     const QPageSize rounded(points, QPageSize::Point, QStringLiteral("Driver label"),
                             QPageSize::ExactMatch);
     const PrintDialog::PaperCapabilities stock{{QPageSize(QPageSize::A4), rounded}, true, {}, {}};
@@ -1124,12 +1141,14 @@ void TstPrintDialog::customPaperKeepsMetricDimensions()
     const auto json = QJsonDocument::fromJson(QJsonDocument(saved.toJson()).toJson()).object();
     const auto restored = printing::Preferences::fromJson(json);
     QCOMPARE(restored.paperPoints, points);
+    QCOMPARE(restored.paperMillimeters, millimeters);
     dialog.restorePreferences(restored);
     auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
     QVERIFY(paper);
     QCOMPARE(paper->currentData().value<QPageSize>().size(QPageSize::Millimeter), millimeters);
     QCOMPARE(printer.pageLayout().pageSize().size(QPageSize::Millimeter), millimeters);
-    QCOMPARE(dialog.preferences().paperKey, label.key());
+    QCOMPARE(printer.pageLayout().pageSize().size(QPageSize::Point), points);
+    QCOMPARE(dialog.preferences().paperKey, key);
 
     QJsonObject damaged = json;
     QJsonObject dimensions = json.value(QStringLiteral("paper")).toObject();

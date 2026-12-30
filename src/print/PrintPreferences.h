@@ -13,6 +13,15 @@ namespace mervin::printing {
 enum class PageSelection { All, Current, Range, Custom };
 enum class DuplexMode { None, Auto, LongSide, ShortSide };
 
+template <typename PageSize = QPageSize>
+QPageSize restoreCustomMetricPaper(const QSizeF &millimeters)
+{
+    auto policy = PageSize::ExactMatch;
+    if constexpr (requires { PageSize::MervinCustom; })
+        policy = PageSize::MervinCustom;
+    return QPageSize(millimeters, QPageSize::Millimeter, QString(), policy);
+}
+
 // Per-file dialog choices saved after Print, independent of automatic preview scale.
 struct Preferences
 {

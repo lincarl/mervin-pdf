@@ -191,7 +191,7 @@ Preferences Preferences::fromJson(const QJsonObject &object)
         const QSizeF mm = readDimensions(paper.value(QStringLiteral("widthMillimeters")),
                                          paper.value(QStringLiteral("heightMillimeters")));
         if (!mm.isEmpty()) {
-            const QPageSize metric(mm, QPageSize::Millimeter, QString(), QPageSize::ExactMatch);
+            const QPageSize metric = restoreCustomMetricPaper(mm);
             if (metric.id() == QPageSize::Custom && metric.key() == preferences.paperKey
                 && metric.size(QPageSize::Point) == preferences.paperPoints)
                 preferences.paperMillimeters = mm;

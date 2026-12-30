@@ -2036,6 +2036,21 @@ dimensions with the sheet in device pixels. The driver can round or truncate
 each measurement independently. In either unit, a reported value of `n`
 can represent any length from `n - 0.5` up to but excluding `n + 1`.
 On each axis, the two ranges must overlap after conversion to the same unit.
+The same measurements can resolve a PostScript custom size one point below
+the printer's rounded minimum. For example, a 50 mm width can appear as
+141 points and 1,181 pixels at 600 dpi, while Qt rounds the minimum to 142
+points. Qt first requires the readings to identify exactly one size in
+tenths of a millimeter on each axis. Applying the limits first could hide
+an equally plausible undersized sheet. Qt then checks the original Windows
+limits on both axes. Each short dimension must equal the corresponding
+minimum. Qt keeps the metric size for the layout and driver settings,
+including when the system print dialog returns the paper.
+The Windows print engine requests `QPageSize::MervinCustom` to keep the
+recovered size custom even when its dimensions match a named form.
+For instance, Qt defines Postcard as 284 × 419 points, while rounding
+a custom 100 × 148 mm sheet gives 283 × 420 points. Mervin uses the
+same policy when available to restore saved custom dimensions in millimeters.
+Ordinary exact matches still select the corresponding standard size.
 When opening or switching printers, Qt skips the queue lookup for
 a usable, unambiguous default. If the driver supplies a paper ID without
 marking any paper settings as valid, Qt checks the listed form against
