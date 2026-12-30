@@ -2008,10 +2008,16 @@ printers. Otherwise it uses the first direct match, then the first old mapping.
 On Windows, the patched Qt engine reads the printable margins from the current
 printer settings. It checks for a PostScript custom size before using a
 driver-defined form. The printer default and the system dialog use the same
-rules to match paper IDs and dimensions. Explicit dimensions can override a
-stale paper ID. For a driver-defined form, Mervin distinguishes custom label
-sizes to the whole point reported by Qt. Changing paper
-queries the margins in the current orientation. Mervin sets the initial paper even
+rules to match paper IDs and dimensions. Qt keeps the dimensions Windows
+lists for each form in tenths of a millimeter. This distinguishes labels
+that round to the same size in points and preserves envelope IDs when
+Windows and Qt round the dimensions differently.
+Explicit dimensions can override a stale paper ID. When Windows supplies
+conflicting dimensions without marking them as valid, Qt checks the
+physical sheet size reported by the driver. If the driver cannot confirm
+an ambiguous default, the dialog can keep the printer's current sheet.
+Changing paper queries the margins in the current orientation.
+Mervin sets the initial paper even
 when it matches if all four minimum margins are zero, which can mean Qt skipped
 the lookup. It also does this for printers that default to multiple copies, so
 the driver receives Qt's collation setting.

@@ -79,10 +79,12 @@ makes `QPainter::end()` return `false` when the final `EndPage` or `EndDoc` call
 fails. This lets Mervin warn the user when Windows cannot finish a print job.
 It reads the accepted paper and margins from Windows without reapplying them.
 This keeps custom dimensions, including sizes reported by PostScript drivers.
-For Windows forms that differ from Qt's standard sizes by more than three
-points, it uses the dimensions supplied by the driver.
-The default paper and the accepted paper use the same lookup. Paper limits
-round to points the same way as the sheet. Qt's exact millimeter lookup
+Qt keeps the dimensions Windows lists for each paper form in tenths of a
+millimeter. It uses them to match the default and accepted paper before
+rounding can obscure the difference between two sizes. For layout, Qt uses
+the driver's dimensions when they differ from the standard by more than
+three points.
+Paper limits round to points the same way as the sheet. Qt's exact millimeter lookup
 keeps custom sizes that would otherwise round to a standard size in points.
 When changing paper, the print job and margin query both use the same supported
 form ID or the same explicit dimensions.
