@@ -2056,8 +2056,11 @@ For a job already accepted by the Windows print dialog, Qt keeps the PostScript
 points, resolved orientation and driver settings when the readings agree
 and fit the limits.
 In that case, Qt can suggest the paper sent to the dialog for a future job
-on the same printer. For custom paper, including an unlisted size saved in
-points, Qt checks the dimensions sent to Windows in tenths of a millimeter.
+on the same printer. For custom paper, the width and length a reprint would
+request in tenths of a millimeter must agree with the settings sent to the
+Windows dialog. If the custom default is unchanged, Qt sends the driver's
+original settings. Both 55 mm and 55.2 mm can appear as 156 points, but
+restoring an unlisted 156-point width requests 55 mm.
 For a listed form, Qt uses its registered dimensions. The form must still
 match the original page size and name, and its Windows ID must be unique.
 Converting the form's rounded points back to millimeters could turn a
