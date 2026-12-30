@@ -2034,9 +2034,11 @@ If several named forms match, Qt looks for a marked queue setting for
 the same sheet. Without a better match, it keeps the user's matching
 form. This preserves Letter when the printer also offers borderless
 Letter and A4, even if the driver rounds one size differently.
-If the user's settings give no usable paper, opening and switching printers
-both try the queue's default. Taking the paper from the queue preserves
-other usable user settings, including the tray, copies and orientation.
+When opening or switching printers, Qt checks whether the user's settings
+provide a usable paper size. If they do not, Qt tries the queue's default
+paper with the user's other settings. If the driver rejects that combination,
+Qt can fall back to the full queue settings. The tray, number of copies and
+orientation may then change.
 Qt reads the margins from the updated printer context. Mervin fits the
 preferred margins to the printer's limits after applying job settings,
 since two-sided printing can change the printable area. It repeats that

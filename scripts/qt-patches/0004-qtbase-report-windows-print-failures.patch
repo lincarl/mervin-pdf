@@ -20,7 +20,9 @@ Compare Windows forms in the driver's original tenths of a millimeter.
 Trust unmarked dimensions only when the device pixels distinguish them from the form.
 Require a listed form and matching device pixels for an unmarked default ID.
 Prefer a marked queue form on the same sheet when several forms match those pixels.
-Apply queue paper to the user's settings when opening and switching printers.
+Discard defaults that a fixed-stock printer cannot match to a listed form.
+Ask the driver to combine queue paper with user preferences when opening and switching printers.
+Keep the queue settings if the combined settings fail or the device reports a different sheet.
 Keep unmarked IDs as a last resort for an active print job.
 Keep exact millimeter sizes distinct even when they round to the same points.
 Round valid custom paper limits like page sizes, without altering copy support.
@@ -543,12 +545,12 @@ diff --git a/src/printsupport/platform/windows/qprintengine_win_p.h b/src/prints
 diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/printsupport/platform/windows/qwindowsprintdevice.cpp
 --- a/src/printsupport/platform/windows/qwindowsprintdevice.cpp
 +++ b/src/printsupport/platform/windows/qwindowsprintdevice.cpp
-@@ -28,19 +28,21 @@
+@@ -28,19 +28,22 @@
      return length;
  }
 
 -static LPDEVMODE getDevmode(HANDLE hPrinter, const QString &printerId)
-+static LPDEVMODE qt_windowsDevMode(HANDLE hPrinter, const QString &printerId)
++static LPDEVMODE qt_windowsDevMode(HANDLE hPrinter, const QString &printerId, LPDEVMODE input = nullptr)
  {
      LPWSTR printerIdUtf16 = const_cast<LPWSTR>(reinterpret_cast<LPCWSTR>(printerId.utf16()));
 -    // Allocate the required DEVMODE buffer
@@ -564,7 +566,8 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +    auto *pDevMode = static_cast<LPDEVMODE>(calloc(1, bytes));
 +    if (!pDevMode)
 +        return nullptr;
-+    if (DocumentProperties(nullptr, hPrinter, printerIdUtf16, pDevMode, nullptr, DM_OUT_BUFFER) != IDOK
++    const DWORD flags = DM_OUT_BUFFER | (input ? DM_IN_BUFFER : 0);
++    if (DocumentProperties(nullptr, hPrinter, printerIdUtf16, pDevMode, input, flags) != IDOK
 +        || pDevMode->dmSize < offsetof(DEVMODE, dmLogPixels)
 +        || pDevMode->dmSize + pDevMode->dmDriverExtra > bytes
 +        || sizeof(DEVMODE) + pDevMode->dmDriverExtra > size_t(bytes)) {
@@ -574,7 +577,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
      }
      return pDevMode;
  }
-@@ -77,8 +79,9 @@
+@@ -77,8 +80,9 @@
              m_infoIndex = windowsDeviceLookup()->indexOf(m_info);
              if (m_infoIndex != -1) {
                  m_info = windowsDeviceLookup()->at(m_infoIndex);
@@ -585,7 +588,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
                  m_haveResolutions = m_info.m_haveResolutions;
                  m_resolutions = m_info.m_resolutions;
                  m_haveCopies = m_info.m_haveCopies;
-@@ -171,6 +174,7 @@
+@@ -171,6 +175,7 @@
                  wchar_t *paper = paperNames.data() + (i * 64);
                  QString name = QString::fromWCharArray(paper, qwcsnlen(paper, 64));
                  m_pageSizes.append(createPageSize(papers[i], size, name));
@@ -593,7 +596,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
              }
 
          }
-@@ -178,33 +182,347 @@
+@@ -178,33 +183,371 @@
 
      m_havePageSizes = true;
      QWindowsPrinterInfo *info = windowsDeviceLookup()->data();
@@ -684,8 +687,10 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +{
 +    QSize dpi;
 +    QSize pixels;
++    int pixelTolerance;
 +
-+    WindowsPaperMetrics(HDC dc, bool landscape)
++    WindowsPaperMetrics(HDC dc, bool landscape, int pixelTolerance = 0)
++        : pixelTolerance(pixelTolerance)
 +    {
 +        if (!dc)
 +            return;
@@ -700,8 +705,8 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +    bool matches(QSizeF mm) const
 +    {
 +        return !dpi.isEmpty() && !pixels.isEmpty() && !mm.isEmpty()
-+                && qRound(mm.width() * dpi.width() / 25.4) == pixels.width()
-+                && qRound(mm.height() * dpi.height() / 25.4) == pixels.height();
++                && qAbs(qRound(mm.width() * dpi.width() / 25.4) - pixels.width()) <= pixelTolerance
++                && qAbs(qRound(mm.height() * dpi.height() / 25.4) - pixels.height()) <= pixelTolerance;
 +    }
 +
 +    bool matchesForm(const QPageSize &form, QSize registered) const
@@ -848,6 +853,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +            paper.alternatives = sheet.otherForms(forms, sizes, index);
 +        useDimensions = matchesDimensions && !matchesForm;
 +    }
++    const bool checkStock = defaultPrinter && !forms.isEmpty() && !paper.custom;
 +    if (!paper.custom && useDimensions) {
 +        const qsizetype exact = sizes.indexOf(size);
 +        const bool unique = exact >= 0 && exact == sizes.lastIndexOf(size)
@@ -856,15 +862,19 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +        const bool rounded = markedSize && index >= 0 && !registered.isEmpty()
 +                && qAbs(size.width() - registered.width()) <= 1
 +                && qAbs(size.height() - registered.height()) <= 1;
-+        if ((unique || rounded) && !supportsCustom()) {
++        if ((unique || rounded || checkStock) && !supportsCustom()) {
 +            if (unique) {
 +                paper.page = forms.at(exact);
 +                paper.markedForm = markedSize ? exact : -1;
++            } else if (!rounded) {
++                paper.page = QPageSize();
 +            }
 +        } else {
 +            paper.page = QPageSize(mm, QPageSize::Millimeter, QString(), QPageSize::ExactMatch);
 +            paper.custom = true;
 +        }
++    } else if (checkStock && index < 0 && paper.page.isValid() && !supportsCustom()) {
++        paper.page = QPageSize();
 +    }
 +    if (needDefaultDC && dc)
 +        DeleteDC(dc);
@@ -881,6 +891,20 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +    } else {
 +        free(mode);
 +    }
++}
++
++static bool matchesQueuePaper(const QWindowsPaper &requested, const QWindowsPaper &accepted,
++                              const QList<QSize> &sizes, HDC dc)
++{
++    if (accepted.custom != requested.custom || accepted.page != requested.page
++        || accepted.page.windowsId() != requested.page.windowsId())
++        return false;
++
++    // A driver may truncate physical dimensions even for a paper ID it explicitly confirmed.
++    const WindowsPaperMetrics sheet(dc, accepted.orientation == QPageLayout::Landscape, 1);
++    if (!requested.custom && requested.markedForm >= 0)
++        return sheet.matchesForm(requested.page, sizes.value(requested.markedForm));
++    return sheet.matches(requested.page.size(QPageSize::Millimeter));
 +}
 +
 +QWindowsPaper qt_windowsDefaultPaper(HANDLE printer, const QString &name,
@@ -915,25 +939,28 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +            fallback.dc = CreateDC(nullptr, id, nullptr, mode);
 +        }
 +        if (fallback.dc) {
-+            const auto candidate = qt_windowsPaper(*mode, forms, sizes, fallback.dc, id, supportsCustom);
-+            const bool better = ambiguous
-+                    ? !candidate.custom && paper.alternatives.contains(candidate.markedForm)
-+                    : candidate.page.isValid();
++            auto candidate = qt_windowsPaper(*mode, forms, sizes, fallback.dc, id, supportsCustom);
++            const bool better = candidate.page.isValid()
++                    && (!ambiguous || (!candidate.custom
++                                       && paper.alternatives.contains(candidate.markedForm)));
 +            if (selected.mode && better) {
-+                const DEVMODE previous = *selected.mode;
-+                qt_setWindowsPaper(selected.mode, candidate.page, candidate.custom ? 0 : candidate.page.windowsId());
-+                if (HDC dc = CreateDC(nullptr, id, nullptr, selected.mode)) {
-+                    if (selected.dc)
-+                        DeleteDC(selected.dc);
-+                    selected.dc = dc;
-+                    paper = candidate;
-+                    paper.orientation = selected.mode->dmOrientation == DMORIENT_LANDSCAPE
-+                            ? QPageLayout::Landscape : QPageLayout::Portrait;
-+                } else {
-+                    *selected.mode = previous;
++                qt_setWindowsPaper(selected.mode, candidate.page,
++                                   candidate.custom ? 0 : candidate.page.windowsId());
++                QWindowsPrintContext merged;
++                merged.mode = qt_windowsDevMode(printer, name, selected.mode);
++                if (merged.mode)
++                    merged.dc = CreateDC(nullptr, id, nullptr, merged.mode);
++                if (merged.dc) {
++                    const auto accepted = qt_windowsPaper(*merged.mode, forms, sizes, merged.dc,
++                                                          id, supportsCustom);
++                    if (matchesQueuePaper(candidate, accepted, sizes, merged.dc)) {
++                        std::swap(merged, fallback);
++                        candidate = accepted;
++                    }
 +                }
++                merged.release();
 +            }
-+            if (!selected.mode || (job && !selected.dc)) {
++            if (better || !selected.mode || (job && !selected.dc)) {
 +                std::swap(selected, fallback);
 +                paper = candidate;
 +            }
@@ -963,7 +990,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
  }
 
  QMarginsF QWindowsPrintDevice::printableMargins(const QPageSize &pageSize,
-@@ -223,36 +541,18 @@
+@@ -223,36 +566,18 @@
          bool separateDevMode = false;
          if (!devMode) {
              // GetPrinter() didn't include the DEVMODE. Get it a different way.
@@ -1004,7 +1031,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          if (separateDevMode)
              free(devMode);
          DeleteDC(pDC);
-@@ -282,7 +582,7 @@
+@@ -282,7 +607,7 @@
  {
      int resolution = 72;  // TODO Set a sensible default?
 
@@ -1013,7 +1040,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default resolution
          if (pDevMode->dmFields & DM_YRESOLUTION) {
              if (pDevMode->dmPrintQuality > 0)
-@@ -331,7 +631,7 @@
+@@ -331,7 +656,7 @@
  {
      QPrint::InputSlot inputSlot = QPlatformPrintDevice::defaultInputSlot();
 
@@ -1022,7 +1049,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default input slot
          if (pDevMode->dmFields & DM_DEFAULTSOURCE) {
              QPrint::InputSlot tempSlot =
-@@ -379,7 +679,7 @@
+@@ -379,7 +704,7 @@
  {
      QPrint::DuplexMode duplexMode = QPrint::DuplexNone;
 
@@ -1031,7 +1058,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default duplex mode
          if (pDevMode->dmFields & DM_DUPLEX) {
              if (pDevMode->dmDuplex == DMDUP_VERTICAL)
-@@ -414,7 +714,7 @@
+@@ -414,7 +739,7 @@
 
      QPrint::ColorMode colorMode = QPrint::GrayScale;
 
@@ -1040,7 +1067,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default color mode
          if (pDevMode->dmFields & DM_COLOR && pDevMode->dmColor == DMCOLOR_COLOR)
              colorMode = QPrint::Color;
-@@ -506,16 +806,15 @@
+@@ -506,16 +831,15 @@
      // Min/Max custom size is in tenths of a millimeter
      const qreal multiplier = qt_pointMultiplier(QPageLayout::Millimeter);
      auto printerId = wcharId();

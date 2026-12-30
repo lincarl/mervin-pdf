@@ -1258,9 +1258,9 @@ void MainWindow::finishSecurity(TabPage *tab, const std::shared_ptr<SecurityRequ
         //: the action to check the destination and confirm any replacement.
         failure = SecurityDialog::tr("The destination changed. Try again to review it.");
     } else if (result->destination == SecurityResult::Destination::CheckFailed) {
-        //: The destination could not be read to verify replacement consent. Nothing was
-        //: replaced. Security reopens with the same choices so the user can retry the
-        //: action or choose another output filename in its Save As picker.
+        //: Nothing was replaced. Security reopens with the same choices.
+        //: Print to file ends without reopening the dialog. The user must
+        //: start Print again to retry or choose another output filename.
         failure = SecurityDialog::tr("Could not check the destination. Try again or choose another name.");
     } else if (result->status == QpdfService::Status::NeedsPassword)
         failure = SecurityDialog::tr("The correct password is required.");

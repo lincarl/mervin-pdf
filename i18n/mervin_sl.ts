@@ -3602,7 +3602,7 @@ Nadaljevati?</translation>
     </message>
     <message>
         <source>Could not check the destination. Try again or choose another name.</source>
-        <extracomment>The destination could not be read to verify replacement consent. Nothing was replaced. Security reopens with the same choices so the user can retry the action or choose another output filename in its Save As picker.</extracomment>
+        <extracomment>Nothing was replaced. Security reopens with the same choices. Print to file ends without reopening the dialog. The user must start Print again to retry or choose another output filename.</extracomment>
         <translation>Cilja ni bilo mogoče preveriti. Poskusite znova ali izberite drugo ime.</translation>
     </message>
     <message>

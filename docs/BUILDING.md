@@ -80,7 +80,7 @@ fails. This lets Mervin warn the user when Windows cannot finish a print job.
 Qt starts with the current settings returned by the Windows printer driver
 through `DocumentProperties`. It falls back to the queue's settings from
 `GetPrinter` if it cannot use those settings. It reads the accepted paper
-and margins from the initial printer context without reapplying them or
+and margins from the selected printer context without reapplying them or
 querying the default a second time.
 This keeps custom dimensions, including sizes reported by PostScript drivers.
 Qt keeps the dimensions Windows lists for each paper form in tenths of a
@@ -94,10 +94,13 @@ when one uses rounded millimeters. At startup and when switching printers,
 Qt then prefers a form the queue explicitly identifies among those matches.
 Otherwise it keeps the user's matching ID, including when the queue settings
 are unavailable.
-When the user's settings have no usable paper, both lookups try the queue
-default. Qt applies the selected paper to the user's other settings and
-reads the margins from that combination. It uses the full queue settings
-only when it cannot create a usable printer context with the user's settings.
+If the user's paper is unusable, both lookups try the queue default.
+On a fixed-stock printer, a standard paper ID alone cannot select a
+size missing from the printer's list. When using the queue's paper,
+Qt asks the driver to combine it with the user's settings and checks
+the accepted form and physical sheet against the returned orientation.
+If that fails, Qt uses the working queue settings. A supported,
+unambiguous user default skips this extra validation.
 For layout, Qt uses the driver's dimensions when they differ from the
 standard by more than three points.
 Paper limits round to points the same way as the sheet. Qt's exact millimeter lookup
