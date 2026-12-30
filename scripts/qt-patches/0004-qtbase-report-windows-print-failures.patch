@@ -19,13 +19,13 @@ Keep fixed stock when the driver rounds a dimension by a tenth of a millimeter.
 Compare Windows forms in the driver's original tenths of a millimeter.
 Trust unmarked dimensions only when the device pixels distinguish them from the form.
 Require a listed form and matching device pixels for an unmarked default ID.
-Accept truncated pixels only when no other listed form matches by rounding.
+Accept truncated pixels only when no form matches by rounding and no competing dimensions fit.
 Prefer a marked queue form on the same sheet when several forms match those pixels.
 Check unlisted defaults against the printer's custom paper limits.
 Ask the driver to combine queue paper with user preferences when opening and switching printers.
 Check the physical sheet and orientation before using combined or queue settings.
 Keep a working user form unless the driver can combine the queue form with user preferences.
-Use the physical sheet to resolve conflicting PostScript and Windows orientations.
+Check the physical sheet against the original whole PostScript points when resolving orientation.
 Keep unmarked IDs as a last resort for an active print job.
 Keep exact millimeter sizes distinct even when they round to the same points.
 Round valid custom paper limits like page sizes, without altering copy support.
@@ -599,7 +599,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
              }
 
          }
-@@ -178,33 +183,434 @@
+@@ -178,33 +183,449 @@
 
      m_havePageSizes = true;
      QWindowsPrinterInfo *info = windowsDeviceLookup()->data();
@@ -706,27 +706,39 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +        }
 +    }
 +
-+    bool matches(QSizeF mm) const
++    bool matchesPostScript(QSize points) const
++    {
++        const auto matchesAxis = [](int length, int resolution, int actual) {
++            // PostScript and the device can round the same length independently to points and pixels.
++            return 2 * qAbs(qint64(length) * resolution - qint64(actual) * 72)
++                    <= qint64(resolution) + 72;
++        };
++        return !dpi.isEmpty() && !pixels.isEmpty()
++                && matchesAxis(points.width(), dpi.width(), pixels.width())
++                && matchesAxis(points.height(), dpi.height(), pixels.height());
++    }
++
++    bool matchesTenths(QSizeF tenths) const
 +    {
 +        const auto matchesAxis = [this](qreal length, int resolution, int actual) {
-+            const qreal scaled = length * resolution / 25.4;
++            const qreal scaled = length * resolution / 254;
 +            if (match == TruncatedPixels)
 +                return int(scaled) == actual;
 +            const int expected = qRound(scaled);
 +            if (match == ExactPixels)
 +                return expected == actual;
 +            // A driver can rasterize confirmed paper from whole points and truncate pixels.
-+            const qreal points = qRound(length * 72 / 25.4);
++            const qreal points = qRound(length * 72 / 254);
 +            return qAbs(expected - actual) <= 1 || qAbs(qRound(points * resolution / 72) - actual) <= 1;
 +        };
-+        return !dpi.isEmpty() && !pixels.isEmpty() && !mm.isEmpty()
-+                && matchesAxis(mm.width(), dpi.width(), pixels.width())
-+                && matchesAxis(mm.height(), dpi.height(), pixels.height());
++        return !dpi.isEmpty() && !pixels.isEmpty() && !tenths.isEmpty()
++                && matchesAxis(tenths.width(), dpi.width(), pixels.width())
++                && matchesAxis(tenths.height(), dpi.height(), pixels.height());
 +    }
 +
 +    bool matchesForm(const QPageSize &form, QSize registered) const
 +    {
-+        if (matches(QSizeF(registered) / 10))
++        if (matchesTenths(registered))
 +            return true;
 +        if (form.definitionUnits() != QPageSize::Inch)
 +            return false;
@@ -736,9 +748,9 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +            return false;
 +        const QSizeF alternate = registered == tenths ? QSizeF(standard.toSize()) : standard;
 +        const QSizeF inchTenths = form.size(QPageSize::Inch) * 254;
-+        return matches(alternate)
++        return matchesTenths(alternate * 10)
 +                || (inchTenths.toSize() == tenths && inchTenths != standard * 10
-+                    && matches(inchTenths / 10));
++                    && matchesTenths(inchTenths));
 +    }
 +
 +    QList<qsizetype> otherForms(const QList<QPageSize> &forms, const QList<QSize> &sizes, qsizetype index) const
@@ -763,9 +775,11 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +{
 +    const WindowsPaperMetrics sheet(dc, paper.orientation == QPageLayout::Landscape,
 +                                    WindowsPaperMetrics::ConfirmedPaper);
++    if (!paper.postScriptPoints.isEmpty())
++        return sheet.matchesPostScript(paper.postScriptPoints);
 +    if (!paper.registeredTenths.isEmpty())
 +        return sheet.matchesForm(paper.page, paper.registeredTenths);
-+    return sheet.matches(paper.page.size(QPageSize::Millimeter));
++    return sheet.matchesTenths(paper.page.size(QPageSize::Millimeter) * 10);
 +}
 +
 +static qsizetype windowsFormByName(const QList<QPageSize> &forms, const QString &name, bool mayBeTruncated)
@@ -851,8 +865,8 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +                && ps.lWidth > 0 && ps.lHeight > 0) {
 +                const auto psOrientation = ps.lOrientation == 0 || ps.lOrientation == 2
 +                        ? QPageLayout::Portrait : QPageLayout::Landscape;
-+                paper.page = QPageSize(QSizeF(ps.lWidth, ps.lHeight), QPageSize::Point,
-+                                       QString(), QPageSize::ExactMatch);
++                paper.postScriptPoints = QSize(ps.lWidth, ps.lHeight);
++                paper.page = QPageSize(paper.postScriptPoints, QString(), QPageSize::ExactMatch);
 +                paper.custom = true;
 +                if (paper.orientation != psOrientation && !matchesWindowsSheet(paper, dc))
 +                    paper.orientation = psOrientation;
@@ -865,18 +879,18 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 -    return pageSize;
 +    }
 +
-+    const QSizeF mm = QSizeF(size) / 10;
 +    const bool confirmDefault = unmarkedId && defaultPrinter && index >= 0;
 +    bool useDimensions = markedSize && (index < 0 || differs);
 +    if (!paper.custom && !markedSize && (confirmDefault || differs)) {
 +        WindowsPaperMetrics sheet(dc, landscape);
-+        const bool matchesDimensions = differs && sheet.matches(mm);
++        const bool matchesDimensions = differs && sheet.matchesTenths(size);
 +        bool matchesForm = confirmDefault ? sheet.matchesForm(paper.page, registered)
-+                                          : sheet.matches(QSizeF(registered) / 10);
-+        if (confirmDefault && !matchesForm && !differs
++                                          : sheet.matchesTenths(registered);
++        if (confirmDefault && !matchesForm && !matchesDimensions
 +            && sheet.otherForms(forms, sizes, index).isEmpty()) {
 +            sheet.match = WindowsPaperMetrics::TruncatedPixels;
-+            matchesForm = sheet.matchesForm(paper.page, registered);
++            matchesForm = sheet.matchesForm(paper.page, registered)
++                    && (!differs || !sheet.matchesTenths(size));
 +        }
 +        if (confirmDefault && (!matchesForm || matchesDimensions))
 +            paper.page = QPageSize();
@@ -892,7 +906,8 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +        const bool rounded = markedSize && index >= 0 && !registered.isEmpty()
 +                && qAbs(size.width() - registered.width()) <= 1
 +                && qAbs(size.height() - registered.height()) <= 1;
-+        const QPageSize custom(mm, QPageSize::Millimeter, QString(), QPageSize::ExactMatch);
++        const QPageSize custom(QSizeF(size) / 10, QPageSize::Millimeter,
++                               QString(), QPageSize::ExactMatch);
 +        if ((unique || rounded || defaultPrinter) && !supportsCustom(custom.sizePoints())) {
 +            if (unique) {
 +                index = exact;
@@ -1056,7 +1071,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
  }
 
  QMarginsF QWindowsPrintDevice::printableMargins(const QPageSize &pageSize,
-@@ -223,36 +629,18 @@
+@@ -223,36 +644,18 @@
          bool separateDevMode = false;
          if (!devMode) {
              // GetPrinter() didn't include the DEVMODE. Get it a different way.
@@ -1097,7 +1112,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          if (separateDevMode)
              free(devMode);
          DeleteDC(pDC);
-@@ -282,7 +670,7 @@
+@@ -282,7 +685,7 @@
  {
      int resolution = 72;  // TODO Set a sensible default?
 
@@ -1106,7 +1121,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default resolution
          if (pDevMode->dmFields & DM_YRESOLUTION) {
              if (pDevMode->dmPrintQuality > 0)
-@@ -331,7 +719,7 @@
+@@ -331,7 +734,7 @@
  {
      QPrint::InputSlot inputSlot = QPlatformPrintDevice::defaultInputSlot();
 
@@ -1115,7 +1130,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default input slot
          if (pDevMode->dmFields & DM_DEFAULTSOURCE) {
              QPrint::InputSlot tempSlot =
-@@ -379,7 +767,7 @@
+@@ -379,7 +782,7 @@
  {
      QPrint::DuplexMode duplexMode = QPrint::DuplexNone;
 
@@ -1124,7 +1139,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default duplex mode
          if (pDevMode->dmFields & DM_DUPLEX) {
              if (pDevMode->dmDuplex == DMDUP_VERTICAL)
-@@ -414,7 +802,7 @@
+@@ -414,7 +817,7 @@
 
      QPrint::ColorMode colorMode = QPrint::GrayScale;
 
@@ -1133,7 +1148,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default color mode
          if (pDevMode->dmFields & DM_COLOR && pDevMode->dmColor == DMCOLOR_COLOR)
              colorMode = QPrint::Color;
-@@ -506,16 +894,15 @@
+@@ -506,16 +909,15 @@
      // Min/Max custom size is in tenths of a millimeter
      const qreal multiplier = qt_pointMultiplier(QPageLayout::Millimeter);
      auto printerId = wcharId();
@@ -1161,7 +1176,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 diff --git a/src/printsupport/platform/windows/qwindowsprintdevice_p.h b/src/printsupport/platform/windows/qwindowsprintdevice_p.h
 --- a/src/printsupport/platform/windows/qwindowsprintdevice_p.h
 +++ b/src/printsupport/platform/windows/qwindowsprintdevice_p.h
-@@ -23,7 +23,51 @@
+@@ -23,7 +23,52 @@
  #include <QtCore/qt_windows.h>
  #include <QtCore/private/qglobal_p.h>
 
@@ -1173,6 +1188,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice_p.h b/src/pri
 +{
 +    QPageSize page;
 +    QSize registeredTenths;
++    QSize postScriptPoints;
 +    bool custom = false;
 +    QPageLayout::Orientation orientation = QPageLayout::Portrait;
 +    qsizetype markedForm = -1;
@@ -1213,7 +1229,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice_p.h b/src/pri
 
  class Q_PRINTSUPPORT_EXPORT QWindowsPrinterInfo
  {
-@@ -41,6 +85,7 @@
+@@ -41,6 +86,7 @@
      QString m_location;
      QString m_makeAndModel;
      QList<QPageSize> m_pageSizes;
@@ -1221,7 +1237,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice_p.h b/src/pri
      QList<int> m_resolutions;
      QList<QPrint::InputSlot> m_inputSlots;
      QList<QPrint::OutputBin> m_outputBins;
-@@ -76,7 +121,11 @@
+@@ -76,7 +122,11 @@
 
      QPageSize defaultPageSize() const override;
 
@@ -1233,7 +1249,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice_p.h b/src/pri
                                 int resolution) const override;
 
      int defaultResolution() const override;
-@@ -110,9 +159,10 @@
+@@ -110,9 +160,10 @@
      LPCWSTR wcharId() const { return reinterpret_cast<LPCWSTR>(m_id.utf16()); }
 
      HANDLE m_hPrinter;

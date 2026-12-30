@@ -2031,12 +2031,16 @@ Qt checks the physical sheet size reported by the driver. It keeps the
 marked form if both sizes fit the same pixels or the driver confirms neither.
 If Windows and PostScript report different orientations for custom paper,
 Qt uses the orientation that matches the physical sheet when only one fits.
+For this check and for queue settings, Qt compares the original PostScript
+dimensions with the sheet in device pixels. Each axis allows for half a
+point of rounding in the reported size and half a pixel on the device.
 When opening or switching printers, Qt skips the queue lookup for
-a usable, unambiguous default. If the driver leaves a paper ID unmarked
-and supplies no other paper settings, Qt checks the ID against the
-physical sheet. A listed form can match even if the driver truncates
-the pixel counts instead of rounding them, provided no other form or
-dimensions match better.
+a usable, unambiguous default. If the driver supplies a paper ID without
+marking any paper settings as valid, Qt checks the listed form against
+the physical sheet. It converts the driver's tenths of a millimeter
+directly to pixels. A rounded match takes priority over a truncated match.
+Conflicting unmarked dimensions block a truncated match only when
+they also fit the sheet by rounding or truncation.
 If the ID matches but several forms fit, Qt asks the driver to combine
 the queue's preferred matching form with the user's other preferences.
 If the driver rejects the form or changes another standard Windows setting

@@ -90,10 +90,11 @@ difference between two sizes.
 Qt checks unlisted defaults against the printer's custom paper limits.
 When reading the default or the system print dialog's settings, Qt uses
 a listed form if it alone matches dimensions outside those limits.
-When the driver leaves the default paper ID flag unset and supplies no
-other paper settings, Qt checks the listed form against the physical
-sheet in device pixels. It accepts truncated as well as rounded pixel
-counts if no other form or dimensions match better.
+When the driver supplies a default paper ID without marking any paper
+settings as valid, Qt checks the listed form against the physical sheet
+in device pixels. It tries rounded counts first. It accepts
+truncated counts only if no listed form matches by rounding and no
+conflicting dimensions fit the sheet by either method.
 If the ID matches but several forms fit, Qt checks whether the queue
 explicitly selects one of them. Qt uses that form only if the driver
 accepts it without changing the user's other standard Windows settings,
@@ -107,8 +108,10 @@ Otherwise the print dialog resolves the paper.
 When opening or switching printers, Qt verifies the queue's paper
 by checking the accepted form and the physical sheet in the orientation
 the driver returns. It allows for rounding in both device pixels and
-registered paper sizes. If Windows and PostScript disagree on the
-orientation of custom paper, the physical sheet can resolve the conflict.
+registered paper sizes. For PostScript custom paper, Qt checks the driver's
+original whole points against the sheet, allowing for rounding to both
+points and pixels. It uses the same check when Windows and PostScript
+disagree on orientation.
 For layout, Qt uses the driver's dimensions when they differ from the
 standard by more than three points.
 Paper limits round to points the same way as the sheet. Qt's exact millimeter lookup
