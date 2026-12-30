@@ -554,6 +554,45 @@ private slots:
         QVERIFY(toggle->isEnabled());
     }
 
+    void fillFormsButtonReflectsTheVisibleDocument()
+    {
+        RenderEngine engine;
+        MainWindow window(&engine, nullptr);
+        window.setAttribute(Qt::WA_DontShowOnScreen);
+        window.show();
+        QVERIFY(mervin::testing::openAndWait(window, QStringLiteral(MERVIN_FORM_PDF)));
+        auto *viewer = window.findChild<ViewerWidget *>();
+        auto *recent = window.findChild<QToolButton *>(QStringLiteral("recentButton"));
+        auto *bar = window.findChild<QTabBar *>(QStringLiteral("docTabBar"));
+        QToolButton *fill = nullptr;
+        const QKeySequence shortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_F);
+        for (auto *button : window.findChildren<QToolButton *>())
+            if (button->defaultAction() && button->defaultAction()->shortcut() == shortcut)
+                fill = button;
+        QVERIFY(viewer && recent && bar && fill);
+        QVERIFY(fill->isChecked());
+        QTest::mouseClick(fill, Qt::LeftButton);
+        QVERIFY(!viewer->formMode());
+        QTest::mouseClick(fill, Qt::LeftButton);
+        QVERIFY(viewer->formMode());
+
+        QTest::mouseClick(recent, Qt::LeftButton);
+        QVERIFY(recent->isChecked());
+        QVERIFY(!fill->isEnabled());
+        QVERIFY(!fill->isChecked());
+
+        QTest::mouseClick(bar, Qt::LeftButton, Qt::NoModifier, bar->tabRect(0).center());
+        QVERIFY(viewer->formMode());
+        QVERIFY(fill->isEnabled());
+        QVERIFY(fill->isChecked());
+
+        QTest::mouseClick(bar, Qt::MiddleButton, Qt::NoModifier, bar->tabRect(0).center());
+        QTRY_COMPARE(window.tabCount(), 0);
+        QVERIFY(recent->isChecked());
+        QVERIFY(!fill->isEnabled());
+        QVERIFY(!fill->isChecked());
+    }
+
     // Save Page As in a page's right-click menu opens Extract Pages with the
     // clicked page as its one row. The gaps between pages offer no such item.
     void savePageAsSeedsExtractWithTheClickedPage()

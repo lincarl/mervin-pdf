@@ -1753,10 +1753,8 @@ void MainWindow::setUiEnabled(bool enabled)
                        copyAction_, selectAllAction_, measureAction_})
         a->setEnabled(docEnabled);
     syncOcrAction();
-    // Fill Forms is additionally gated on the document actually having fields.
+    syncFormAction();
     ViewerWidget *v = currentViewer();
-    if (formAction_)
-        formAction_->setEnabled(docEnabled && v && v->hasFormFields());
     // Highlight / Comment are available for any PDF document (any PDF can carry
     // annotations); disabled for non-PDF formats and when no document is open.
     const bool annot = docEnabled && v && v->hasAnnotationSupport();
@@ -2119,6 +2117,17 @@ void MainWindow::syncOcrAction()
     QSignalBlocker block(ocrAction_);
     ocrAction_->setEnabled(v != nullptr);
     ocrAction_->setChecked(v && v->ocrMode());
+}
+
+void MainWindow::syncFormAction()
+{
+    if (!formAction_)
+        return;
+    ViewerWidget *v = recentActive_ ? nullptr : currentViewer();
+    const bool enabled = v && v->hasFormFields();
+    formAction_->setEnabled(enabled);
+    QSignalBlocker block(formAction_);
+    formAction_->setChecked(enabled && v->formMode());
 }
 
 void MainWindow::syncFindToggle()
@@ -2674,14 +2683,7 @@ void MainWindow::wireCurrentViewer(ViewerWidget *v)
         if (statusInfo_ && !t.isEmpty())
             statusInfo_->setText(t);
     });
-    // Form filling: keep the Fill-Forms toggle in sync (e.g. Esc leaves the tool),
-    // and refresh the Save button's enabled state when a field is filled.
-    viewerConns_ << connect(v, &ViewerWidget::formModeChanged, this, [this](bool on) {
-        if (formAction_ && formAction_->isChecked() != on) {
-            QSignalBlocker block(formAction_);
-            formAction_->setChecked(on);
-        }
-    });
+    viewerConns_ << connect(v, &ViewerWidget::formModeChanged, this, &MainWindow::syncFormAction);
     viewerConns_ << connect(v, &ViewerWidget::formEditsChanged, this,
                             [this] { updateForCurrentTab(); });
     // Annotations: keep the Highlight / Comment toggles in sync (e.g. Esc leaves
@@ -2771,12 +2773,7 @@ void MainWindow::wireCurrentViewer(ViewerWidget *v)
         QSignalBlocker block(measureAction_);
         measureAction_->setChecked(v->measureToolEnabled());
     }
-    // Reflect this viewer's form-fill state (and seed its highlight setting).
     v->setHighlightFormFields(settings_.highlightFormFields);
-    if (formAction_) {
-        QSignalBlocker block(formAction_);
-        formAction_->setChecked(v->formMode());
-    }
     if (commentAction_) {
         QSignalBlocker block(commentAction_);
         commentAction_->setChecked(v->commentToolEnabled());
@@ -3045,15 +3042,11 @@ void MainWindow::toggleMeasure(bool on)
 
 void MainWindow::toggleForms(bool on)
 {
-    auto *t = currentTab();
-    if (!t || t->isBusy()) {
-        if (formAction_ && formAction_->isChecked()) {
-            QSignalBlocker block(formAction_);
-            formAction_->setChecked(false);
-        }
+    ViewerWidget *v = recentActive_ ? nullptr : currentViewer();
+    if (!v || !v->hasFormFields()) {
+        syncFormAction();
         return;
     }
-    ViewerWidget *v = t->viewer();
     if (on) {
         v->setOcrMode(false);     // forms, measure and OCR are mutually exclusive
         v->setMeasureMode(false);
