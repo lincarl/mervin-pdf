@@ -1516,10 +1516,13 @@ void TstPrintDialog::systemHandoffRestoresPreferences()
     twoSided->setChecked(true);
     QCOMPARE(dialog.preferences().duplex, DuplexMode::ShortSide);
     dialog.findChild<QSpinBox *>("printCopies")->setValue(1);
+    dialog.findChild<QComboBox *>("printColour")->setCurrentIndex(0);
     dialog.findChild<QRadioButton *>("printPortrait")->setChecked(true);
     auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
     paper->setCurrentIndex(paper->findData(QVariant::fromValue(QPageSize(QPageSize::A3))));
     QTRY_COMPARE(printer.pageLayout().pageSize().id(), QPageSize::A3);
+    QCOMPARE(printer.copyCount(), 1);
+    QCOMPARE(printer.colorMode(), QPrinter::Color);
     auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
     QVERIFY(system);
     system->setEnabled(true);
@@ -1575,6 +1578,7 @@ void TstPrintDialog::systemHandoffRestoresRejectedLayout()
     printing::Preferences saved;
     saved.setDestination(QStringLiteral("Labels"), false, savedPaper);
     saved.orientation = QPageLayout::Landscape;
+    saved.duplex = printing::DuplexMode::Auto;
     dialog.restorePreferences(printing::Preferences::fromJson(saved.toJson()));
     auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
     auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
@@ -1587,8 +1591,12 @@ void TstPrintDialog::systemHandoffRestoresRejectedLayout()
         printer.setFullPage(true);
         QVERIFY(printer.setPageMargins(QMarginsF(), QPageLayout::Point));
     }
+    printer.setDuplex(QPrinter::DuplexShortSide);
+    properties.jobWrites = 0;
     system->click();
     QVERIFY(dialog.useSystemDialog());
+    QCOMPARE(properties.jobWrites, 0);
+    QCOMPARE(printer.duplex(), QPrinter::DuplexShortSide);
     QCOMPARE(printer.pageLayout().pageSize(), savedPaper);
     QCOMPARE(printer.pageLayout().orientation(), QPageLayout::Landscape);
     QVERIFY(!printer.fullPage());
@@ -1630,6 +1638,8 @@ void TstPrintDialog::restoredDuplexReachesPrinter()
         saved.duplex = mode;
         dialog.restorePreferences(Preferences::fromJson(saved.toJson()));
         QCOMPARE(printer.duplex(), nativeMode);
+        printer.setDuplex(nativeMode == QPrinter::DuplexNone ? QPrinter::DuplexLongSide
+                                                            : QPrinter::DuplexNone);
         system->click();
         QCOMPARE(printer.duplex(), nativeMode);
     }

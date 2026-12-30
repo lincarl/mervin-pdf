@@ -1991,8 +1991,9 @@ Print applies the dialog's options after that switch, as Qt maps some of them to
 new printer.
 
 Setting the same paper, orientation, copies or colour again can make the Windows
-driver repeat its setup. When opening Print or updating the preview, Mervin checks
-the current printer's settings and only writes changes. It still checks that the
+driver repeat its setup. When opening Print, updating the preview or handing
+off to the system dialog, Mervin checks the current printer's settings before
+applying the requested values. It still checks that the
 selected paper is supported. Paper names, keys and Windows paper IDs matter even
 when the dimensions match. Differently named printer forms have separate rows.
 For forms sharing a name, key and size, Mervin uses the first reported ID
@@ -2005,20 +2006,27 @@ now listed with their actual dimensions.
 When several forms match the key and size but the saved form is missing or unknown,
 Mervin prefers the active form on that printer or its default when switching
 printers. Otherwise it uses the first direct match, then the first old mapping.
-On Windows, the patched Qt engine reads the printable margins from the current
-printer settings. It checks for a PostScript custom size before using a
+On Windows, a fresh printer provides the paper and printable margins from
+the same driver setup. Mervin uses that paper directly. When switching an
+existing printer object to another printer, Mervin asks for that printer's
+default because Qt can carry the previous printer's paper across the switch.
+The patched Qt engine checks for a PostScript custom size before using a
 driver-defined form. The printer default and the system dialog use the same
-rules to match paper IDs and dimensions. Qt keeps the dimensions Windows
+rules to match paper IDs, form names and dimensions. When Windows identifies
+a form by name alone, Qt looks for a unique match. It keeps the dimensions Windows
 lists for each form in tenths of a millimeter. This distinguishes labels
 that round to the same size in points and preserves envelope IDs when
 Windows and Qt round the dimensions differently.
-Explicit dimensions can override a stale paper ID. When Windows supplies
-conflicting dimensions without marking them as valid, Qt checks the
-physical sheet size reported by the driver. If the driver cannot confirm
-an ambiguous default, the dialog can keep the printer's current sheet.
+Explicit dimensions can override a stale paper ID. On a printer limited
+to fixed stock, a difference of one tenth of a millimeter on either axis
+can be a rounding difference. A printer that accepts custom stock can use
+the explicit dimensions.
+When Windows supplies conflicting dimensions without marking them as valid,
+Qt checks the physical sheet size reported by the driver. It keeps the
+marked form if both sizes fit the same pixels or the driver confirms neither.
 Changing paper queries the margins in the current orientation.
-Mervin sets the initial paper even
-when it matches if all four minimum margins are zero, which can mean Qt skipped
+Mervin sets the initial paper even when it matches if all four minimum
+margins are zero, which can mean Qt skipped
 the lookup. It also does this for printers that default to multiple copies, so
 the driver receives Qt's collation setting.
 After a change of orientation or printer, Mervin sets the paper in the chosen
@@ -2298,6 +2306,8 @@ On Windows this includes custom paper that the driver accepts by size but does
 not list as a form. After a printer switch, the native dialog uses the newly
 selected printer's default paper. If the printer reports no default, it keeps
 the current size.
+If the native dialog returns an invalid layout, Mervin reports that it
+could not start the job and keeps the previous saved choices.
 The native dialog supports All, Current page and numeric ranges. A saved custom
 page-order expression still belongs to the custom dialog and opens as All in the
 native dialog. Two-sided printing retains the native automatic, long-edge or

@@ -826,7 +826,7 @@ void PrintDialog::updatePrinters(const mervin::printing::PrinterList &list)
         const QString name = printerCombo_->currentData().toString();
         if (!preparer_) {
             QPrinter fresh(printerInfo(name), QPrinter::HighResolution);
-            showOpenedWithPrinters(opening->saved, fresh);
+            showOpenedWithPrinters(opening->saved, &fresh);
         } else {
             // Shown once the printer's new QPrinter arrives, if the user changed nothing.
             openedWith_ = OpenedWith{name, opening->saved, preferences()};
@@ -837,6 +837,15 @@ void PrintDialog::updatePrinters(const mervin::printing::PrinterList &list)
     } else if (opening->saved && opening->savedPrinterMissing
              && printerCombo_->findData(opening->saved->printerName) >= 0)
         restorePreferences(*opening->saved);
+}
+
+QPageSize PrintDialog::initializePaper(QPrinter &fresh, const QPrinterInfo &info)
+{
+    QPageSize paper;
+    if (fresh.paintEngine()->type() == QPaintEngine::Windows)
+        paper = fresh.pageLayout().pageSize();
+    setDefaultPaper(fresh, paper.isValid() ? paper : info.defaultPageSize());
+    return fresh.pageLayout().pageSize();
 }
 
 void PrintDialog::setDefaultPaper(QPrinter &printer, const QPageSize &paper)
@@ -870,21 +879,25 @@ void PrintDialog::takePrinterDefaults(const QPrinter &printer)
 // chooses, already selected, with the defaults of a new QPrinter on it, as Print
 // configures that QPrinter, and then `saved` on top.
 void PrintDialog::showOpenedWithPrinters(const std::optional<mervin::printing::Preferences> &saved,
-                                         QPrinter &fresh)
+                                         QPrinter *fresh)
 {
     const QPrinterInfo info = printerInfo(printerCombo_->currentData().toString());
-    setDefaultPaper(fresh, info.defaultPageSize());
+    if (fresh)
+        initializePaper(*fresh, info);
+    else
+        setDefaultPaper(*given_, info.defaultPageSize());
+    const QPrinter &printer = fresh ? *fresh : *given_;
     {
         // One change, as restorePreferences() makes it. Half-applied defaults must not
         // reach the preview or the QPrinter.
         const QSignalBlocker copies(copiesSpin_), colour(colorCombo_), twoSided(twoSidedCheck_),
             toFile(printToFile_);
-        takePrinterDefaults(fresh);
+        takePrinterDefaults(printer);
         if (!saved || !saved->printToFile) {
             printToFile_->setChecked(false);
             printerCombo_->setEnabled(true);
             twoSidedCheck_->setEnabled(true);
-            refreshPaperSizes(fresh.pageLayout().pageSize());
+            refreshPaperSizes(printer.pageLayout().pageSize());
         }
     }
     printerSelectionChanged_ = false;
@@ -1138,9 +1151,8 @@ void PrintDialog::useSystemDialogue()
         if (current.units() != layout.units() || current.margins() != layout.margins())
             printer_->setPageMargins(layout.margins(), layout.units());
     }
-    printer_->setCopyCount(nativeSettings_.copies);
-    printer_->setColorMode(nativeSettings_.colour);
-    printer_->setDuplex(nativeSettings_.duplex);
+    applyJobOptions(*printer_, nativeSettings_.copies, nativeSettings_.colour,
+                    nativeSettings_.duplex);
     printer_->setFromTo(nativeSettings_.from, nativeSettings_.to);
     printer_->setPrintRange(nativeSettings_.range);
     useSystemDialog_ = true;
@@ -1320,7 +1332,7 @@ void PrintDialog::prepared(const QString &name, std::shared_ptr<Preparation> res
         // Without a QPrinter for the printer, the defaults come from the given one, and the
         // saved choices still apply.
         if (preferences() == shown.shown)
-            showOpenedWithPrinters(shown.saved, usable ? *printer_ : *given_);
+            showOpenedWithPrinters(shown.saved, usable ? printer_ : nullptr);
         return;
     }
     // While the user picked no other paper or printer and pressed neither Print nor the

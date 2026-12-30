@@ -2465,7 +2465,7 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         // A default printer added since the last search joins the list it opens with.
         if (search && info == printers.cend() && !selected.isNull())
             printers.append({selected.printerName(), selected.description(), selected});
-        PrintDialog::setDefaultPaper(*printer, selected.defaultPageSize());
+        PrintDialog::initializePaper(*printer, selected);
     }
     // Where a search runs ahead, a chosen printer's QPrinter is prepared on another thread
     // too, as Qt asks the print server for it.
@@ -2508,6 +2508,11 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         delete native.data();
         if (!accepted || !owner || !page || !page->isUsable())
             return;
+        const QPageLayout layout = printer->pageLayout();
+        if (!layout.isValid()) {
+            deliverPrintFailure(page, tr("Could not start the print job."));
+            return;
+        }
         const auto pageLayoutSettings = settings;
         settings = {};
         // The system dialog selects the printer and paper. Repetition and page
@@ -2539,7 +2544,6 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         // Remember only accepted Print choices, including the settings it used.
         const bool toFile = printer->outputFormat() == QPrinter::PdfFormat
             || !printer->outputFileName().isEmpty();
-        const QPageLayout layout = printer->pageLayout();
         preferences.setDestination(printer->printerName(), toFile, layout.pageSize());
         preferences.orientation = layout.orientation();
         preferences.copies = printer->copyCount();

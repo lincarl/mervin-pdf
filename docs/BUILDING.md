@@ -77,10 +77,12 @@ for converting an empty CBOR URL to JSON. Mervin does not currently parse CBOR.
 Mervin's [Windows printing patch](../scripts/qt-patches/0004-qtbase-report-windows-print-failures.patch)
 makes `QPainter::end()` return `false` when the final `EndPage` or `EndDoc` call
 fails. This lets Mervin warn the user when Windows cannot finish a print job.
-It reads the accepted paper and margins from Windows without reapplying them.
+It reads the accepted paper and margins from the initial Windows printer
+context without reapplying them or querying the default a second time.
 This keeps custom dimensions, including sizes reported by PostScript drivers.
 Qt keeps the dimensions Windows lists for each paper form in tenths of a
-millimeter. It uses them to match the default and accepted paper before
+millimeter. It uses them alongside the driver's paper ID and form name to
+match the default and accepted paper before
 rounding can obscure the difference between two sizes. For layout, Qt uses
 the driver's dimensions when they differ from the standard by more than
 three points.

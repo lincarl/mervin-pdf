@@ -134,6 +134,9 @@ public:
     // thread can start, it runs on the calling thread when the result is requested.
     static std::future<QList<QPrinterInfo>> findPrinters();
 
+    // Use only on a new QPrinter. The Windows engine already resolved the default
+    // form, but setPrinterName() can carry over the previous printer's form.
+    static QPageSize initializePaper(QPrinter &fresh, const QPrinterInfo &info);
     static void setDefaultPaper(QPrinter &printer, const QPageSize &paper);
 
     // Valid after exec() == Accepted, when useSystemDialog() == false.
@@ -162,7 +165,7 @@ private:
     void replaceSelectedPrinter(const QString &removed);
     void takePrinterDefaults(const QPrinter &printer);
     void showOpenedWithPrinters(const std::optional<mervin::printing::Preferences> &saved,
-                                QPrinter &fresh);
+                                QPrinter *fresh);
     void refreshCapabilities(const mervin::printing::Printers &printers);
     bool onPrinter(const QPrinter &printer, const QString &name) const;
     enum class Use { Ready, Failed, Waiting };
