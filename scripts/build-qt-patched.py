@@ -46,10 +46,11 @@ def recipe() -> dict:
     required = {
         "0001-libpng-update-to-1.6.59.patch", "0002-pcre2-update-to-10.49.patch",
         "0003-qtbase-fix-empty-cbor-url.patch",
+        "0004-qtbase-report-windows-print-failures.patch",
     }
     patches = {p.name: digest(p) for p in sorted(PATCH_DIR.glob("*.patch"))}
     if not required <= patches.keys():
-        raise RuntimeError("The required Qt security patches are missing")
+        raise RuntimeError("Required Qt patches are missing")
     return {
         "qt": VERSION,
         "modules": MODULES,

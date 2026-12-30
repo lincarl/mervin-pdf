@@ -19,7 +19,8 @@ including historical prereleases. Preserve the old `v1.64.8` and `v1.64.9` tags.
 The first candidate under this policy is therefore `v1.64.10-rc1`.
 
 CI and all packaging lanes select the patched Qt 6.12.0 source SDK with libpng
-1.6.59, PCRE2 10.49 and Qt's CVE-2026-105924 fix. See
+1.6.59, PCRE2 10.49, Qt's CVE-2026-105924 fix and
+[Mervin's Windows printing fix](BUILDING.md#patched-qt-source-build). See
 [SDK preparation and caching](CI.md#patched-qt-sdk-caches). A restored SDK must
 pass provenance, inventory and API checks before packaging. Source and workflow
 revision requirements, every main build and all installer checks remain in force.

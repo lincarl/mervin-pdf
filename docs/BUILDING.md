@@ -74,6 +74,11 @@ to 10.49, preserving Qt's configuration and symbol prefixes. It also applies
 Qt's official [CVE-2026-105924 patch](https://download.qt.io/official_releases/qt/6.12/CVE-2026-105924-qtbase-6.12.diff)
 for converting an empty CBOR URL to JSON. Mervin does not currently parse CBOR.
 
+Mervin's [Windows printing patch](../scripts/qt-patches/0004-qtbase-report-windows-print-failures.patch)
+makes `QPainter::end()` return `false` when the final `EndPage` or `EndDoc` call
+fails. This lets Mervin warn the user when Windows cannot finish a print job.
+Rebuild Qt in a new destination if your SDK predates this patch.
+
 The builder needs Python 3.12 or newer, Git, CMake, Ninja and the platform's C++
 compiler. Run Windows builds from an x64 MSVC developer shell. Linux builds
 also need development headers for OpenGL/EGL, X11/XCB, xkbcommon, Wayland,

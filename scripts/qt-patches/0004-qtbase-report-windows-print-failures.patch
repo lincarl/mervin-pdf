@@ -1,0 +1,35 @@
+Report failures when finishing a native Windows print job in Qt 6.12.0.
+
+Modified by Mervin PDF on 2026-12-30.
+Source https://github.com/qt/qtbase/blob/v6.12.0/src/printsupport/platform/windows/qprintengine_win.cpp
+Return false to QPainter::end() if the final EndPage or EndDoc fails.
+Always attempt both calls and preserve Qt's warnings and cleanup.
+
+diff --git a/src/printsupport/platform/windows/qprintengine_win.cpp b/src/printsupport/platform/windows/qprintengine_win.cpp
+--- a/src/printsupport/platform/windows/qprintengine_win.cpp
++++ b/src/printsupport/platform/windows/qprintengine_win.cpp
+@@ -159,10 +159,15 @@ bool QWin32PrintEngine::end()
+     QAlphaPaintEngine::end();
+     if (!continueCall())
+         return true;
+-
++
++    bool ok = true;
+     if (d->hdc) {
+-        if (EndPage(d->hdc) <= 0) // end; printing done
++        if (EndPage(d->hdc) <= 0) {
+             qErrnoWarning("QWin32PrintEngine::end: EndPage failed (%p)", d->hdc);
+-        if (EndDoc(d->hdc) <= 0)
++            ok = false;
++        }
++        if (EndDoc(d->hdc) <= 0) {
+             qErrnoWarning("QWin32PrintEngine::end: EndDoc failed");
++            ok = false;
++        }
+     }
+@@ -170,4 +175,4 @@ bool QWin32PrintEngine::end()
+     d->state = QPrinter::Idle;
+     d->reinit = true;
+-    return true;
++    return ok;
+ }
