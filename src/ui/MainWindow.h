@@ -342,6 +342,7 @@ private:
     void setCommandBarMode(bool recentActive); // hide/show doc-only toolbar widget
     void syncFindToggle();          // toolbar search button follows the current find card
     void syncOcrAction();           // OCR follows the visible document and stays inactive on Recent
+    void syncFormAction();
     void updateRecentButton();      // sync Recent button and document tab selection
     void syncDocTabBar();           // rebuild docTabBar_ to match tabs_
     void updateTabGlyphs();         // tint each doc tab's glyph (accent on the active tab)

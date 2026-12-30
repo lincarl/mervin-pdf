@@ -213,7 +213,7 @@ constexpr ShortcutRow kShortcuts[] = {
     //: Keyboard shortcut list: turn the measuring tool on or off. Use the verb or the word
     //: for measuring, in the form that reads naturally in this list.
     {QT_TRANSLATE_NOOP("SettingsDialog", "Measure"), "Ctrl+Shift+M"},
-    //: Keyboard shortcut list: turn the form filling tool on or off.
+    //: Keyboard shortcut list and toolbar tooltip: turn the form filling tool on or off.
     {QT_TRANSLATE_NOOP("SettingsDialog", "Fill forms"), "Ctrl+Shift+F"},
     //: Keyboard shortcut list (verb): print the document.
     {QT_TRANSLATE_NOOP("SettingsDialog", "Print"), "Ctrl+P"},

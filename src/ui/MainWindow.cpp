@@ -953,6 +953,7 @@ void MainWindow::createActions()
     // collision on European keyboards). Enabled only for documents with fields.
     formAction_ = new QAction(tr("Fill &Forms"), this);
     formAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F));
+    formAction_->setToolTip(SettingsDialog::tr("Fill forms"));
     formAction_->setCheckable(true);
     connect(formAction_, &QAction::toggled, this, &MainWindow::toggleForms);
 
@@ -1307,6 +1308,7 @@ void MainWindow::createToolBar()
     addSep();
     addDocAction(ocrAction_); // rubber-band a region and recognise its text
     addDocAction(measureAction_);
+    addDocAction(formAction_);
     addDocAction(commentAction_); // opens the Comment window (highlight + comment)
     addDocAction(printAction_);
     addDocAction(findCardAction_);
@@ -1328,9 +1330,6 @@ void MainWindow::createToolBar()
     });
     dcLayout->addWidget(comfortButton_);
     syncComfortButton();
-
-    // Fill Forms is intentionally NOT on the command bar - it lives only in the
-    // ⋯ menu (and Ctrl+Shift+F). The toolbar stays focused on the common actions.
 
     commandLayout->addWidget(docControls_);
 
@@ -1368,10 +1367,7 @@ void MainWindow::createMenus()
     // Layout mirrors the design's Main Menu popover: a flat list grouped by
     // section headers (addSectionHeader), with an icon on every
     // command and a check on the toggle/layout items. Icons are assigned in
-    // applyActionIcons() so they re-tint with the theme. Page operations are no
-    // longer here - they moved to the toolbar's Document button. Nor are the
-    // commands that have a toolbar button: Print, Fit Page, Fit Width, Comment,
-    // OCR Selection and Measure.
+    // applyActionIcons() so they re-tint with the theme.
 
     // View - full screen, the spread toggle and Always on Top.
     //: Section heading in the main menu (noun): how the document is shown.
@@ -1404,13 +1400,11 @@ void MainWindow::createMenus()
     }
     mainMenu->addSeparator();
 
-    // Text & Forms - Select All plus the form tools.
     //: Section heading in the main menu (nouns). Its items select all of the document's
-    //: text and fill in or highlight form fields. The ampersand means "and", not a
+    //: text and highlight form fields. The ampersand means "and", not a
     //: keyboard mnemonic.
     addSectionHeader(mainMenu, tr("Text & Forms"));
     mainMenu->addAction(selectAllAction_);
-    mainMenu->addAction(formAction_);
     mainMenu->addAction(highlightFormFieldsAction_);
     mainMenu->addSeparator();
 
@@ -1441,7 +1435,7 @@ void MainWindow::createMenus()
     for (QAction *a : {newTabAction_, newWindowAction_, closeTabAction_, findAction_,
                        findNextAction_, findPrevAction_, copyAction_, zoomInAction_,
                        zoomOutAction_, fitPageAction_, fitWidthAction_, rotateLeftAction_,
-                       rotateRightAction_, ocrAction_, measureAction_, printAction_})
+                       rotateRightAction_, ocrAction_, measureAction_, formAction_, printAction_})
         addAction(a);
 }
 
@@ -1759,10 +1753,8 @@ void MainWindow::setUiEnabled(bool enabled)
                        copyAction_, selectAllAction_, measureAction_})
         a->setEnabled(docEnabled);
     syncOcrAction();
-    // Fill Forms is additionally gated on the document actually having fields.
+    syncFormAction();
     ViewerWidget *v = currentViewer();
-    if (formAction_)
-        formAction_->setEnabled(docEnabled && v && v->hasFormFields());
     // Highlight / Comment are available for any PDF document (any PDF can carry
     // annotations); disabled for non-PDF formats and when no document is open.
     const bool annot = docEnabled && v && v->hasAnnotationSupport();
@@ -2125,6 +2117,17 @@ void MainWindow::syncOcrAction()
     QSignalBlocker block(ocrAction_);
     ocrAction_->setEnabled(v != nullptr);
     ocrAction_->setChecked(v && v->ocrMode());
+}
+
+void MainWindow::syncFormAction()
+{
+    if (!formAction_)
+        return;
+    ViewerWidget *v = recentActive_ ? nullptr : currentViewer();
+    const bool enabled = v && v->hasFormFields();
+    formAction_->setEnabled(enabled);
+    QSignalBlocker block(formAction_);
+    formAction_->setChecked(enabled && v->formMode());
 }
 
 void MainWindow::syncFindToggle()
@@ -2680,14 +2683,7 @@ void MainWindow::wireCurrentViewer(ViewerWidget *v)
         if (statusInfo_ && !t.isEmpty())
             statusInfo_->setText(t);
     });
-    // Form filling: keep the Fill-Forms toggle in sync (e.g. Esc leaves the tool),
-    // and refresh the Save button's enabled state when a field is filled.
-    viewerConns_ << connect(v, &ViewerWidget::formModeChanged, this, [this](bool on) {
-        if (formAction_ && formAction_->isChecked() != on) {
-            QSignalBlocker block(formAction_);
-            formAction_->setChecked(on);
-        }
-    });
+    viewerConns_ << connect(v, &ViewerWidget::formModeChanged, this, &MainWindow::syncFormAction);
     viewerConns_ << connect(v, &ViewerWidget::formEditsChanged, this,
                             [this] { updateForCurrentTab(); });
     // Annotations: keep the Highlight / Comment toggles in sync (e.g. Esc leaves
@@ -2755,10 +2751,6 @@ void MainWindow::wireCurrentViewer(ViewerWidget *v)
                                         //: Context menu item: save the clicked page as a new PDF.
                                         tr("Save Page As"));
                                 }
-                                // Four of these rows are the ☰ menu's own actions
-                                // and are already hint-less; without this the two
-                                // Rotate rows would be the only ones still
-                                // carrying a "Ctrl+Shift+…" column.
                                 hideShortcutHints(&menu);
                                 // The menu runs its own event loop, in which another
                                 // document can take the view. The menu then closes,
@@ -2781,12 +2773,7 @@ void MainWindow::wireCurrentViewer(ViewerWidget *v)
         QSignalBlocker block(measureAction_);
         measureAction_->setChecked(v->measureToolEnabled());
     }
-    // Reflect this viewer's form-fill state (and seed its highlight setting).
     v->setHighlightFormFields(settings_.highlightFormFields);
-    if (formAction_) {
-        QSignalBlocker block(formAction_);
-        formAction_->setChecked(v->formMode());
-    }
     if (commentAction_) {
         QSignalBlocker block(commentAction_);
         commentAction_->setChecked(v->commentToolEnabled());
@@ -3055,15 +3042,11 @@ void MainWindow::toggleMeasure(bool on)
 
 void MainWindow::toggleForms(bool on)
 {
-    auto *t = currentTab();
-    if (!t || t->isBusy()) {
-        if (formAction_ && formAction_->isChecked()) {
-            QSignalBlocker block(formAction_);
-            formAction_->setChecked(false);
-        }
+    ViewerWidget *v = recentActive_ ? nullptr : currentViewer();
+    if (!v || !v->hasFormFields()) {
+        syncFormAction();
         return;
     }
-    ViewerWidget *v = t->viewer();
     if (on) {
         v->setOcrMode(false);     // forms, measure and OCR are mutually exclusive
         v->setMeasureMode(false);
