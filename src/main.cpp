@@ -1,12 +1,14 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QPointer>
 #include <QLocale>
 #include <QSettings>
 #include <QSet>
+#include <QTemporaryFile>
 #include <QTimer>
 
 #include "app/Relaunch.h"
@@ -25,6 +27,7 @@
 #include "ocr/OcrProvisioner.h"
 #include "ocr/TessdataManager.h"
 #include "print/PrinterSearch.h"
+#include "print/PrintTiming.h"
 #include "ui/Icons.h"
 #include "ui/MainWindow.h"
 #include "mervin_version.h"
@@ -70,6 +73,7 @@ namespace {
 struct CliOptions
 {
     QString profileDir;
+    QString printTimingLog;
     bool profileError = false; // --profile present but its directory missing
     bool quitAfterStartup = false;
     QString language;
@@ -242,6 +246,9 @@ void attachParentConsole()
 int runUi(QApplication &app, const CliOptions &cli, const QStringList &cliPaths,
           std::unique_ptr<SingleInstanceServer> server, bool ownsState)
 {
+    if (!cli.printTimingLog.isEmpty())
+        mervin::printing::PrintTiming::enable(cli.printTimingLog);
+
     // Here rather than in main, so a launch that only hands its files to the running
     // copy does not decode the icon's frames.
     QApplication::setWindowIcon(mervin::icons::applicationIcon());
@@ -409,11 +416,9 @@ int runUi(QApplication &app, const CliOptions &cli, const QStringList &cliPaths,
         });
     }
 
-    // Start asynchronous update handling after first paint in the primary process; skip startup
-    // timing runs. Settings changes cancel background work through WindowManager. Without an
-    // Updater, Settings offers no update check.
+    // Without an Updater, Settings offers no manual update check either.
     std::optional<mervin::Updater> updater;
-    if (ownsState) {
+    if (ownsState && cli.printTimingLog.isEmpty()) {
         updater.emplace();
         updater->setCloseWindowsHandler([&wm] { return wm.tryCloseAllForUpdate(); });
         QObject::connect(&wm, &mervin::WindowManager::autoUpdateChanged, &*updater,
@@ -454,11 +459,26 @@ int main(int argc, char *argv[])
     QApplication::setDesktopFileName(QStringLiteral("mervin-pdf"));
 #endif
 
-    const CliOptions cli = parseCli(QApplication::arguments());
+    CliOptions cli = parseCli(QApplication::arguments());
     if (cli.profileError) {
         std::fprintf(stderr, "MervinPDF: --profile requires a directory "
                              "(--profile <dir> or --profile=<dir>)\n");
         return 2;
+    }
+    const QDir appDir(QApplication::applicationDirPath());
+    if (QFileInfo(appDir, QStringLiteral("print-timing.enabled")).isFile()) {
+        const QFileInfo profile(appDir, QStringLiteral("profile"));
+        const QFileInfo log(appDir, QStringLiteral("print-timing.log"));
+        cli.profileDir = profile.absoluteFilePath();
+        cli.printTimingLog = log.absoluteFilePath();
+        QTemporaryFile probe(QDir(cli.profileDir).filePath(QStringLiteral(".check-XXXXXX")));
+        QFile logFile(cli.printTimingLog);
+        if (profile.isSymLink() || profile.isJunction() || !QDir().mkpath(cli.profileDir)
+            || !probe.open() || log.isSymLink() || (log.exists() && !log.isFile())
+            || !logFile.open(QIODevice::WriteOnly | QIODevice::Append)) {
+            std::fprintf(stderr, "MervinPDF: cannot write the print timing profile or log\n");
+            return 2;
+        }
     }
     if (!cli.profileDir.isEmpty()) {
         // Redirect ALL persisted state before anything resolves a path or the

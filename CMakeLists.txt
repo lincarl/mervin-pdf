@@ -360,6 +360,8 @@ add_library(mervin_app STATIC
     src/print/PrintPreviewWidget.h
     src/print/PrintServer.cpp
     src/print/PrintServer.h
+    src/print/PrintTiming.cpp
+    src/print/PrintTiming.h
     src/print/PrinterSearch.cpp
     src/print/PrinterSearch.h
     src/dialogs/SettingsDialog.cpp

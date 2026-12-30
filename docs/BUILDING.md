@@ -256,6 +256,28 @@ $env:Path = "C:\dev-tools\mervin-qt-6.12.0-patched\sdk\bin;" + $env:Path
 .\build\x64-release\MervinPDF.exe --profile "C:\dev-temp\mervin-review-abcd\profile" "path\to\generated-test.pdf"
 ```
 
+### Time the Print dialog with the temporary Windows x64 build
+
+1. Extract the entire diagnostic ZIP into a new writable folder. Check that
+   `print-timing.enabled` is beside `MervinPDF.exe` before running the executable
+   directly. No installation is needed. The marker keeps settings in a separate
+   `profile` folder, leaves PDF associations alone and disables update checks.
+2. Open a sample PDF without personal data. Press Ctrl+P, wait for the page
+   preview to appear, then click **Cancel**. Repeat twice more on the same
+   document without restarting Mervin PDF or changing printers.
+3. Quit the diagnostic copy. Check `print-timing.log` beside the executable for
+   personal data before sharing only that log. Keep the PDF and `profile`
+   folder private.
+
+Each time the dialog closes, the app appends one group of timings.
+`opening` counts from 1 on each launch. `elapsed_us` gives microseconds since
+the Print command and `step_us` gives the time since the preceding event.
+Windows printer queries use numbers in discovery order. `dialog_first_paint`
+marks the window painting its background, and `dialog_after_paint` marks the
+next turn of the event loop after painting the controls. Neither measures
+the physical display. `preview_first_paint` records the rendered page.
+The time at `dialog_closed` includes the wait for user input.
+
 ## Package
 
 Build a self-contained tree and the per-user MSI installer. The release build is the

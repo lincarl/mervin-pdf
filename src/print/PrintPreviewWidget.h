@@ -12,6 +12,9 @@ namespace mervin {
 
 class Document;
 class RenderEngine;
+namespace printing {
+class PrintTiming;
+}
 
 // Shows one output sheet fitted to the widget. The caller keeps the engine and
 // print document alive until this widget is destroyed. Rendering uses the
@@ -22,7 +25,7 @@ class PrintPreviewWidget : public QWidget
 
 public:
     PrintPreviewWidget(RenderEngine *engine, Document *document, int rotation,
-                       QWidget *parent = nullptr);
+                       QWidget *parent = nullptr, printing::PrintTiming *timing = nullptr);
     ~PrintPreviewWidget() override;
 
     void setPage(int zeroBasedPage, const QPageLayout &layout,
@@ -55,6 +58,7 @@ private:
     void requestImage();
     const QImage &preparedImage(const QSize &deviceSize);
 
+    printing::PrintTiming *timing_;
     RenderEngine *engine_;
     Document *document_;
     int rotation_;

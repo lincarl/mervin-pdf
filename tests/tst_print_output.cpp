@@ -9,6 +9,7 @@
 #include "dialogs/PrintPasswordDialog.h"
 #include "print/PrintLayout.h"
 #include "print/PrintServer.h"
+#include "print/PrintTiming.h"
 #include "print/PrinterSearch.h"
 #include "print/PrintPreviewWidget.h"
 #include "recent/PathKey.h"
@@ -47,6 +48,7 @@
 #include <QPrinter>
 #include <QPrinterInfo>
 #include <QRadioButton>
+#include <QRegularExpression>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTemporaryDir>
@@ -519,6 +521,7 @@ private slots:
     void printDoesNotWaitForPageAccess();
     void selectedPagesReachOutput_data();
     void selectedPagesReachOutput();
+    void cancelledPrintTimingsAppendWithoutPrivateNames();
     void printPreferencesPersistOnlyAfterPrint();
 #ifdef Q_OS_LINUX
     void printerSwitchSavesOnlyWithPrint();
@@ -605,6 +608,72 @@ void TstPrintOutput::cleanup()
     QCoreApplication::processEvents();
     QVERIFY(Document::waitForCloses(10000));
     QVERIFY(appfiles::flush(10000));
+}
+
+void TstPrintOutput::cancelledPrintTimingsAppendWithoutPrivateNames()
+{
+    WindowManager manager;
+    MainWindow *window = manager.createWindow();
+    QVERIFY(testing::openAndWait(*window, sourcePath_));
+    const QString logPath = files_.filePath("print-timing.log");
+    printing::PrintTiming::enable(logPath);
+    const auto disable = qScopeGuard([] { printing::PrintTiming::enable({}); });
+
+    const QStringList required{
+        "print_action", "document_prepared", "printer_list", "dialog_constructed",
+        "preferences_checked", "dialog_exec", "dialog_first_paint", "preview_requested",
+        "preview_ready", "preview_first_paint", "dialog_closed",
+#ifdef Q_OS_WIN
+        "qprinter_constructed", "printer_names",
+#endif
+    };
+    const QStringList allowed = required + QStringList{
+        "printer_setup", "qprinter_begin", "qprinter_constructed", "printer_query",
+        "default_printer_details", "default_paper_read", "default_paper_applied",
+        "orientation_applied", "driver_defaults_begin", "driver_defaults_read",
+        "dialog_controls_built", "paper_sizes_loaded", "preview_configured", "dialog_show",
+        "dialog_after_paint",
+        "layout_begin", "layout_complete", "paper_capabilities_begin", "paper_capabilities_read",
+        "driver_settings_begin", "driver_selected", "driver_paper_applied", "driver_settings_applied"
+    };
+    const QRegularExpression record(QStringLiteral(
+        R"(^opening=([1-9]\d*) elapsed_us=(\d+)(?: step_us=\d+)? )"
+        R"(event=([a-z_]+)(?: ordinal=([1-9]\d*))?$)"));
+    QByteArray previous;
+    quint64 opening = 0;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        QVERIFY(inspectPrintAndCancel(*window, [](PrintDialog &dialog) {
+            auto *preview = dialog.findChild<PrintPreviewWidget *>();
+            QVERIFY(preview);
+            QTRY_VERIFY_WITH_TIMEOUT(preview->isReady() && preview->conversions() > 0, 10000);
+        }));
+        const QByteArray log = bytes(logPath);
+        QVERIFY(log.startsWith(previous) && log.endsWith('\n'));
+        const auto appended = QString::fromLatin1(log.sliced(previous.size()));
+        QStringList events;
+        qint64 elapsed = 0;
+        for (const QString &line : appended.split('\n', Qt::SkipEmptyParts)) {
+            const auto match = record.match(line);
+            QVERIFY(match.hasMatch());
+            const auto id = match.captured(1).toULongLong();
+            if (events.isEmpty())
+                QVERIFY(id > opening);
+            else
+                QCOMPARE(id, opening);
+            opening = id;
+            const auto time = match.captured(2).toLongLong();
+            QVERIFY(time >= elapsed);
+            elapsed = time;
+            const QString event = match.captured(3);
+            QVERIFY(allowed.contains(event));
+            events.append(event);
+            if (event == "printer_query")
+                QCOMPARE(match.captured(4).toInt(), events.count(event));
+        }
+        for (const QString &event : required)
+            QVERIFY2(events.count(event) == 1, qPrintable(event));
+        previous = log;
+    }
 }
 
 // Accepted choices survive restart per document, while Cancel preserves the last Print.

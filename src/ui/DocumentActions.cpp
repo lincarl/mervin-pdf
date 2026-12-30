@@ -12,6 +12,7 @@
 #include "print/PageRange.h"
 #include "print/PrintLayout.h"
 #include "print/PrintServer.h"
+#include "print/PrintTiming.h"
 #include "print/PrinterSearch.h"
 #include "render/Document.h"
 #include "render/MeasureContent.h"
@@ -2297,6 +2298,7 @@ void MainWindow::deliverMergeDialog(TabPage *tab, const std::shared_ptr<MergeReq
 // Retains captured print choices and any prepared document across owner moves.
 struct MainWindow::PrintRequest
 {
+    mervin::printing::PrintTiming timing;
     std::shared_ptr<mervin::DocumentLifetime> liveLifetime;
     std::shared_ptr<PreparedPrintDocument> prepared;
     int pageCount = 0;
@@ -2312,6 +2314,7 @@ struct MainWindow::PrintRequest
 void MainWindow::printDocument()
 {
     const OperationScope operation(this);
+    auto request = std::make_shared<PrintRequest>();
     TabPage *tab = currentTab();
     ViewerWidget *viewer = currentViewer();
     if (!tab || !tab->isUsable() || !viewer)
@@ -2325,7 +2328,6 @@ void MainWindow::printDocument()
     viewer->commitActiveAnnotEditor();
     if (!owner || !page || !view || !page->isUsable() || !view->document())
         return;
-    auto request = std::make_shared<PrintRequest>();
     request->liveLifetime = viewer->document()->lifetime();
     request->pageCount = viewer->pageCount();
     request->currentPage = viewer->currentPage();
@@ -2339,11 +2341,13 @@ void MainWindow::printDocument()
         pageSize.transpose();
     request->orientation = pageSize.width() > pageSize.height()
         ? QPageLayout::Landscape : QPageLayout::Portrait;
+    request->timing.mark("document_prepared");
     if (!viewer->hasMeasurements()) {
         showPrintDialog(tab, request);
         return;
     }
     const auto measurements = collectMeasureDoc(viewer);
+    request->timing.mark("measurements_collected");
     const auto opener = engine_->opener();
     const QString password = tab->password();
     request->prepared = std::make_shared<PreparedPrintDocument>();
@@ -2381,6 +2385,7 @@ void MainWindow::printDocument()
         prepared.document.reset(opener->open(flat, password, &request->error).release());
     };
     prepare.finished = [page = QPointer<TabPage>(tab), request] {
+        request->timing.mark("measurements_prepared");
         if (page)
             deliverPrintDialog(page, request);
     };
@@ -2435,6 +2440,9 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         return;
     Document *document = request->prepared ? request->prepared->document.get()
                                            : tab->viewer()->document();
+    auto &timing = request->timing;
+    auto *trace = timing.enabled() ? &timing : nullptr;
+    timing.mark("printer_setup");
     mervin::printing::PrinterSearch *search = wm_ ? wm_->printerSearch() : nullptr;
     std::unique_ptr<QPrinter> printer;
     mervin::printing::PrinterList list;
@@ -2445,13 +2453,16 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         list = std::move(ready.list);
         details = ready.details;
     } else {
-        auto found = PrintDialog::findPrinters();
+        auto found = PrintDialog::findPrinters(trace);
+        timing.mark("qprinter_begin");
         printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
+        timing.mark("qprinter_constructed");
         list.printers = mervin::printing::printersFrom(found.get());
         // QPrinter chose the default printer, or the first one when there is none.
         if (printer->outputFormat() == QPrinter::NativeFormat)
             list.defaultName = printer->printerName();
     }
+    timing.mark("printer_list");
     mervin::printing::Printers &printers = list.printers;
     if (printer->outputFormat() == QPrinter::NativeFormat) {
         const auto info = std::ranges::find(printers, printer->printerName(),
@@ -2466,28 +2477,40 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         // A default printer added since the last search joins the list it opens with.
         if (search && info == printers.cend() && !selected.isNull())
             printers.append({selected.printerName(), selected.description(), selected});
+        timing.mark("default_printer_details");
         const QPageSize defaultSize = selected.defaultPageSize();
-        if (defaultSize.isValid())
+        timing.mark("default_paper_read");
+        if (defaultSize.isValid()) {
             printer->setPageSize(defaultSize);
+            timing.mark("default_paper_applied");
+        }
     }
     printer->setPageOrientation(request->orientation);
+    timing.mark("orientation_applied");
     // Where a search runs ahead, a chosen printer's QPrinter is prepared on another thread
     // too, as Qt asks the print server for it.
     const QPointer<PrintDialog> dialog(new PrintDialog(
         printer.get(), engine_, document, request->rotation, request->orientation,
         request->currentPage + 1, request->baseName, this, {}, std::move(list), {}, {}, {},
-        search ? PrintDialog::backgroundPreparer() : PrintDialog::PrinterPreparer()));
+        search ? PrintDialog::backgroundPreparer() : PrintDialog::PrinterPreparer(), trace));
+    timing.mark("dialog_constructed");
     if (search) {
         connect(search, &mervin::printing::PrinterSearch::found, dialog.data(),
                 &PrintDialog::updatePrinters);
         connect(search, &mervin::printing::PrinterSearch::endedWithoutList, dialog.data(),
                 &PrintDialog::searchEndedWithoutList);
     }
-    if (wm_) {
-        if (const auto saved = wm_->printPreferences(request->sourceKey))
+    {
+        const auto saved = wm_ ? wm_->printPreferences(request->sourceKey) : std::nullopt;
+        timing.mark("preferences_checked");
+        if (saved) {
             dialog->restorePreferences(*saved);
+            timing.mark("preferences_restored");
+        }
     }
+    timing.dialogExec();
     const bool accepted = dialog->exec() == QDialog::Accepted;
+    timing.closed();
     QList<int> pages;
     mervin::printing::Settings settings;
     mervin::printing::Preferences preferences;

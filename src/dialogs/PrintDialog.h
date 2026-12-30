@@ -38,6 +38,9 @@ namespace mervin {
 class Document;
 class PrintPreviewWidget;
 class RenderEngine;
+namespace printing {
+class PrintTiming;
+}
 }
 
 // Configures the supplied printer and previews the same layout and settings used by the
@@ -107,7 +110,8 @@ public:
                 PaperQuery paperQuery = {},
                 std::optional<mervin::printing::PrinterList> printers = std::nullopt,
                 PrinterCheck printerCheck = {}, PrinterSwitch printerSwitch = {},
-                PrinterLookup printerLookup = {}, PrinterPreparer preparer = {});
+                PrinterLookup printerLookup = {}, PrinterPreparer preparer = {},
+                mervin::printing::PrintTiming *timing = nullptr);
 
     // With a preparer, the QPrinter the dialog prepared for the chosen printer, which
     // replaces the one it was given. Null while the given one is in use.
@@ -132,7 +136,8 @@ public:
     // Each search can wait for network discovery. On Linux it runs on another thread,
     // so a caller can construct its QPrinter in the meantime. Elsewhere, and when no
     // thread can start, it runs on the calling thread when the result is requested.
-    static std::future<QList<QPrinterInfo>> findPrinters();
+    static std::future<QList<QPrinterInfo>> findPrinters(
+        mervin::printing::PrintTiming *timing = nullptr);
 
     // Valid after exec() == Accepted, when useSystemDialog() == false.
     QList<int> selectedPages() const { return pages_; } // 1-based, in print order
@@ -149,6 +154,7 @@ public:
 
 private:
     void showEvent(QShowEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
     void endOpening();
     void growToFitSettings();
@@ -195,6 +201,7 @@ private:
     bool applyPrinterSettings(QString *error);
     void updateNavigation();
 
+    mervin::printing::PrintTiming *timing_;
     QPrinter *printer_; // the given one or prepared_
     QPrinter *given_; // non-owning
     // Set only with a preparer, which then puts the QPrinter on another printer.

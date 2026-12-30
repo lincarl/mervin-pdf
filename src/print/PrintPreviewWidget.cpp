@@ -1,5 +1,6 @@
 #include "print/PrintPreviewWidget.h"
 
+#include "print/PrintTiming.h"
 #include "render/Document.h"
 #include "render/RenderEngine.h"
 #include "ui/ThemeTokens.h"
@@ -25,8 +26,8 @@ quint64 nextPreviewId()
 } // namespace
 
 PrintPreviewWidget::PrintPreviewWidget(RenderEngine *engine, Document *document, int rotation,
-                                       QWidget *parent)
-    : QWidget(parent), engine_(engine), document_(document), rotation_(rotation)
+                                       QWidget *parent, printing::PrintTiming *timing)
+    : QWidget(parent), timing_(timing), engine_(engine), document_(document), rotation_(rotation)
     , requester_(nextPreviewId())
 {
     setMinimumSize(240, 220);
@@ -48,6 +49,8 @@ PrintPreviewWidget::PrintPreviewWidget(RenderEngine *engine, Document *document,
         imageScale_ = result.scale;
         imageOrigin_ = requestedSource_.topLeft();
         message_ = result.ok && !image_.isNull() ? QString() : tr("Could not render this page.");
+        if (timing_ && isReady())
+            timing_->mark("preview_ready");
         update();
         emit previewReady();
     });
@@ -201,6 +204,8 @@ void PrintPreviewWidget::requestImage()
     // Black and white thresholds colours without antialiasing, as printing does.
     request.antialias = !monochrome;
     request.epoch = ++generation_;
+    if (timing_)
+        timing_->mark("preview_requested");
     engine_->submit(request);
 }
 
@@ -275,6 +280,10 @@ void PrintPreviewWidget::paintEvent(QPaintEvent *)
         }
     }
     painter.restore();
+    if (timing_ && !prepared.isNull() && !target.isEmpty()) {
+        timing_->mark("preview_first_paint");
+        timing_ = nullptr;
+    }
 }
 
 void PrintPreviewWidget::resizeEvent(QResizeEvent *event)

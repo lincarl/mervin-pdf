@@ -6,6 +6,7 @@
 #include "print/PageRange.h"
 #include "print/PrintServer.h"
 #include "print/PrintPreviewWidget.h"
+#include "print/PrintTiming.h"
 #include "render/Document.h"
 #include "ui/Icons.h"
 #include "ui/Theme.h"
@@ -164,8 +165,10 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                          const QString &suggestedFileName, QWidget *parent, PaperQuery paperQuery,
                          std::optional<mervin::printing::PrinterList> available,
                          PrinterCheck printerCheck, PrinterSwitch printerSwitch,
-                         PrinterLookup printerLookup, PrinterPreparer preparer)
+                         PrinterLookup printerLookup, PrinterPreparer preparer,
+                         mervin::printing::PrintTiming *timing)
     : QDialog(parent)
+    , timing_(timing)
     , printer_(printer)
     , given_(printer)
     , preparer_(std::move(preparer))
@@ -467,7 +470,11 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
 
     twoSidedCheck_ = new QCheckBox(tr("Print on both sides"), optionsBox);
     twoSidedCheck_->setObjectName(QStringLiteral("printTwoSided"));
+    if (timing_)
+        timing_->mark("driver_defaults_begin");
     takePrinterDefaults(*printer_);
+    if (timing_)
+        timing_->mark("driver_defaults_read");
     twoSidedCheck_->setEnabled(!printToFile_->isChecked());
     connect(printToFile_, &QCheckBox::toggled, twoSidedCheck_, &QWidget::setDisabled);
     optionsForm->addRow(tr("Two-sided:"), twoSidedCheck_);
@@ -493,7 +500,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     previewTitle->setFont(titleFont);
     previewTitle->setContentsMargins(8, 4, 8, 4);
     previewColumn->addWidget(previewTitle);
-    preview_ = new mervin::PrintPreviewWidget(engine, document, rotation, this);
+    preview_ = new mervin::PrintPreviewWidget(engine, document, rotation, this, timing_);
     preview_->setObjectName(QStringLiteral("printPreview"));
     preview_->setMinimumSize(300, 240);
     previewColumn->addWidget(preview_, 1);
@@ -665,13 +672,19 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
         }
     });
 
+    if (timing_)
+        timing_->mark("dialog_controls_built");
     const QRect screenArea = screen() ? screen()->availableGeometry() : QRect(0, 0, 1280, 900);
     resize(qMin(1180, screenArea.width() - 60), qMin(800, screenArea.height() - 80));
     updatePageLayoutControls();
     // The settings column has its width now. Printers found later must not widen it.
     printerCombo->keepWidth();
     refreshPaperSizes(currentSize);
+    if (timing_)
+        timing_->mark("paper_sizes_loaded");
     refreshPreview();
+    if (timing_)
+        timing_->mark("preview_configured");
     // Wrapped selection captions must not push navigation over the preview.
     mervin::followLayoutMinimum(*this, QSize(800, 480));
     opening_ = Opening{preferences(), std::nullopt, false};
@@ -1396,10 +1409,26 @@ void PrintDialog::showEvent(QShowEvent *event)
 {
     QDialog::showEvent(event);
     if (!event->spontaneous()) {
-        QTimer::singleShot(0, this, [this] {
+        if (timing_)
+            timing_->mark("dialog_show");
+        QTimer::singleShot(0, this, [this, timing = timing_] {
+            if (timing)
+                timing->mark("layout_begin");
             growToFitSettings();
+            if (timing)
+                timing->mark("layout_complete");
             preview_->renderNow();
         });
+    }
+}
+
+void PrintDialog::paintEvent(QPaintEvent *event)
+{
+    QDialog::paintEvent(event);
+    if (timing_) {
+        timing_->mark("dialog_first_paint");
+        QTimer::singleShot(0, this, [timing = timing_] { timing->mark("dialog_after_paint"); });
+        timing_ = nullptr;
     }
 }
 
@@ -1662,8 +1691,26 @@ void PrintDialog::queuePreview(bool leading)
     previewTimer_->start();
 }
 
-std::future<QList<QPrinterInfo>> PrintDialog::findPrinters()
+std::future<QList<QPrinterInfo>> PrintDialog::findPrinters(mervin::printing::PrintTiming *timing)
 {
+#ifdef Q_OS_WIN
+    if (timing && timing->enabled()) {
+        // Keep Qt's availablePrinters() order and deferred execution on the GUI thread.
+        return std::async(std::launch::deferred, [timing] {
+            const QStringList names = QPrinterInfo::availablePrinterNames();
+            timing->mark("printer_names");
+            QList<QPrinterInfo> printers;
+            printers.reserve(names.size());
+            for (const QString &name : names) {
+                printers.append(QPrinterInfo::printerInfo(name));
+                timing->mark("printer_query", printers.size());
+            }
+            return printers;
+        });
+    }
+#else
+    Q_UNUSED(timing)
+#endif
     const auto search = [] { return QPrinterInfo::availablePrinters(); };
 #ifdef Q_OS_LINUX
     // Qt creates its print support on first use without locking, so create it here.
@@ -1770,6 +1817,8 @@ const PrintDialog::PaperCapabilities &PrintDialog::selectedPaperCapabilities()
     const QString name = printerCombo_->currentData().toString();
     auto found = paperCapabilities_.constFind(name);
     if (found == paperCapabilities_.cend()) {
+        if (timing_)
+            timing_->mark("paper_capabilities_begin");
         PaperCapabilities capabilities;
         if (paperQuery_) {
             capabilities = paperQuery_(name);
@@ -1779,6 +1828,8 @@ const PrintDialog::PaperCapabilities &PrintDialog::selectedPaperCapabilities()
                             info.minimumPhysicalPageSize(), info.maximumPhysicalPageSize()};
         }
         found = paperCapabilities_.insert(name, std::move(capabilities));
+        if (timing_)
+            timing_->mark("paper_capabilities_read");
     }
     return found.value();
 }
@@ -1819,6 +1870,8 @@ void PrintDialog::refreshPaperSizes(const QPageSize &preferred)
 
 bool PrintDialog::applyPrinterSettings(QString *error)
 {
+    if (timing_)
+        timing_->mark("driver_settings_begin");
     // Device changes reset driver properties, so apply every explicit option afterwards.
     const bool toFile = printToFile_->isChecked();
     const QString name = printerCombo_->currentData().toString();
@@ -1841,6 +1894,8 @@ bool PrintDialog::applyPrinterSettings(QString *error)
         else
             switchPrinter(name);
     }
+    if (timing_)
+        timing_->mark("driver_selected");
     printer_->setFullPage(false);
     QPageSize paper = paperSizeCombo_->currentData().value<QPageSize>();
     if (!toFile)
@@ -1851,6 +1906,8 @@ bool PrintDialog::applyPrinterSettings(QString *error)
     }
     printer_->setPageOrientation(landscapeRadio_->isChecked() ? QPageLayout::Landscape
                                                              : QPageLayout::Portrait);
+    if (timing_)
+        timing_->mark("driver_paper_applied");
 
     QPageLayout pageLayout = printer_->pageLayout();
     pageLayout.setUnits(QPageLayout::Point);
@@ -1869,6 +1926,8 @@ bool PrintDialog::applyPrinterSettings(QString *error)
                                                                           : QPrinter::GrayScale);
     printer_->setDuplex(!toFile && twoSidedCheck_->isChecked() ? nativeDuplex(duplexMode_)
                                                              : QPrinter::DuplexNone);
+    if (timing_)
+        timing_->mark("driver_settings_applied");
     return true;
 }
 
