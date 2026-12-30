@@ -11,6 +11,7 @@
 #include "io/JobContext.h"
 #include "print/PageRange.h"
 #include "print/PrintLayout.h"
+#include "print/PrintOutput.h"
 #include "print/PrintServer.h"
 #include "print/PrinterSearch.h"
 #include "render/Document.h"
@@ -49,6 +50,7 @@
 #include <QScreen>
 #include <QSet>
 #include <QScopeGuard>
+#include <QStandardPaths>
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QTemporaryDir>
@@ -57,6 +59,10 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QWidgetAction>
+
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 #include <algorithm>
 #include <unordered_map>
@@ -128,8 +134,8 @@ struct PrintResult
     int submittedPages = 0; // counted once per page, never once per band
 };
 
-// The most raster pixels one printed band holds. While Qt's PDF engine, which Print to
-// file and CUPS printers use, draws a band, it holds about 8 bytes a pixel: the render
+// The most raster pixels one printed band holds. While Qt's PDF engine, which PDF
+// output and CUPS printers use, draws a band, it holds about 8 bytes a pixel: the render
 // (RGB888, or Grayscale8 once converted), the engine's ARGB32 copy, and its samples or
 // soft mask. 2^24 pixels keep that near 135 MB on any sheet and quality, while a Letter
 // or A4 sheet at 300 dpi (8.4 and 8.7 million pixels) still prints as one image. Qt's
@@ -2414,6 +2420,39 @@ void MainWindow::deliverPrintDialog(TabPage *tab, const std::shared_ptr<PrintReq
     });
 }
 
+std::optional<mervin::printing::PrintOutput> mervin::printing::systemPrintOutput(
+    QWidget *parent, QPrinter::OutputFormat format, const QString &fileName, const QString &baseName)
+{
+    if (format != QPrinter::NativeFormat || fileName != QStringLiteral("FILE:"))
+        return PrintOutput{fileName, format == QPrinter::PdfFormat || !fileName.isEmpty()};
+
+    // Windows would prompt inside StartDoc on the worker, without the tab's owner.
+    const QPointer<QWidget> owner(parent);
+    const QString title = QCoreApplication::translate("PrintDialog", "Print to file");
+    const QString base = baseName.isEmpty() ? QCoreApplication::translate("PrintDialog", "document")
+                                            : baseName;
+    QString directory = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    if (directory.isEmpty())
+        directory = QDir::homePath();
+    QString suggested = QDir(directory).filePath(base + QStringLiteral(".prn"));
+    while (owner) {
+        const QPointer<QFileDialog> picker(new QFileDialog(owner, title, suggested,
+                                                           QStringLiteral("*.prn")));
+        picker->setAcceptMode(QFileDialog::AcceptSave);
+        picker->setDefaultSuffix(QStringLiteral("prn"));
+        const bool accepted = picker->exec() == QDialog::Accepted;
+        const QString path = accepted && picker ? picker->selectedFiles().value(0) : QString();
+        delete picker.data();
+        if (!owner || path.isEmpty())
+            return std::nullopt;
+        if (path.endsWith(QStringLiteral(".prn"), Qt::CaseInsensitive))
+            return PrintOutput{path, false};
+        // Overwrite consent must cover the final name, including the suffix.
+        suggested = path + QStringLiteral(".prn");
+    }
+    return std::nullopt;
+}
+
 // Collects printer choices on the GUI, then transfers all output calls to a tab worker.
 void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintRequest> &request)
 {
@@ -2498,6 +2537,7 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     delete dialog.data();
     if (!accepted || !owner || !page || !page->isUsable())
         return;
+    mervin::printing::PrintOutput output;
     if (system) {
         const QPointer<QPrintDialog> native(new QPrintDialog(printer.get(), this));
         native->setMinMax(1, request->pageCount);
@@ -2513,6 +2553,12 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             deliverPrintFailure(page, tr("Could not start the print job."));
             return;
         }
+        const auto selected = mervin::printing::systemPrintOutput(
+            this, printer->outputFormat(), printer->outputFileName(), request->baseName);
+        if (!selected || !owner || !page || !page->isUsable()
+            || page->viewer()->document()->lifetime() != request->liveLifetime)
+            return;
+        output = *selected;
         const auto pageLayoutSettings = settings;
         settings = {};
         // The system dialog selects the printer and paper. Repetition and page
@@ -2542,9 +2588,7 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         }
         // The native dialog can change the destination, paper and page selection.
         // Remember only accepted Print choices, including the settings it used.
-        const bool toFile = printer->outputFormat() == QPrinter::PdfFormat
-            || !printer->outputFileName().isEmpty();
-        preferences.setDestination(printer->printerName(), toFile, layout.pageSize());
+        preferences.setDestination(printer->printerName(), output.pdf, layout.pageSize());
         preferences.orientation = layout.orientation();
         preferences.copies = printer->copyCount();
         using mervin::printing::DuplexMode;
@@ -2561,6 +2605,9 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
                 ? mervin::printing::PageSelection::Current : mervin::printing::PageSelection::All;
         preferences.fromPage = printer->fromPage();
         preferences.toPage = printer->toPage();
+    } else {
+        output.path = printer->outputFileName();
+        output.pdf = !output.path.isEmpty();
     }
     if (pages.isEmpty())
         return;
@@ -2572,7 +2619,6 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     };
     auto work = std::make_shared<Work>();
     work->printer = std::move(printer);
-    const QString output = work->printer->outputFileName();
     const QString printerName = work->printer->printerName().isEmpty()
         ? QCoreApplication::translate("PrintDialog", "Print to file") : work->printer->printerName();
     QSet<QString> open = openFileKeys(wm_ ? wm_->openTabPaths() : tabPaths());
@@ -2580,18 +2626,25 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     const auto lifetime = document->lifetime();
     auto result = std::make_shared<PrintResult>();
     TabPage::Operation print;
-    print.destination = output.isEmpty() ? QString() : QFileInfo(output).absolutePath();
+    print.destination = output.path.isEmpty() ? QString() : QFileInfo(output.path).absolutePath();
     print.work = [work, request, lifetime, pages, settings, printerName, output, open, result,
                   page] {
         // Once output begins, every QPrinter call and its destruction stays here.
         auto printer = std::move(work->printer);
         std::unique_ptr<QTemporaryDir> stage;
-        if (!output.isEmpty()) {
-            if (!mervin::job::writing(QFileInfo(output).absolutePath()))
+        QString staged;
+        if (!output.path.isEmpty()) {
+            if (!mervin::job::writing(QFileInfo(output.path).absolutePath()))
                 return;
-            const QString key = mervin::fileKey(QFileInfo(output));
+            const QFileInfo destination(output.path);
+            const QString key = mervin::fileKey(destination);
             if (open.contains(key) || !mervin::job::reserveDestinations({key})) {
                 result->failure = PrintResult::Failure::DestinationOpen;
+                return;
+            }
+            if (!output.pdf && (!key.endsWith(QStringLiteral(".prn"), Qt::CaseInsensitive)
+                                || (!destination.exists() && destination.isSymbolicLink()))) {
+                result->failure = PrintResult::Failure::Start;
                 return;
             }
             if (!mervin::job::writing(QDir::tempPath()))
@@ -2602,7 +2655,15 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
                 result->error = stage->errorString();
                 return;
             }
-            printer->setOutputFileName(stage->filePath(QStringLiteral("printed.pdf")));
+            staged = stage->filePath(output.stageName());
+            if (!output.pdf)
+                staged = QDir::toNativeSeparators(staged);
+            printer->setOutputFileName(staged);
+            if (!output.pdf && (printer->outputFormat() != QPrinter::NativeFormat
+                                || printer->outputFileName() != staged)) {
+                result->failure = PrintResult::Failure::Start;
+                return;
+            }
         }
         // Qt's CUPS engine sends the job from here, where CUPS would ask on the terminal
         // for a password the print server wants, and reports no refusal.
@@ -2623,19 +2684,36 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         // QPrinter can keep the PDF engine's file open until destruction on Windows.
         printer.reset();
         mervin::printing::testing::checkpoint({mervin::printing::testing::Phase::PrinterClosed,
-            0, 0, stage ? stage->filePath(QStringLiteral("printed.pdf")) : QString()});
+                                               0, 0, staged});
         mervin::printing::testing::checkpoint({mervin::printing::testing::Phase::PublishFile,
-                                               0, 0, output});
-        if (!output.isEmpty() && result->failure == PrintResult::Failure::None
-            && !mervin::job::stopped()
-            && !mervin::DocumentOutput::replace(stage->filePath(QStringLiteral("printed.pdf")),
-                                               output, &result->error))
+                                               0, 0, output.path});
+        if (output.path.isEmpty() || result->failure != PrintResult::Failure::None
+            || mervin::job::stopped())
+            return;
+#ifdef Q_OS_WIN
+        // EndDoc can return while the driver still writes. Deny writers through the copy.
+        HANDLE file = INVALID_HANDLE_VALUE;
+        const auto close = qScopeGuard([&] {
+            if (file != INVALID_HANDLE_VALUE)
+                CloseHandle(file);
+        });
+        if (!output.pdf) {
+            file = CreateFileW(reinterpret_cast<LPCWSTR>(staged.utf16()), GENERIC_READ,
+                               FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            LARGE_INTEGER size{};
+            if (file == INVALID_HANDLE_VALUE || !GetFileSizeEx(file, &size) || size.QuadPart <= 0) {
+                result->failure = PrintResult::Failure::End;
+                return;
+            }
+        }
+#endif
+        if (!mervin::DocumentOutput::replace(staged, output.path, &result->error))
             result->failure = PrintResult::Failure::Write;
     };
     // Output paths identify staged Print to file, whose private bytes are discarded.
     // A native job can have irreversible side effects even after Stop releases its tab.
     print.settled = [page, result, output](bool stopped) {
-        if (page && stopped && output.isEmpty() && result->submittedPages > 0) {
+        if (page && stopped && output.path.isEmpty() && result->submittedPages > 0) {
             //: Warning after stopping a native printer job. Pages already submitted
             //: to the printer system may be on paper, even if backend cancellation worked.
             deliverPrintFailure(page, tr("Pages sent to the printer may already have printed."));
@@ -2683,7 +2761,7 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             message = tr("The print server did not accept the print job.");
             break;
         }
-        if (output.isEmpty() && result->submittedPages > 0
+        if (output.path.isEmpty() && result->submittedPages > 0
             && result->failure != PrintResult::Failure::Refused) {
             //: Warning after a native print failure. Submitted pages cannot be retracted.
             message += QStringLiteral("\n\n")

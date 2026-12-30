@@ -2161,10 +2161,16 @@ printer searches, the thread then closes its CUPS connection, which holds the cr
 sent, and forgets a changed user name. The queue check before the job still refuses
 password requests, as above, so the dialog comes when the job is sent.
 
-Print to file reserves and checks the destination against source and open tabs before
-output begins. QPrinter writes a private local PDF, then closes before the worker
-replaces the destination through DocumentOutput. Stop before that guarded replacement
-keeps the destination's previous bytes. Closing tabs or windows commits active
+Print to file reserves and checks the destination against the source and open tabs before
+output begins. Mervin's own dialog writes a PDF. The Windows system dialog can also
+request the printer driver's output with `FILE:`. Mervin asks for a `.prn` filename
+before starting that job. Cancelling leaves the previous choices and file intact.
+Both paths write to a private temporary file and close the printer before the worker
+replaces the destination through DocumentOutput. On Windows the worker checks that
+the driver's file is nonempty and denies writers while copying it. If the driver
+still has it open for writing, the copy fails and Windows can delay temporary file
+cleanup. Stop before the guarded replacement keeps the destination's previous bytes.
+Closing tabs or windows commits active
 editors and offers Save, Discard, or Cancel for unsaved changes.
 
 Split retains overwrite and password consent with its source tab until that tab
@@ -2301,7 +2307,9 @@ custom or native print dialog. Cancel does not replace them. The record keeps
 printer identity, paper dimensions and key, orientation, page selection, copies,
 scale mode and custom percentage, colour, quality, alignment and duplex binding mode.
 For printer output, both dialogs also save the driver's paper name and Windows
-paper ID when available. Print to file omits these printer-specific details.
+paper ID when available. This includes Windows driver output to a `.prn` file.
+PDF export omits these printer-specific details. Choosing a `.prn` file does
+not make the next job export a PDF or send it to a file automatically.
 The record never includes an output filename or a calculated automatic scale.
 Reopening the document preserves these choices, and removing its history entry
 removes them.

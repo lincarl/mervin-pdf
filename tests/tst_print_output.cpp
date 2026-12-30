@@ -8,6 +8,7 @@
 #include "dialogs/PrintDialog.h"
 #include "dialogs/PrintPasswordDialog.h"
 #include "print/PrintLayout.h"
+#include "print/PrintOutput.h"
 #include "print/PrintServer.h"
 #include "print/PrinterSearch.h"
 #include "print/PrintPreviewWidget.h"
@@ -520,6 +521,8 @@ private slots:
     void selectedPagesReachOutput_data();
     void selectedPagesReachOutput();
     void printPreferencesPersistOnlyAfterPrint();
+    void windowsPrintToFileUsesDriver();
+    void windowsPrintToFileCanCancel();
 #ifdef Q_OS_LINUX
     void printerSwitchSavesOnlyWithPrint();
 #endif
@@ -605,6 +608,62 @@ void TstPrintOutput::cleanup()
     QCoreApplication::processEvents();
     QVERIFY(Document::waitForCloses(10000));
     QVERIFY(appfiles::flush(10000));
+}
+
+void TstPrintOutput::windowsPrintToFileUsesDriver()
+{
+    QWidget owner;
+    const QString pdf = files_.filePath("driver.pdf");
+    QStringList suggestions;
+    QTimer driver;
+    connect(&driver, &QTimer::timeout, &owner, [&] {
+        auto *picker = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+        if (!picker)
+            return;
+        auto *name = picker->findChild<QLineEdit *>("fileNameEdit");
+        if (!name || picker->parentWidget() != &owner || suggestions.size() >= 2) {
+            picker->reject();
+            return;
+        }
+        suggestions.append(QFileInfo(picker->selectedFiles().value(0)).fileName());
+        name->setText(QDir::toNativeSeparators(suggestions.size() == 1 ? pdf : pdf + ".prn"));
+        QMetaObject::invokeMethod(picker, "accept", Qt::DirectConnection);
+    });
+    driver.start(10);
+    const auto selected = printing::systemPrintOutput(&owner, QPrinter::NativeFormat,
+                                                       "FILE:", "report");
+    QVERIFY(selected);
+    QCOMPARE(selected->path, pdf + ".prn");
+    QCOMPARE(suggestions, (QStringList{"report.prn", "driver.pdf.prn"}));
+    QVERIFY(!selected->pdf);
+    QCOMPARE(QFileInfo(selected->stageName()).suffix(), QStringLiteral("prn"));
+    const auto queue = printing::systemPrintOutput(&owner, QPrinter::NativeFormat, {}, "report");
+    QVERIFY(queue);
+    QVERIFY(!queue->pdf);
+    QVERIFY(queue->path.isEmpty());
+    const auto file = printing::systemPrintOutput(&owner, QPrinter::PdfFormat, pdf, "report");
+    QVERIFY(file);
+    QVERIFY(file->pdf);
+    QCOMPARE(file->path, pdf);
+    QCOMPARE(QFileInfo(file->stageName()).suffix(), QStringLiteral("pdf"));
+}
+
+void TstPrintOutput::windowsPrintToFileCanCancel()
+{
+    QWidget owner;
+    bool cancelled = false;
+    QTimer driver;
+    connect(&driver, &QTimer::timeout, &owner, [&] {
+        if (auto *picker = qobject_cast<QFileDialog *>(QApplication::activeModalWidget())) {
+            picker->reject();
+            cancelled = true;
+        }
+    });
+    driver.start(10);
+    const auto selected = printing::systemPrintOutput(&owner, QPrinter::NativeFormat,
+                                                       "FILE:", "report");
+    QVERIFY(cancelled);
+    QVERIFY(!selected);
 }
 
 // Accepted choices survive restart per document, while Cancel preserves the last Print.
