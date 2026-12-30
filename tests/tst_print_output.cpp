@@ -522,6 +522,8 @@ private slots:
     void selectedPagesReachOutput_data();
     void selectedPagesReachOutput();
     void cancelledPrintTimingsAppendWithoutPrivateNames();
+    void previewTimingIdentifiesPaintedImageDuringResize();
+    void cancelledPrintReportsTimingWriteFailure();
     void printPreferencesPersistOnlyAfterPrint();
 #ifdef Q_OS_LINUX
     void printerSwitchSavesOnlyWithPrint();
@@ -621,8 +623,8 @@ void TstPrintOutput::cancelledPrintTimingsAppendWithoutPrivateNames()
 
     const QStringList required{
         "print_action", "document_prepared", "printer_list", "dialog_constructed",
-        "preferences_checked", "dialog_exec", "dialog_first_paint", "preview_requested",
-        "preview_ready", "preview_first_paint", "dialog_closed",
+        "preferences_checked", "dialog_exec", "dialog_first_paint", "preview_first_paint",
+        "dialog_closed",
 #ifdef Q_OS_WIN
         "qprinter_constructed", "printer_names",
 #endif
@@ -632,7 +634,7 @@ void TstPrintOutput::cancelledPrintTimingsAppendWithoutPrivateNames()
         "default_printer_details", "default_paper_read", "default_paper_applied",
         "orientation_applied", "driver_defaults_begin", "driver_defaults_read",
         "dialog_controls_built", "paper_sizes_loaded", "preview_configured", "dialog_show",
-        "dialog_after_paint",
+        "dialog_after_paint", "preview_requested", "preview_ready", "preview_failed",
         "layout_begin", "layout_complete", "paper_capabilities_begin", "paper_capabilities_read",
         "driver_settings_begin", "driver_selected", "driver_paper_applied", "driver_settings_applied"
     };
@@ -652,6 +654,11 @@ void TstPrintOutput::cancelledPrintTimingsAppendWithoutPrivateNames()
         const auto appended = QString::fromLatin1(log.sliced(previous.size()));
         QStringList events;
         qint64 elapsed = 0;
+        int printers = 0;
+        int requested = 0;
+        int completed = 0;
+        int ready = 0;
+        bool painted = false;
         for (const QString &line : appended.split('\n', Qt::SkipEmptyParts)) {
             const auto match = record.match(line);
             QVERIFY(match.hasMatch());
@@ -667,13 +674,101 @@ void TstPrintOutput::cancelledPrintTimingsAppendWithoutPrivateNames()
             const QString event = match.captured(3);
             QVERIFY(allowed.contains(event));
             events.append(event);
-            if (event == "printer_query")
-                QCOMPARE(match.captured(4).toInt(), events.count(event));
+            const int ordinal = match.captured(4).toInt();
+            if (event == "printer_query") {
+                ++printers;
+                QCOMPARE(ordinal, printers);
+            } else if (event == "preview_requested") {
+                QVERIFY(!painted);
+                ++requested;
+                QCOMPARE(ordinal, requested);
+            } else if (event == "preview_ready" || event == "preview_failed") {
+                QVERIFY(!painted);
+                QCOMPARE(ordinal, requested);
+                QVERIFY(ordinal > completed);
+                completed = ordinal;
+                if (event == "preview_ready")
+                    ready = ordinal;
+            } else if (event == "preview_first_paint") {
+                QVERIFY(ready > 0);
+                QCOMPARE(ordinal, ready);
+                painted = true;
+            } else {
+                QCOMPARE(ordinal, 0);
+            }
         }
         for (const QString &event : required)
             QVERIFY2(events.count(event) == 1, qPrintable(event));
         previous = log;
     }
+}
+
+void TstPrintOutput::previewTimingIdentifiesPaintedImageDuringResize()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    const QString logPath = files_.filePath("preview-timing.log");
+    printing::PrintTiming::enable(logPath);
+    const auto disable = qScopeGuard([] { printing::PrintTiming::enable({}); });
+    printing::PrintTiming timing;
+    PrintPreviewWidget preview(&engine, document.get(), 0, nullptr, &timing);
+    const QPageLayout layout(QPageSize(QPageSize::A4), QPageLayout::Portrait,
+                             QMarginsF(), QPageLayout::Point);
+    const auto request = [&](int size, const printing::Settings &settings = {}) {
+        preview.resize(size, size);
+        preview.setPage(0, layout, settings);
+        preview.renderNow();
+    };
+    timing.dialogExec();
+    printing::Settings invalid;
+    invalid.layoutMode = printing::PageLayoutMode::Repeat;
+    invalid.rows = 0;
+    request(300, invalid);
+    request(350);
+    request(400);
+    QTRY_VERIFY_WITH_TIMEOUT(preview.isReady(), 10000);
+    request(450);
+    const QImage painted = preview.grab().toImage();
+    QVERIFY(!redPageBounds(painted).isEmpty());
+    request(500);
+    timing.closed();
+
+    QList<QByteArray> events;
+    for (const auto &line : bytes(logPath).split('\n')) {
+        if (line.contains("event=preview_"))
+            events.append(line.mid(line.indexOf("event=") + 6));
+    }
+    const QList<QByteArray> expected{
+        "preview_requested ordinal=1", "preview_failed ordinal=1",
+        "preview_requested ordinal=2", "preview_requested ordinal=3",
+        "preview_ready ordinal=3", "preview_requested ordinal=4", "preview_first_paint ordinal=3"
+    };
+    QCOMPARE(events, expected);
+}
+
+void TstPrintOutput::cancelledPrintReportsTimingWriteFailure()
+{
+    WindowManager manager;
+    MainWindow *window = manager.createWindow();
+    QVERIFY(testing::openAndWait(*window, sourcePath_));
+    QTemporaryDir logs;
+    QVERIFY(logs.isValid());
+    printing::PrintTiming::enable(logs.filePath("print-timing.log"));
+    const auto disable = qScopeGuard([] { printing::PrintTiming::enable({}); });
+    QString warning;
+    QTimer dismiss;
+    connect(&dismiss, &QTimer::timeout, window, [&] {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+            if (box->icon() == QMessageBox::Warning && box->parentWidget() == window)
+                warning = box->text();
+            box->accept();
+        }
+    });
+    dismiss.start(10);
+    QVERIFY(inspectPrintAndCancel(*window, [&](PrintDialog &) { QVERIFY(logs.remove()); }));
+    QVERIFY(warning.contains("Could not save:"));
+    QVERIFY(warning.contains("print-timing.log"));
 }
 
 // Accepted choices survive restart per document, while Cancel preserves the last Print.

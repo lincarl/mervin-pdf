@@ -1,5 +1,6 @@
 #include "security/QpdfWorker.h"
 
+#include "app/PrintTimingApplication.h"
 #include "i18n/UiLanguage.h"
 #include "io/JobContext.h"
 #include "security/MeasureExport.h"
@@ -465,11 +466,17 @@ public:
 #ifdef MERVIN_TEST_QPDF_EXECUTABLE
         const QString executable = QStringLiteral(MERVIN_TEST_QPDF_EXECUTABLE);
 #else
-        const QString name = QStringLiteral(MERVIN_QPDF_EXECUTABLE);
-        QString executable = QDir(QCoreApplication::applicationDirPath()).filePath(name);
-        // Tests are built in a child directory of the application target.
-        if (!QFileInfo::exists(executable))
-            executable = QDir(QCoreApplication::applicationDirPath()).absoluteFilePath("../" + name);
+        QString executable;
+        if (isPrintTimingApplication()) {
+            executable = QCoreApplication::applicationFilePath();
+        } else {
+            const QString name = QStringLiteral(MERVIN_QPDF_EXECUTABLE);
+            const QDir appDir(QCoreApplication::applicationDirPath());
+            executable = appDir.filePath(name);
+            // Tests are built in a child directory of the application target.
+            if (!QFileInfo::exists(executable))
+                executable = appDir.absoluteFilePath("../" + name);
+        }
 #endif
         process.start(executable, {QStringLiteral("--internal-qpdf-worker")});
     }

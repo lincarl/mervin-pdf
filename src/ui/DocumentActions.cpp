@@ -2510,7 +2510,7 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     }
     timing.dialogExec();
     const bool accepted = dialog->exec() == QDialog::Accepted;
-    timing.closed();
+    const auto timingError = timing.closed();
     QList<int> pages;
     mervin::printing::Settings settings;
     mervin::printing::Preferences preferences;
@@ -2523,6 +2523,13 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             printer = std::move(chosen);
     }
     delete dialog.data();
+    if (owner && timingError) {
+        QString message = tr("Could not save:\n%1");
+        if (!timingError->isEmpty())
+            message += '\n' + *timingError;
+        tellInWindow(owner, QMessageBox::Warning, tr("Print"), message,
+                     QStringLiteral("print-timing.log"));
+    }
     if (!accepted || !owner || !page || !page->isUsable())
         return;
     if (system) {

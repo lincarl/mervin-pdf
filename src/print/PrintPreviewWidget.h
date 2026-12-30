@@ -59,6 +59,8 @@ private:
     const QImage &preparedImage(const QSize &deviceSize);
 
     printing::PrintTiming *timing_;
+    qsizetype requestOrdinal_ = 0;
+    qsizetype imageOrdinal_ = 0;
     RenderEngine *engine_;
     Document *document_;
     int rotation_;

@@ -11,6 +11,7 @@
 #include <QTemporaryFile>
 #include <QTimer>
 
+#include "app/PrintTimingApplication.h"
 #include "app/Relaunch.h"
 #include "app/WindowManager.h"
 #include "platform/ExternalOpen.h"
@@ -465,12 +466,14 @@ int main(int argc, char *argv[])
                              "(--profile <dir> or --profile=<dir>)\n");
         return 2;
     }
-    const QDir appDir(QApplication::applicationDirPath());
-    if (QFileInfo(appDir, QStringLiteral("print-timing.enabled")).isFile()) {
+    if (mervin::isPrintTimingApplication()) {
+        const QDir appDir(QApplication::applicationDirPath());
         const QFileInfo profile(appDir, QStringLiteral("profile"));
         const QFileInfo log(appDir, QStringLiteral("print-timing.log"));
         cli.profileDir = profile.absoluteFilePath();
         cli.printTimingLog = log.absoluteFilePath();
+        if (cli.language.isEmpty())
+            cli.language = QString::fromLatin1(mervin::i18n::kEnglish);
         QTemporaryFile probe(QDir(cli.profileDir).filePath(QStringLiteral(".check-XXXXXX")));
         QFile logFile(cli.printTimingLog);
         if (profile.isSymLink() || profile.isJunction() || !QDir().mkpath(cli.profileDir)

@@ -258,16 +258,22 @@ $env:Path = "C:\dev-tools\mervin-qt-6.12.0-patched\sdk\bin;" + $env:Path
 
 ### Time the Print dialog with the temporary Windows x64 build
 
-1. Extract the entire diagnostic ZIP into a new writable folder. Check that
-   `print-timing.enabled` is beside `MervinPDF.exe` before running the executable
-   directly. No installation is needed. The marker keeps settings in a separate
-   `profile` folder, leaves PDF associations alone and disables update checks.
-2. Open a sample PDF without personal data. Press Ctrl+P, wait for the page
+This is a temporary investigation branch. Close its pull request without
+merging. Start any speed fix from `main` to keep these probes out of releases.
+
+1. Extract the entire diagnostic ZIP into a new writable folder. Run
+   `MervinPDF-Print-Timing.exe` from there. Keep its name and the accompanying
+   `print-timing.enabled` file. Either enables the isolated `profile` folder,
+   skips initial downloads and update checks, and leaves PDF associations
+   alone. The test copy starts in English and needs no installation.
+2. Press Ctrl+O and open the included `Print sample.pdf`. Press Ctrl+P, wait for the page
    preview to appear, then click **Cancel**. Repeat twice more on the same
    document without restarting Mervin PDF or changing printers.
 3. Quit the diagnostic copy. Check `print-timing.log` beside the executable for
    personal data before sharing only that log. Keep the PDF and `profile`
-   folder private.
+   folder private. Mention if the delay only occurs in the installed copy
+   or for a document printed before. Cancel leaves printer choices unsaved,
+   so this test isolates a fresh document and skips restoring old settings.
 
 Each time the dialog closes, the app appends one group of timings.
 `opening` counts from 1 on each launch. `elapsed_us` gives microseconds since
@@ -275,7 +281,8 @@ the Print command and `step_us` gives the time since the preceding event.
 Windows printer queries use numbers in discovery order. `dialog_first_paint`
 marks the window painting its background, and `dialog_after_paint` marks the
 next turn of the event loop after painting the controls. Neither measures
-the physical display. `preview_first_paint` records the rendered page.
+the physical display. Match preview requests to results and the first painted
+page by their preview ordinal, independent of printer numbering.
 The time at `dialog_closed` includes the wait for user input.
 
 ## Package

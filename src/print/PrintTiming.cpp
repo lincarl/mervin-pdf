@@ -1,8 +1,7 @@
 #include "print/PrintTiming.h"
 
 #include <QFile>
-
-#include <algorithm>
+#include <QFileInfo>
 
 namespace mervin::printing {
 
@@ -22,6 +21,7 @@ PrintTiming::PrintTiming()
     static quint64 nextOpening = 0;
     clock_.start();
     opening_ = ++nextOpening;
+    recorded_.insert("print_action");
     samples_.append({"print_action", 0, 0});
 }
 
@@ -29,10 +29,11 @@ void PrintTiming::mark(const char *event, qsizetype ordinal)
 {
     if (!enabled())
         return;
-    if (dialogOpen_ && std::ranges::any_of(samples_, [event](const Sample &sample) {
-            return qstrcmp(sample.event, event) == 0;
-        }))
-        return;
+    if (!ordinal) {
+        if (dialogOpen_ && recorded_.contains(event))
+            return;
+        recorded_.insert(event);
+    }
     samples_.append({event, clock_.nsecsElapsed() / 1000, ordinal});
 }
 
@@ -42,10 +43,10 @@ void PrintTiming::dialogExec()
     dialogOpen_ = true;
 }
 
-void PrintTiming::closed()
+std::optional<QString> PrintTiming::closed()
 {
     if (!enabled())
-        return;
+        return std::nullopt;
     const qint64 closedUs = clock_.nsecsElapsed() / 1000;
     clock_.invalidate();
     const QByteArray prefix = "opening=" + QByteArray::number(opening_) + " elapsed_us=";
@@ -61,9 +62,14 @@ void PrintTiming::closed()
         previous = sample.elapsedUs;
     }
     text += prefix + QByteArray::number(closedUs) + " event=dialog_closed\n";
+    const QFileInfo log(timingLogPath);
+    if (log.isSymLink() || log.isJunction() || (log.exists() && !log.isFile()))
+        return QString{};
     QFile file(timingLogPath);
-    if (file.open(QIODevice::WriteOnly | QIODevice::Append))
-        file.write(text);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Append)
+        || file.write(text) != text.size() || !file.flush())
+        return file.errorString();
+    return std::nullopt;
 }
 
 }

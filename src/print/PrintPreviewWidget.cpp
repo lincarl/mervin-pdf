@@ -49,8 +49,10 @@ PrintPreviewWidget::PrintPreviewWidget(RenderEngine *engine, Document *document,
         imageScale_ = result.scale;
         imageOrigin_ = requestedSource_.topLeft();
         message_ = result.ok && !image_.isNull() ? QString() : tr("Could not render this page.");
-        if (timing_ && isReady())
-            timing_->mark("preview_ready");
+        if (timing_) {
+            imageOrdinal_ = requestOrdinal_;
+            timing_->mark(isReady() ? "preview_ready" : "preview_failed", imageOrdinal_);
+        }
         update();
         emit previewReady();
     });
@@ -175,22 +177,27 @@ void PrintPreviewWidget::requestImage()
     // raster would be too large there. The preview says so too, even when its own
     // smaller raster would render.
     const double printDpi = std::max(72, settings_.qualityDpi);
-    if (plan.isEmpty()
-        || printing::rasterPlan(pagePoints_, printable, settings_, printDpi).isEmpty()) {
-        engine_->cancelRequests(requester_);
-        ++generation_;
-        requestedScale_ = 0;
-        requestedSource_ = {};
-        message_ = tr("Could not render this page.");
-        update();
-        emit previewReady();
-        return;
-    }
-    if (qFuzzyCompare(plan.scale, requestedScale_) && plan.source == requestedSource_
+    const bool invalid = plan.isEmpty()
+        || printing::rasterPlan(pagePoints_, printable, settings_, printDpi).isEmpty();
+    if (!invalid && qFuzzyCompare(plan.scale, requestedScale_) && plan.source == requestedSource_
         && monochrome == requestedMonochrome_)
         return;
 
     engine_->cancelRequests(requester_);
+    ++generation_;
+    if (timing_)
+        timing_->mark("preview_requested", ++requestOrdinal_);
+    if (invalid) {
+        requestedScale_ = 0;
+        requestedSource_ = {};
+        message_ = tr("Could not render this page.");
+        if (timing_)
+            timing_->mark("preview_failed", requestOrdinal_);
+        update();
+        emit previewReady();
+        return;
+    }
+
     requestedScale_ = plan.scale;
     requestedSource_ = plan.source;
     requestedMonochrome_ = monochrome;
@@ -203,9 +210,7 @@ void PrintPreviewWidget::requestImage()
     request.clip = plan.source;
     // Black and white thresholds colours without antialiasing, as printing does.
     request.antialias = !monochrome;
-    request.epoch = ++generation_;
-    if (timing_)
-        timing_->mark("preview_requested");
+    request.epoch = generation_;
     engine_->submit(request);
 }
 
@@ -281,7 +286,7 @@ void PrintPreviewWidget::paintEvent(QPaintEvent *)
     }
     painter.restore();
     if (timing_ && !prepared.isNull() && !target.isEmpty()) {
-        timing_->mark("preview_first_paint");
+        timing_->mark("preview_first_paint", imageOrdinal_);
         timing_ = nullptr;
     }
 }
