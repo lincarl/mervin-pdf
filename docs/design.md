@@ -2056,11 +2056,14 @@ For a job already accepted by the Windows print dialog, Qt keeps the PostScript
 points, resolved orientation and driver settings when the readings agree
 and fit the limits.
 In that case, Qt can suggest the paper sent to the dialog for a future job
-on the same printer. It uses the tenths of a millimeter sent for custom paper
-or the registered dimensions of a listed form. The form must still match
-the original page size and name, and its Windows ID must be unique.
+on the same printer. For custom paper, including an unlisted size saved in
+points, Qt checks the dimensions sent to Windows in tenths of a millimeter.
+For a listed form, Qt uses its registered dimensions. The form must still
+match the original page size and name, and its Windows ID must be unique.
 Converting the form's rounded points back to millimeters could turn a
 50 × 150 mm label into a 50.1 × 149.9 mm label.
+For this check, PostScript ID `0x7fff` alone indicates custom paper, even
+if the driver lists placeholder dimensions for that ID.
 Qt sets `_mervin_reprintPaper` on the dialog only if both dimensions fit
 the points, pixels and metric limits and no explicit paper setting conflicts.
 For example, the same 425 points can describe a 150.2 mm label, but

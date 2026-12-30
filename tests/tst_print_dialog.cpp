@@ -2183,7 +2183,7 @@ void TstPrintDialog::systemPaperRememberedForReprint_data()
     QTest::addColumn<QString>("destination");
     QTest::addColumn<bool>("pdf");
     QTest::addColumn<QPageSize>("accepted");
-    QTest::addColumn<bool>("listed");
+    QTest::addColumn<QList<QPageSize>>("forms");
     QTest::addColumn<QPageSize>("reprintPaper");
     QTest::addColumn<QPageSize>("expected");
     QTest::addColumn<QSizeF>("savedMillimeters");
@@ -2194,59 +2194,66 @@ void TstPrintDialog::systemPaperRememberedForReprint_data()
     const QString labels = QStringLiteral("Labels");
     const QPageSize shipping = metric(50, 150);
     const QPageSize registered(QSize(142, 425), QStringLiteral("Shipping"), QPageSize::ExactMatch);
+    const QPageSize unlisted(QSize(156, 411), QString(), QPageSize::ExactMatch);
     const QPageSize small = metric(45, 63.9);
+    const QPageSize longer = metric(50, 150.2);
+    const QPageSize wider = metric(50.1, 150);
     const QPageSize a5(QPageSize::A5);
     const QPageSize shortLabel(QSize(141, 425), QString(), QPageSize::ExactMatch);
     const QPageSize changed(QSize(141, 170), QString(), QPageSize::ExactMatch);
     const QPageSize taller(QSize(142, 510), QString(), QPageSize::ExactMatch);
     const QPageSize tooNarrow(QSize(140, 425), QString(), QPageSize::ExactMatch);
     QTest::newRow("one point below minimum")
-        << shipping << 142 << false << labels << false << shortLabel << false
+        << shipping << 142 << false << labels << false << shortLabel << QList{shipping}
         << shipping << shipping << QSizeF(50, 150);
     QTest::newRow("confirmed point-defined form")
-        << registered << 142 << false << labels << false << shortLabel << false
+        << registered << 142 << false << labels << false << shortLabel << QList{registered}
         << registered << registered << QSizeF();
+    QTest::newRow("confirmed unlisted custom size saved in points")
+        << unlisted << 156 << false << labels << false
+        << QPageSize(QSize(155, 411), QString(), QPageSize::ExactMatch) << QList<QPageSize>{}
+        << unlisted << unlisted << QSizeF();
     QTest::newRow("confirmed form retains Windows paper ID")
         << a5 << 420 << false << labels << false
-        << QPageSize(QSize(419, 595), QString(), QPageSize::ExactMatch) << false
+        << QPageSize(QSize(419, 595), QString(), QPageSize::ExactMatch) << QList{a5}
         << a5 << a5 << QSizeF();
     QTest::newRow("native output after PDF preview")
-        << shipping << 142 << true << labels << false << shortLabel << false
+        << shipping << 142 << true << labels << false << shortLabel << QList{shipping}
         << shipping << shipping << QSizeF(50, 150);
     QTest::newRow("truncated points match JIS B9")
         << small << 128 << false << labels << false
-        << QPageSize(QSize(127, 181), QString(), QPageSize::ExactMatch) << false
+        << QPageSize(QSize(127, 181), QString(), QPageSize::ExactMatch) << QList{small}
         << small << small << QSizeF(45, 63.9);
     QTest::newRow("no confirmation")
-        << shipping << 142 << false << labels << false << shortLabel << false
+        << shipping << 142 << false << labels << false << shortLabel << QList{shipping}
         << QPageSize() << shortLabel << QSizeF();
     QTest::newRow("confirmation names another form")
-        << registered << 142 << false << labels << false << shortLabel << false
+        << registered << 142 << false << labels << false << shortLabel << QList{registered}
         << QPageSize(QSize(142, 425), QStringLiteral("Returns"), QPageSize::ExactMatch)
         << shortLabel << QSizeF();
     QTest::newRow("pixels rule out the previous length despite matching points")
-        << metric(50, 150.2) << 142 << false << labels << false << shortLabel << false
+        << longer << 142 << false << labels << false << shortLabel << QList{longer}
         << QPageSize() << shortLabel << QSizeF();
     QTest::newRow("different length")
-        << shipping << 142 << false << labels << false << changed << false
+        << shipping << 142 << false << labels << false << changed << QList{shipping}
         << QPageSize() << changed << QSizeF();
     QTest::newRow("width cannot truncate to 141 points")
-        << metric(50.1, 150) << 142 << false << labels << false << shortLabel << false
+        << wider << 142 << false << labels << false << shortLabel << QList{wider}
         << QPageSize() << shortLabel << QSizeF();
     QTest::newRow("listed below custom minimum")
-        << shipping << 142 << false << labels << false << shortLabel << true
+        << shipping << 142 << false << labels << false << shortLabel << QList{shipping, shortLabel}
         << shipping << shortLabel << QSizeF();
     QTest::newRow("at minimum")
-        << shipping << 142 << false << labels << false << taller << false
+        << shipping << 142 << false << labels << false << taller << QList{shipping}
         << shipping << taller << QSizeF();
     QTest::newRow("two points below minimum")
-        << shipping << 142 << false << labels << false << tooNarrow << false
+        << shipping << 142 << false << labels << false << tooNarrow << QList{shipping}
         << shipping << tooNarrow << QSizeF();
     QTest::newRow("different printer")
-        << shipping << 142 << false << QStringLiteral("Office") << false << shortLabel << false
+        << shipping << 142 << false << QStringLiteral("Office") << false << shortLabel << QList{shipping}
         << shipping << shortLabel << QSizeF();
     QTest::newRow("PDF")
-        << shipping << 142 << false << labels << true << shortLabel << false
+        << shipping << 142 << false << labels << true << shortLabel << QList{shipping}
         << shipping << shortLabel << QSizeF();
 }
 
@@ -2258,7 +2265,7 @@ void TstPrintDialog::systemPaperRememberedForReprint()
     QFETCH(QString, destination);
     QFETCH(bool, pdf);
     QFETCH(QPageSize, accepted);
-    QFETCH(bool, listed);
+    QFETCH(QList<QPageSize>, forms);
     QFETCH(QPageSize, reprintPaper);
     QFETCH(QPageSize, expected);
     QFETCH(QSizeF, savedMillimeters);
@@ -2271,10 +2278,9 @@ void TstPrintDialog::systemPaperRememberedForReprint()
     WindowsPaintEngine windowsEngine;
     EnginePrinter printer(&properties, &windowsEngine);
     const QPageSize a4(QPageSize::A4);
-    PrintDialog::PaperCapabilities stock{{a4, label}, true,
+    PrintDialog::PaperCapabilities stock{{a4}, true,
         QPageSize(QSize(minimumWidth, 142), QString(), QPageSize::ExactMatch), {}};
-    if (listed)
-        stock.supported.append(accepted);
+    stock.supported.append(forms);
     TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
                            "labels", nullptr, [stock](const QString &) { return stock; },
                            listOf({"Labels"}, "Labels"), onAnyPrinter);
