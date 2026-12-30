@@ -154,7 +154,7 @@ public:
     {
         QPageSize paper;
         PaperCapabilities capabilities;
-        bool windows = false;
+        QString windowsPrinter;
 
         void rememberDestination(mervin::printing::Preferences &saved, const QString &printer,
                                  bool pdf, const QPageLayout &layout) const;

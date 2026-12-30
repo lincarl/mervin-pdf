@@ -88,6 +88,17 @@ bool samePaper(const QPageSize &current, const QPageSize &paper)
     return current == paper && current.windowsId() == paper.windowsId();
 }
 
+bool matchesPostScriptPoints(const QPageSize &paper, QSize points)
+{
+    const QSizeF mm = paper.size(QPageSize::Millimeter);
+    const auto matches = [](qreal millimeters, int reported) {
+        // Windows takes tenths of a millimeter. PostScript can round or truncate each axis.
+        const qreal exact = qRound(millimeters * 10) * 72.0 / 254;
+        return reported == qRound(exact) || reported == int(exact);
+    };
+    return matches(mm.width(), points.width()) && matches(mm.height(), points.height());
+}
+
 bool pageMatches(const QPrinter &printer, const QPageSize &paper, QPageLayout::Orientation orientation)
 {
     const QPageLayout layout = printer.pageLayout();
@@ -1194,8 +1205,9 @@ void PrintDialog::useSystemDialogue()
     }
     printer_->setFromTo(nativeSettings_.from, nativeSettings_.to);
     printer_->setPrintRange(nativeSettings_.range);
-    systemHandoff_ = SystemHandoff{paper, capabilities,
-                                   printer_->paintEngine()->type() == QPaintEngine::Windows};
+    const QString windowsPrinter = printer_->paintEngine()->type() == QPaintEngine::Windows
+        ? printerCombo_->currentData().toString() : QString();
+    systemHandoff_ = SystemHandoff{paper, capabilities, windowsPrinter};
     accepted = true;
     QDialog::accept();
 }
@@ -1563,13 +1575,12 @@ void PrintDialog::SystemHandoff::rememberDestination(mervin::printing::Preferenc
                                                      const QPageLayout &layout) const
 {
     QPageSize selected = layout.pageSize();
-    if (windows && !pdf && !saved.printToFile && !printer.isEmpty() && printer == saved.printerName
-        && capabilities.custom && capabilities.minimum.isValid()
-        && selected.id() == QPageSize::Custom && selected.definitionUnits() == QPageSize::Point) {
-        // PostScript can truncate a dimension below the minimum. The accepted job can
-        // print, but applying those whole points to a new job would fail.
-        const QSize gap = capabilities.minimum.sizePoints() - selected.sizePoints();
-        if (qMax(gap.width(), gap.height()) == 1 && !capabilities.acceptedPaper(selected).isValid())
+    if (!pdf && !windowsPrinter.isEmpty() && printer == windowsPrinter
+        && capabilities.custom && capabilities.minimum.isValid()) {
+        const QSize points = selected.sizePoints();
+        const QSize gap = capabilities.minimum.sizePoints() - points;
+        if (qMax(gap.width(), gap.height()) == 1 && matchesPostScriptPoints(paper, points)
+            && !capabilities.acceptedPaper(selected).isValid())
             selected = paper;
     }
     saved.setDestination(printer, pdf, selected);

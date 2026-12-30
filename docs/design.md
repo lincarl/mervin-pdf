@@ -2046,14 +2046,17 @@ Qt keeps a uniquely measured size in tenths of a millimeter, even slightly
 above the minimum. Narrowing the ranges to the printer's limits first could
 hide an equally plausible undersized sheet.
 At 300 dpi, 50 × 150 mm and 50 × 150.1 mm labels can produce the same points
-and pixels. Qt uses the width and length Windows marks as valid to resolve
-such a tie only if both dimensions fit the readings and the metric limits.
+and pixels. A width and length marked as valid by Windows can resolve the
+tie if both fit the readings and the metric limits.
+If Windows explicitly selects a listed form by ID or unique name, Qt keeps
+its ID when the registered dimensions fit those same checks and agree with
+any explicit dimensions. An unmarked ID cannot resolve the tie.
 If the size remains uncertain or falls between tenths, Qt skips that default.
 For a job already accepted by the Windows print dialog, Qt keeps the PostScript
 points, resolved orientation and driver settings when the readings agree
 and fit the limits.
-The Windows print engine requests `QPageSize::MervinCustom` to keep the
-recovered size custom even when its dimensions match a named form.
+For recovered custom sizes, the Windows print engine requests
+`QPageSize::MervinCustom` even when the dimensions match a standard size.
 For instance, Qt defines Postcard as 284 × 419 points, while rounding
 a custom 100 × 148 mm sheet gives 283 × 420 points. Mervin uses the
 same policy when available to restore saved custom dimensions in millimeters.
@@ -2425,12 +2428,16 @@ selected printer's default paper. If the printer reports no usable default,
 the native dialog can keep the current size only if that printer accepts it.
 The native dialog can also use the printer's default when a saved PDF size
 is unavailable on that printer.
-If the PostScript size falls one point below the printer's rounded minimum
-and Qt cannot recover exact metric dimensions, Mervin cannot safely reapply
-that size. The current job keeps the settings Windows accepted.
-When both dialogs use the same printer for native output, Mervin saves
-the validated paper size it passed to the Windows dialog for next time.
-This can differ from an unsaved preview choice. PDF export is unaffected.
+Windows can accept a PostScript sheet whose reported width or height falls
+one point below the printer's rounded minimum. The current job keeps the
+settings Windows accepted.
+If Windows prints to the same printer and the reported size cannot be reused,
+Mervin saves the paper it passed to Windows only if rounding or truncating
+each dimension to whole points can explain both reported values. This also
+applies when Print to file was checked in Mervin.
+For a different size, a listed form, another printer or PDF output, Mervin
+saves the accepted paper. If that paper is unavailable next time, the usual
+paper fallback applies.
 If the native dialog returns an invalid layout, Mervin reports that it
 could not start the job and keeps the previous saved choices.
 The native dialog supports All, Current page and numeric ranges. A saved custom

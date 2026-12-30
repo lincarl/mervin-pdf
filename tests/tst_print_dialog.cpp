@@ -2177,25 +2177,45 @@ void TstPrintDialog::systemHandoffRestoresPreferences()
 
 void TstPrintDialog::systemPaperRememberedForReprint_data()
 {
+    QTest::addColumn<QSizeF>("millimeters");
+    QTest::addColumn<int>("minimumWidth");
+    QTest::addColumn<bool>("previewPdf");
     QTest::addColumn<QString>("destination");
     QTest::addColumn<bool>("pdf");
     QTest::addColumn<QPageSize>("accepted");
     QTest::addColumn<bool>("listed");
     QTest::addColumn<bool>("keepHandoff");
+    const QSizeF shipping(50, 150);
     const QString labels = QStringLiteral("Labels");
     const QPageSize shortLabel(QSize(141, 425), QString(), QPageSize::ExactMatch);
-    QTest::newRow("one point below minimum") << labels << false << shortLabel << false << true;
-    QTest::newRow("listed below custom minimum") << labels << false << shortLabel << true << false;
+    QTest::newRow("one point below minimum")
+        << shipping << 142 << false << labels << false << shortLabel << false << true;
+    QTest::newRow("native output after PDF preview")
+        << shipping << 142 << true << labels << false << shortLabel << false << true;
+    QTest::newRow("truncated points match JIS B9")
+        << QSizeF(45, 63.9) << 128 << false << labels << false
+        << QPageSize(QSize(127, 181), QString(), QPageSize::ExactMatch) << false << true;
+    QTest::newRow("different length")
+        << shipping << 142 << false << labels << false
+        << QPageSize(QSize(141, 170), QString(), QPageSize::ExactMatch) << false << false;
+    QTest::newRow("width cannot truncate to 141 points")
+        << QSizeF(50.1, 150) << 142 << false << labels << false << shortLabel << false << false;
+    QTest::newRow("listed below custom minimum")
+        << shipping << 142 << false << labels << false << shortLabel << true << false;
     QTest::newRow("at minimum")
-        << labels << false << QPageSize(QSize(142, 510), QString(), QPageSize::ExactMatch)
-        << false << false;
+        << shipping << 142 << false << labels << false
+        << QPageSize(QSize(142, 510), QString(), QPageSize::ExactMatch) << false << false;
     QTest::newRow("different printer")
-        << QStringLiteral("Office") << false << shortLabel << false << false;
-    QTest::newRow("PDF") << labels << true << shortLabel << false << false;
+        << shipping << 142 << false << QStringLiteral("Office") << false << shortLabel << false << false;
+    QTest::newRow("PDF")
+        << shipping << 142 << false << labels << true << shortLabel << false << false;
 }
 
 void TstPrintDialog::systemPaperRememberedForReprint()
 {
+    QFETCH(QSizeF, millimeters);
+    QFETCH(int, minimumWidth);
+    QFETCH(bool, previewPdf);
     QFETCH(QString, destination);
     QFETCH(bool, pdf);
     QFETCH(QPageSize, accepted);
@@ -2209,11 +2229,11 @@ void TstPrintDialog::systemPaperRememberedForReprint()
     RecordingPrintEngine properties(geometry.printEngine());
     WindowsPaintEngine windowsEngine;
     EnginePrinter printer(&properties, &windowsEngine);
-    const QPageSize label(QSizeF(50, 150), QPageSize::Millimeter, QStringLiteral("Shipping"),
+    const QPageSize label(millimeters, QPageSize::Millimeter, QStringLiteral("Shipping"),
                           QPageSize::ExactMatch);
     const QPageSize a4(QPageSize::A4);
     PrintDialog::PaperCapabilities stock{{a4, label}, true,
-        QPageSize(QSize(142, 142), QString(), QPageSize::ExactMatch), {}};
+        QPageSize(QSize(minimumWidth, 142), QString(), QPageSize::ExactMatch), {}};
     if (listed)
         stock.supported.append(accepted);
     TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
@@ -2227,11 +2247,17 @@ void TstPrintDialog::systemPaperRememberedForReprint()
     QVERIFY(paper && system);
     paper->setCurrentIndex(paper->findData(QVariant::fromValue(a4)));
     QTRY_COMPARE(printer.pageLayout().pageSize(), a4);
+    if (previewPdf) {
+        auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+        QVERIFY(toFile && !toFile->isChecked());
+        toFile->click();
+    }
     system->click();
     const auto handoff = dialog.systemHandoff();
     QVERIFY(handoff);
     QCOMPARE(printer.pageLayout().pageSize(), label);
     saved = dialog.preferences();
+    QCOMPARE(saved.printToFile, previewPdf);
     const QPageLayout layout(accepted, QPageLayout::Landscape, {});
     handoff->rememberDestination(saved, destination, pdf, layout);
     const auto restored = printing::Preferences::fromJson(saved.toJson());
@@ -2241,7 +2267,7 @@ void TstPrintDialog::systemPaperRememberedForReprint()
     QCOMPARE(restored.orientation, QPageLayout::Landscape);
     QCOMPARE(restored.paperKey, expected.key());
     QCOMPARE(restored.paperPoints, expected.size(QPageSize::Point));
-    QCOMPARE(restored.paperMillimeters, keepHandoff ? QSizeF(50, 150) : QSizeF());
+    QCOMPARE(restored.paperMillimeters, keepHandoff ? millimeters : QSizeF());
     QCOMPARE(restored.paperName, pdf ? QString() : expected.name());
     QCOMPARE(restored.paperWindowsId, pdf ? 0 : expected.windowsId());
 }

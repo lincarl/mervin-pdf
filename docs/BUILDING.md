@@ -114,15 +114,17 @@ to whole points and device pixels. It uses the same check when Windows
 and PostScript disagree on orientation.
 If PostScript reports a custom width or height one point below the printer's
 rounded minimum, Qt checks both dimensions against the original metric limits.
-When several sizes fit, Qt uses the width and length Windows marks as valid
-only if both agree with the points, pixels and limits.
+When several sizes fit, Qt can use explicit dimensions or a listed form
+that Windows selects by ID or unique name. Both dimensions must agree
+with the points, pixels and limits. Qt keeps the form ID only if neither
+explicit dimension conflicts with the form.
 An unresolved size cannot serve as a default. If the readings agree and fit
 the limits, a job already accepted by Windows keeps its PostScript layout
 and driver settings.
 Use the headers and libraries from the same patched Qt build.
 The patch adds `QPageSize::MervinCustom`, an opt-in matching policy that
 keeps custom millimeter dimensions even when they match a standard size.
-The Windows print engine uses it for recovered sizes. Mervin also uses it
+The Windows print engine uses it for recovered custom sizes. Mervin also uses it
 when restoring saved custom paper if the policy is available.
 For layout, Qt uses the driver's dimensions when they differ from the
 standard by more than three points.
