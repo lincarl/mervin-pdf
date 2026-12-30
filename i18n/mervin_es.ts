@@ -3550,12 +3550,12 @@ Continue?</source>
     </message>
     <message>
         <source>&quot;%1&quot; already exists. Replace it?</source>
-        <extracomment>%1 is the destination filename. The background check captured its contents before this question. Yes approves replacing that version; nothing has been replaced yet. A changed file will require another decision.</extracomment>
+        <extracomment>%1 is the destination filename for a Security action or Print to file (PDF or printer output). Yes approves replacing only the version checked in the background. Nothing has been replaced yet. A changed file will require another decision.</extracomment>
         <translation>«%1» ya existe. ¿Quieres reemplazarlo?</translation>
     </message>
     <message>
         <source>The destination changed. Try again to review it.</source>
-        <extracomment>The destination file or its contents changed during a Security action or Windows Print to file. Nothing was replaced. Try again means repeating the action to check the destination and confirm any replacement.</extracomment>
+        <extracomment>The destination file or its contents changed during a Security action or Print to file. Nothing was replaced. Try again means repeating the action to check the destination and confirm any replacement.</extracomment>
         <translation>El destino ha cambiado. Vuelve a intentarlo para revisarlo.</translation>
     </message>
     <message>

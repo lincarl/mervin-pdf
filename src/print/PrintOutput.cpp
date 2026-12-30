@@ -237,6 +237,28 @@ QString DriverOutput::path() const
     return stage_ ? stage_->file : QString();
 }
 
+PublishResult replacePrintFile(const QString &staged, const QString &destination,
+                               const DestinationConsent &approved, QString *error)
+{
+    PublishResult failure = PublishResult::WriteFailed;
+    const auto mayReplace = [&] {
+        if (QFileInfo(destination).isSymbolicLink()) {
+            failure = PublishResult::Changed;
+            return false;
+        }
+        const auto current = DestinationConsent::read(destination, error);
+        if (!current)
+            return false;
+        if (*current != approved || QFileInfo(destination).isSymbolicLink()) {
+            failure = PublishResult::Changed;
+            return false;
+        }
+        return true;
+    };
+    return DocumentOutput::replace(staged, destination, error, mayReplace)
+        ? PublishResult::Published : failure;
+}
+
 DriverOutput::Result DriverOutput::publish(const QString &destination,
                                            const DestinationConsent &approved, QString *error,
                                            const std::function<void()> &pause) const
@@ -262,25 +284,8 @@ DriverOutput::Result DriverOutput::publish(const QString &destination,
 #else
             const bool ready = true;
 #endif
-            if (ready && !job::stopped()) {
-                Result failure = Result::WriteFailed;
-                const auto mayReplace = [&] {
-                    if (QFileInfo(destination).isSymbolicLink()) {
-                        failure = Result::Changed;
-                        return false;
-                    }
-                    const auto current = DestinationConsent::read(destination, error);
-                    if (!current)
-                        return false;
-                    if (*current != approved) {
-                        failure = Result::Changed;
-                        return false;
-                    }
-                    return true;
-                };
-                return DocumentOutput::replace(file, destination, error, mayReplace)
-                    ? Result::Published : failure;
-            }
+            if (ready && !job::stopped())
+                return replacePrintFile(file, destination, approved, error);
             stableMs = 0;
         }
         if (waits >= maxWaits || job::stopped())

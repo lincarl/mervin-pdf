@@ -26,6 +26,11 @@ struct PrintOutput
 std::optional<PrintOutput> systemPrintOutput(QWidget *parent, QPrinter::OutputFormat format,
                                             const QString &fileName, const QString &baseName);
 
+enum class PublishResult { Published, Incomplete, Changed, WriteFailed };
+
+PublishResult replacePrintFile(const QString &staged, const QString &destination,
+                               const DestinationConsent &approved, QString *error);
+
 class DriverOutput
 {
 public:
@@ -35,7 +40,7 @@ public:
     DriverOutput &operator=(const DriverOutput &) = delete;
 
     QString path() const;
-    enum class Result { Published, Incomplete, Changed, WriteFailed };
+    using Result = PublishResult;
     Result publish(const QString &destination, const DestinationConsent &approved, QString *error,
                    const std::function<void()> &pause = {}) const;
 #ifdef Q_OS_WIN

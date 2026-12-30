@@ -2272,7 +2272,8 @@ void PrintDialog::accept()
         // The output must match the choices shown when the picker opened.
         const QString path = QFileDialog::getSaveFileName(this, tr("Print to file"), suggested,
                                                          //: File type filter. Keep "(*.pdf)".
-                                                         tr("PDF files (*.pdf)"));
+                                                         tr("PDF files (*.pdf)"), nullptr,
+                                                         QFileDialog::DontConfirmOverwrite);
         if (path.isEmpty())
             return;
         printer_->setOutputFileName(path);

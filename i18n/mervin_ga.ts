@@ -3571,12 +3571,12 @@ Lean ar aghaidh?</translation>
     </message>
     <message>
         <source>&quot;%1&quot; already exists. Replace it?</source>
-        <extracomment>%1 is the destination filename. The background check captured its contents before this question. Yes approves replacing that version; nothing has been replaced yet. A changed file will require another decision.</extracomment>
+        <extracomment>%1 is the destination filename for a Security action or Print to file (PDF or printer output). Yes approves replacing only the version checked in the background. Nothing has been replaced yet. A changed file will require another decision.</extracomment>
         <translation>Tá “%1” ann cheana. An bhfuil fonn ort ceann eile a chur ina áit?</translation>
     </message>
     <message>
         <source>The destination changed. Try again to review it.</source>
-        <extracomment>The destination file or its contents changed during a Security action or Windows Print to file. Nothing was replaced. Try again means repeating the action to check the destination and confirm any replacement.</extracomment>
+        <extracomment>The destination file or its contents changed during a Security action or Print to file. Nothing was replaced. Try again means repeating the action to check the destination and confirm any replacement.</extracomment>
         <translation>Tá an ceann scríbe athraithe. Bain triail eile as chun é a athbhreithniú.</translation>
     </message>
     <message>

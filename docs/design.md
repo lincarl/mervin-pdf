@@ -2185,8 +2185,9 @@ Print to file reserves and checks the destination against the source and open ta
 output begins. Mervin's own dialog writes a PDF. The Windows system dialog can also
 request the printer driver's output with `FILE:`. Mervin asks for a `.prn` filename
 before starting that job. Cancelling leaves the previous choices and file intact.
-For a driver file, the worker checks the destination and reads any existing
-contents before asking for overwrite confirmation. The default answer is No.
+For both PDF and driver files, the worker checks the destination and reads
+any existing contents before asking for overwrite confirmation. The default
+answer is No. Mervin asks once, after the file picker closes.
 The question follows the source tab when it moves between windows and
 waits until that tab is visible and selected before appearing.
 The worker checks the resolved path and contents again under the write lock
