@@ -946,6 +946,11 @@ Button: starts printing.</extracomment>
         <translation>कागज़ का आकार चुनें।</translation>
     </message>
     <message>
+        <source>Loading…</source>
+        <extracomment>Placeholder for the paper size while Mervin loads the selected printer’s settings.</extracomment>
+        <translation>लोड हो रहा है…</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>यह प्रिंटर चयनित कागज आकार का समर्थन नहीं करता है।</translation>
     </message>
@@ -957,6 +962,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
         <translation>चयनित कागज का आकार इन प्रिंटर मार्जिन का उपयोग नहीं कर सकता।</translation>
+    </message>
+    <message>
+        <source>Could not check the printer list.</source>
+        <extracomment>Shown in the print preview when Windows could not confirm the available printers. No print job has been sent.</extracomment>
+        <translation>प्रिंटर की सूची की जाँच नहीं हो सकी।</translation>
     </message>
     <message>
         <source>No pages selected</source>

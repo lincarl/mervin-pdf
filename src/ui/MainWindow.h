@@ -289,6 +289,7 @@ private:
     void finishCopy(const QString &destination, const QString &password, bool flatten,
                     const CopyResult &result);
     struct PrintRequest;
+    QMetaObject::Connection firstPrinterList_;
     // Prepared measured documents follow the tab to its current dialog owner.
     static void deliverPrintDialog(mervin::TabPage *tab,
                                    const std::shared_ptr<PrintRequest> &request);

@@ -949,6 +949,11 @@ Button: starts printing.</extracomment>
         <translation>Vyberte veľkosť papiera.</translation>
     </message>
     <message>
+        <source>Loading…</source>
+        <extracomment>Placeholder for the paper size while Mervin loads the selected printer’s settings.</extracomment>
+        <translation>Načítavanie…</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Táto tlačiareň nepodporuje zvolenú veľkosť papiera.</translation>
     </message>
@@ -960,6 +965,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
         <translation>Zvolená veľkosť papiera nemôže použiť tieto okraje tlačiarne.</translation>
+    </message>
+    <message>
+        <source>Could not check the printer list.</source>
+        <extracomment>Shown in the print preview when Windows could not confirm the available printers. No print job has been sent.</extracomment>
+        <translation>Zoznam tlačiarní sa nepodarilo skontrolovať.</translation>
     </message>
     <message>
         <source>No pages selected</source>

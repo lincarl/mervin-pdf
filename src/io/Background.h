@@ -20,8 +20,8 @@ namespace mervin::background {
 // one task per file.
 void start(std::function<void()> work);
 
-// Like start(), for work that nothing can tell to stop, such as a printer search
-// waiting for the network. settle() does not wait for it and fails while it runs.
+// Like start(), for work that must settle before QApplication teardown, such as
+// printer calls. settle() does not wait for it and fails while it runs.
 void startUnawaited(std::function<void()> work);
 
 // Waits up to `ms` milliseconds for the unawaited work to finish. True when none is

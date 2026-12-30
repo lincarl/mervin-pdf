@@ -1663,8 +1663,9 @@ void TabPage::startOperation(Operation operation)
     barTrapped_ = false;
     const auto job = std::make_shared<Job>(QString());
     job_ = job;
-    background::start([tab = QPointer<QObject>(this), job, work = std::move(operation.work),
-                       settled = std::move(operation.settled)] {
+    const auto start = operation.settleBeforeAppExit ? background::startUnawaited : background::start;
+    start([tab = QPointer<QObject>(this), job, work = std::move(operation.work),
+           settled = std::move(operation.settled)] {
         {
             const job::Scope scope(job->state);
             work();

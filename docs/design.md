@@ -1796,6 +1796,31 @@ within 100 ms of each other wait for a 100 ms pause and render only the final st
 so a burst renders at most twice. Resizes and typed page selections always wait for
 that pause. The preview renders once the dialog has sized itself to its settings.
 
+On Windows, `printing::PrinterPreparation` starts once the first window is visible
+and not minimized. It asks Windows for the installed printer names and the default
+on a background thread. It prepares the default printer, the first listed printer
+if there is no default, or PDF output if there are no printers. This can contact
+the default printer even if the user never prints. It reads paper sizes and the
+default paper only for the printer it prepares.
+
+Print uses the last list and starts a fresh Windows lookup. If the first list
+has not arrived, Print waits for it without blocking the window. Repeated requests
+in that window keep only the latest one. A prepared printer can supply its paper
+and preview immediately. Saved choices for the document and an explicit choice
+in the dialog take precedence over a changed Windows default. While the requested
+device is being prepared, the paper list and preview show "Loading…". The user
+can change pages, select another printer or cancel. A late result cannot replace
+a newer choice. Print and the system dialogue button wait for the lookup and
+the correct device. If Windows cannot confirm the list, the preview reports that
+failure and only PDF output is available. Choosing a printer retries the lookup.
+
+Qt's Windows print devices share an unlocked lookup table. Only one preparation,
+dialog or output job at a time owns a Qt printer, including its destruction.
+Windows name lookups can run independently because they use the spooler directly.
+Closing a dialog releases the device in the background. After a job or a dialog
+releases it, preparation resumes for the next request or the latest default.
+A slow driver can hold up the next device, including a request for PDF output.
+
 Printer discovery can wait for network browsing, about 250 ms with CUPS and Avahi.
 On Linux, `printing::PrinterSearch` searches for printers ahead of Print, on a
 background thread. It is installed at startup. Its first search starts on its own
@@ -1900,9 +1925,8 @@ does this without asking the print server, so on Linux that function uses Qt's p
 print support API. Creating it loads libcups and its libraries, which takes a few
 milliseconds, so the first automatic search waits 2.5 s, like the update check. A
 search never shares state with the open dialog, a print job's QPrinter on its tab
-worker or the native print dialog. Qt's Windows print devices share an unlocked list,
-so on Windows, and when the worker cannot start, Print searches on the GUI thread
-after the QPrinter exists, as before. The dialog uses the details the lists bring,
+worker or the native print dialog. When the Linux worker cannot start, Print
+searches on the GUI thread after the QPrinter exists. The dialog uses the details the lists bring,
 which give a printer's paper sizes and default paper. It reads a printer's details
 itself only for a printer the latest list has none for, as a discovered printer, when
 that printer is chosen or named by the saved choices it restores, and not again while it
@@ -1920,7 +1944,7 @@ over then, so the wait stays 200 ms. The single-instance lock
 is normally released by then. When writes of the app's own files are stuck, the
 process keeps it until it ends, and the next copy waits up to these 3 s longer.
 
-The Print dialog opens on the default printer of the last search, which can be up to
+On Linux the Print dialog opens on the default printer of the last search, which can be up to
 five minutes old, and keeps that selection. Every search that finishes while the dialog
 is open updates its printer list, including the first one after opening. New printers
 join the list and printers that left disappear, without changing the selection, the
@@ -1933,8 +1957,7 @@ by hand, the new selection is remembered only when the user then prints. Every l
 search brings from its thread has the details of each printer with a permanent queue,
 except details refused a password or not given by the print server; a list Print makes
 on the GUI thread, after a password request or when the search's thread does not begin,
-has none. On Windows, where no search runs, the list the dialog opens
-with has every printer's. Those details replace the ones the dialog had, and when they
+has none. Those details replace the ones the dialog had, and when they
 give the selected printer other paper sizes, its paper list changes, keeping the chosen
 paper when the printer still offers it. Otherwise Print looks for a usable
 default as described below. A discovered
@@ -1979,7 +2002,7 @@ choosing a printer can open, and the wait for an answer about a printer below, a
 that finishes waits and applies only if the dialog stays open. The native print dialog
 opens after the dialog has closed, so no search reaches it.
 
-The QPrinter changes printer only by name. Leaving PDF output in any other way makes Qt
+On Linux the QPrinter changes printer only by name. Leaving PDF output in any other way makes Qt
 look for a printer itself, which without a default printer is a full search, so the
 dialog never does that. Qt asks the print server each time it is asked for a printer it
 cannot switch to, which for a queue that is gone takes about 220 ms and longer when the
@@ -1987,7 +2010,7 @@ server does not answer. The dialog therefore asks Qt about such a printer once, 
 again until the selection changes, saved choices are restored or a search delivers a
 list. Meanwhile the preview stays on the QPrinter's previous printer or on PDF output.
 Print and the system dialogue button ask once more before they treat the printer as
-gone, as it may be back, which matters most on Windows, where no search delivers lists.
+gone, as it may be back.
 Print applies the dialog's options after that switch, as Qt maps some of them to the
 new printer.
 
@@ -2185,16 +2208,11 @@ printer is still the selected one the dialog waits for; otherwise, and when the 
 dialog closes while the request is open, it is refused without leaving the preparation
 waiting. Cancel, or a refused request, ends the preparation as one that could not be
 prepared, without a second request, and Print asks again as above. So on Linux no chosen
-printer's QPrinter is built on the GUI thread. Windows, where no search runs, switches
-the QPrinter on the GUI thread as before.
+printer's QPrinter is built on the GUI thread when a search runs ahead.
 
-The GUI thread can still ask the print server in these places, and a server that does
-not answer then holds the dialog: on Windows, wherever a printer is chosen or Print or
-the system dialogue button asks again; when Print opens on a default printer whose details
-neither the list nor the prepared QPrinter brings, as it reads them to open on it; when
-Print finds no prepared QPrinter for the list's
-default printer or no list yet; and when Print searches on the GUI thread after a search
-was refused a password.
+On Linux the GUI thread can still ask the print server when the default printer's
+details or prepared QPrinter are missing, when no list has arrived yet or when
+a background search was refused a password. A slow server can then delay Print.
 
 A queue removed after the dialog switched to it is found by the print job. On Linux the
 job asks the print server about the queue before it submits anything, on its worker
@@ -2214,8 +2232,13 @@ printed. When the server asks for a password, nothing is known and the job goes 
 it did before this check. When no answer comes, as when the print
 service is stopped, restarting or out of reach, or the server answers with an error
 other than that it has no such queue, as when it refuses the request as forbidden, the
-job ends with "Could not start the print job.". Windows does not check, as Qt's Windows printers share an unlocked list
-that only the GUI thread uses.
+job ends with "Could not start the print job.".
+
+On Windows the output worker checks the selected device and looks up the queue
+again before submission. A missing queue or a failed lookup stops the job.
+An installed printer can still be offline.
+If Windows rejects the final page or fails to finish the job, the patched Qt
+engine reports failure and Mervin warns that pages may already have printed.
 
 Qt's CUPS engine sends the job when the painter ends, on the job's worker. A print server
 that wants a user name and password then asks through the worker thread's CUPS callback,
@@ -2260,6 +2283,12 @@ No returns to the picker with the current print settings and filename.
 Choosing a different filename starts a fresh check. Cancel ends the job.
 The question follows the source tab when it moves between windows and
 waits until that tab is visible and selected before appearing.
+On Windows, Mervin uses only one Qt printer at a time. If a newer print request
+needs it while the question is waiting to appear, Mervin cancels the earlier
+request and releases the printer. The file and saved print settings stay unchanged.
+When the source tab is visible and selected, Mervin reports that the job could
+not start. A newer request waits for an answer to a visible question or for a
+running job to release the printer.
 If Mervin unloads the source while the question is pending, it reports
 that the print job could not start.
 The worker checks the resolved path and contents again under the write lock

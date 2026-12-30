@@ -958,6 +958,11 @@ Button: starts printing.</extracomment>
         <translation>اختر حجم الورق.</translation>
     </message>
     <message>
+        <source>Loading…</source>
+        <extracomment>Placeholder for the paper size while Mervin loads the selected printer’s settings.</extracomment>
+        <translation>جارٍ التحميل…</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>هذه الطابعة لا تدعم حجم الورق المحدد.</translation>
     </message>
@@ -969,6 +974,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
         <translation>لا يمكن لحجم الورق المحدد استخدام هوامش الطابعة هذه.</translation>
+    </message>
+    <message>
+        <source>Could not check the printer list.</source>
+        <extracomment>Shown in the print preview when Windows could not confirm the available printers. No print job has been sent.</extracomment>
+        <translation>تعذّر التحقق من قائمة الطابعات.</translation>
     </message>
     <message>
         <source>No pages selected</source>

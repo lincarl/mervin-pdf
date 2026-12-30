@@ -6,6 +6,7 @@
 #include "io/Background.h"
 #include "ipc/Message.h"
 #include "ipc/SingleInstanceServer.h"
+#include "print/PrinterPreparation.h"
 #include "print/PrinterSearch.h"
 #include "recent/PathKey.h"
 #include "session/SessionEnd.h"
@@ -307,7 +308,7 @@ bool WindowManager::eventFilter(QObject *watched, QEvent *event)
     // The windows are not asked here, as one can be in its destructor.
     if (event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::WindowUnblocked)
         postTabChanges();
-    if (printerSearch_
+    if ((printerSearch_ || printerPreparation_)
         && (event->type() == QEvent::Show || event->type() == QEvent::Hide
             || event->type() == QEvent::WindowStateChange)
         && std::ranges::any_of(windows_, [watched](MainWindow *w) {
@@ -323,6 +324,12 @@ void WindowManager::searchPrinters(std::unique_ptr<printing::PrinterSearch> sear
     postWindowsShown();
 }
 
+void WindowManager::preparePrinters(std::unique_ptr<printing::PrinterPreparation> preparation)
+{
+    printerPreparation_ = std::move(preparation);
+    postWindowsShown();
+}
+
 void WindowManager::postWindowsShown()
 {
     if (windowsShownPosted_)
@@ -331,9 +338,13 @@ void WindowManager::postWindowsShown()
     QTimer::singleShot(0, this, [this] {
         windowsShownPosted_ = false;
         // Windows hidden in the tray are not visible.
-        printerSearch_->setShown(std::ranges::any_of(windows_, [](MainWindow *w) {
+        const bool shown = std::ranges::any_of(windows_, [](MainWindow *w) {
             return w->isVisible() && !w->isMinimized();
-        }));
+        });
+        if (printerSearch_)
+            printerSearch_->setShown(shown);
+        if (shown && printerPreparation_)
+            printerPreparation_->start();
     });
 }
 

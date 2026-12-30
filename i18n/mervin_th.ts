@@ -943,6 +943,11 @@ Button: starts printing.</extracomment>
         <translation>เลือกขนาดกระดาษ</translation>
     </message>
     <message>
+        <source>Loading…</source>
+        <extracomment>Placeholder for the paper size while Mervin loads the selected printer’s settings.</extracomment>
+        <translation>กำลังโหลด…</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>เครื่องพิมพ์นี้ไม่รองรับขนาดกระดาษที่เลือก</translation>
     </message>
@@ -954,6 +959,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
         <translation>ขนาดกระดาษที่เลือกไม่สามารถใช้ขอบเครื่องพิมพ์เหล่านี้</translation>
+    </message>
+    <message>
+        <source>Could not check the printer list.</source>
+        <extracomment>Shown in the print preview when Windows could not confirm the available printers. No print job has been sent.</extracomment>
+        <translation>ตรวจสอบรายการเครื่องพิมพ์ไม่ได้</translation>
     </message>
     <message>
         <source>No pages selected</source>

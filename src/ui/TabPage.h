@@ -128,6 +128,8 @@ public:
         // Runs after worker teardown even after Stop, while the tab still exists.
         // Only for reporting irreversible side effects, never adopting stale results.
         std::function<void(bool stopped)> settled;
+        // Qt can unload its print support before ordinary tab workers settle on exit.
+        bool settleBeforeAppExit = false;
     };
     // Runs `operation` while the tab waits for it. Only for a usable tab, on the
     // screen thread. The tab commits its editors, takes a still picture of its pages,

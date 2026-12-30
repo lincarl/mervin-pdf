@@ -946,6 +946,11 @@ Button: starts printing.</extracomment>
         <translation>Изберете размер на хартията.</translation>
     </message>
     <message>
+        <source>Loading…</source>
+        <extracomment>Placeholder for the paper size while Mervin loads the selected printer’s settings.</extracomment>
+        <translation>Зарежда се…</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Този принтер не поддържа избрания размер хартия.</translation>
     </message>
@@ -957,6 +962,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
         <translation>Избраният размер хартия не може да използва тези полета на принтера.</translation>
+    </message>
+    <message>
+        <source>Could not check the printer list.</source>
+        <extracomment>Shown in the print preview when Windows could not confirm the available printers. No print job has been sent.</extracomment>
+        <translation>Списъкът с принтери не можа да бъде проверен.</translation>
     </message>
     <message>
         <source>No pages selected</source>

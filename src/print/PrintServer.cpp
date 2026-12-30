@@ -12,6 +12,14 @@
 #include <QByteArray>
 #include <QUrl>
 #include <dlfcn.h>
+#elif defined(Q_OS_WIN)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <winspool.h>
+
+#include <algorithm>
+#include <vector>
 #endif
 
 namespace mervin::printing {
@@ -19,6 +27,30 @@ namespace mervin::printing {
 namespace {
 
 constexpr int kIppNotFound = 0x0406;
+
+#ifdef Q_OS_WIN
+std::optional<Printers> windowsPrinters()
+{
+    constexpr DWORD flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
+    DWORD size = 0;
+    DWORD count = 0;
+    if (EnumPrintersW(flags, nullptr, 4, nullptr, 0, &size, &count))
+        return Printers{};
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+        return std::nullopt;
+    std::vector<BYTE> buffer(size);
+    if (!EnumPrintersW(flags, nullptr, 4, buffer.data(), size, &size, &count))
+        return std::nullopt;
+    const auto *entries = reinterpret_cast<const PRINTER_INFO_4W *>(buffer.data());
+    Printers printers;
+    for (DWORD i = 0; i < count; ++i) {
+        const QString name = QString::fromWCharArray(entries[i].pPrinterName);
+        if (!name.isEmpty())
+            printers.append({name, {}, std::nullopt});
+    }
+    return printers;
+}
+#endif
 
 #ifdef Q_OS_LINUX
 // libcups comes with Qt's print support, which loadPrintSupport() loads first, so its
@@ -391,6 +423,29 @@ std::optional<PrinterList> listPrinters()
     for (const QString &name : QPrinterInfo::availablePrinterNames())
         list.printers.append({name, QString(), std::nullopt});
     list.defaultName = QPrinterInfo::defaultPrinterName();
+#elif defined(Q_OS_WIN)
+    auto printers = windowsPrinters();
+    if (!printers)
+        return std::nullopt;
+    list.printers = std::move(*printers);
+    if (list.printers.isEmpty())
+        return list;
+    DWORD length = 0;
+    GetDefaultPrinterW(nullptr, &length);
+    if (!length && GetLastError() != ERROR_FILE_NOT_FOUND)
+        return std::nullopt;
+    if (length) {
+        std::vector<wchar_t> name(length);
+        if (!GetDefaultPrinterW(name.data(), &length))
+            return std::nullopt;
+        const QString current = QString::fromWCharArray(name.data());
+        for (const Printer &printer : std::as_const(list.printers)) {
+            if (printer.name.compare(current, Qt::CaseInsensitive) == 0) {
+                list.defaultName = printer.name;
+                break;
+            }
+        }
+    }
 #else
     list.defaultName = QPrinterInfo::defaultPrinterName();
     list.printers = printersFrom(QPrinterInfo::availablePrinters());
@@ -455,6 +510,13 @@ QueueState queueState(const QString &printerName)
         });
     }
     return queueStateFrom(status, asked, found);
+#elif defined(Q_OS_WIN)
+    const auto printers = windowsPrinters();
+    if (!printers)
+        return QueueState::Unavailable;
+    return std::ranges::any_of(*printers, [&printerName](const Printer &printer) {
+        return printer.name.compare(printerName, Qt::CaseInsensitive) == 0;
+    }) ? QueueState::Exists : QueueState::Gone;
 #else
     return QPrinterInfo::printerInfo(printerName).isNull() ? QueueState::Gone : QueueState::Exists;
 #endif

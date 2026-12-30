@@ -943,6 +943,11 @@ Button: starts printing.</extracomment>
         <translation>用紙サイズを選択してください。</translation>
     </message>
     <message>
+        <source>Loading…</source>
+        <extracomment>Placeholder for the paper size while Mervin loads the selected printer’s settings.</extracomment>
+        <translation>読み込み中…</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>このプリンタは選択された用紙サイズをサポートしていません。</translation>
     </message>
@@ -954,6 +959,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
         <translation>選択した用紙サイズでは、これらのプリンター余白を使用できません。</translation>
+    </message>
+    <message>
+        <source>Could not check the printer list.</source>
+        <extracomment>Shown in the print preview when Windows could not confirm the available printers. No print job has been sent.</extracomment>
+        <translation>プリンターの一覧を確認できませんでした。</translation>
     </message>
     <message>
         <source>No pages selected</source>

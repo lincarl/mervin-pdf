@@ -362,6 +362,8 @@ add_library(mervin_app STATIC
     src/print/PrintPreviewWidget.h
     src/print/PrintServer.cpp
     src/print/PrintServer.h
+    src/print/PrinterPreparation.cpp
+    src/print/PrinterPreparation.h
     src/print/PrinterSearch.cpp
     src/print/PrinterSearch.h
     src/dialogs/SettingsDialog.cpp
@@ -453,7 +455,7 @@ target_compile_definitions(mervin_app PRIVATE MERVIN_PACKAGE_FORMAT="${MERVIN_PA
 if(WIN32)
     target_sources(MervinPDF PRIVATE ${CMAKE_BINARY_DIR}/generated/mervin.rc)
     # Native caption colour defaults (DwmSetWindowAttribute in MainWindow.cpp).
-    target_link_libraries(mervin_app PUBLIC comctl32 dwmapi ole32 shell32 uuid)
+    target_link_libraries(mervin_app PUBLIC comctl32 dwmapi ole32 shell32 uuid winspool)
     # MSI runs this before installing any payload, so it uses only Windows DLLs
     # and a static CRT, independently of the application's Qt/runtime files.
     add_library(MervinInstallerActions SHARED packaging/wix/CloseMervin.cpp)

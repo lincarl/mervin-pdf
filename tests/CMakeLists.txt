@@ -487,9 +487,7 @@ set_tests_properties(tst_document_workflow PROPERTIES
     ENVIRONMENT_MODIFICATION "${_mervin_test_env}"
     SKIP_REGULAR_EXPRESSION "${_mervin_skip_regex}")
 
-# Print checks exercise worker-rendered previews and the actual PDF output path. Only
-# Linux searches for printers on another thread, so only Linux tests that search.
-set(_mervin_print_tests tst_print_dialog tst_print_output tst_window_placement)
+set(_mervin_print_tests tst_print_dialog tst_print_output tst_printer_preparation tst_window_placement)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     list(APPEND _mervin_print_tests tst_printer_search)
 endif()
@@ -504,6 +502,7 @@ foreach(_t IN LISTS _mervin_print_tests)
 endforeach()
 
 target_link_libraries(tst_print_output PRIVATE qpdf::libqpdf)
+target_compile_definitions(tst_printer_preparation PRIVATE MERVIN_FIXTURE_PDF="${MERVIN_FIXTURES_DIR}/properties.pdf")
 target_compile_definitions(tst_window_placement PRIVATE MERVIN_FIXTURE_PDF="${MERVIN_FIXTURES_DIR}/properties.pdf")
 
 # The Recent page: Favourites and Recent sections, rows that move between them as

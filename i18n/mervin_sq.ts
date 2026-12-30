@@ -946,6 +946,11 @@ Button: starts printing.</extracomment>
         <translation>Zgjidhni madhësinë e letrës.</translation>
     </message>
     <message>
+        <source>Loading…</source>
+        <extracomment>Placeholder for the paper size while Mervin loads the selected printer’s settings.</extracomment>
+        <translation>Duke u ngarkuar…</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Ky printer nuk e mbështet madhësinë e zgjedhur të letrës.</translation>
     </message>
@@ -957,6 +962,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
         <translation>Madhësia e zgjedhur e letrës nuk mund t&apos;i përdorë këto margjina të printerit.</translation>
+    </message>
+    <message>
+        <source>Could not check the printer list.</source>
+        <extracomment>Shown in the print preview when Windows could not confirm the available printers. No print job has been sent.</extracomment>
+        <translation>Lista e printerëve nuk mund të kontrollohej.</translation>
     </message>
     <message>
         <source>No pages selected</source>

@@ -946,6 +946,11 @@ Button: starts printing.</extracomment>
         <translation>Επιλέξτε μέγεθος χαρτιού.</translation>
     </message>
     <message>
+        <source>Loading…</source>
+        <extracomment>Placeholder for the paper size while Mervin loads the selected printer’s settings.</extracomment>
+        <translation>Φόρτωση…</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Αυτός ο εκτυπωτής δεν υποστηρίζει το επιλεγμένο μέγεθος χαρτιού.</translation>
     </message>
@@ -957,6 +962,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
         <translation>Το επιλεγμένο μέγεθος χαρτιού δεν μπορεί να χρησιμοποιήσει αυτά τα περιθώρια του εκτυπωτή.</translation>
+    </message>
+    <message>
+        <source>Could not check the printer list.</source>
+        <extracomment>Shown in the print preview when Windows could not confirm the available printers. No print job has been sent.</extracomment>
+        <translation>Δεν ήταν δυνατός ο έλεγχος της λίστας εκτυπωτών.</translation>
     </message>
     <message>
         <source>No pages selected</source>
