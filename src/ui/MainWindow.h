@@ -253,7 +253,7 @@ private:
     struct RetainedPageTool;
     struct SecurityRequest;
     struct SecurityResult;
-    struct RetainedSecurityDialog;
+    struct RetainedDialog;
     // Read security information or write the chosen copy as an operation of this
     // tab. Dialogs and password retries follow its current owner.
     static void queueSecurityOperation(mervin::TabPage *tab,

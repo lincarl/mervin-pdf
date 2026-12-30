@@ -1166,7 +1166,7 @@ void PrintDialog::useSystemDialogue()
         paper = capabilities.acceptedPaper(chosen);
     if (!paper.isValid()
         || !applyJobOptions(nativeSettings_.copies, nativeSettings_.colour,
-                            nativeSettings_.duplex, layout.orientation())) {
+                            nativeSettings_.duplex, paper, layout.orientation())) {
         failed(printerSettingsError(paper));
         return;
     }
@@ -1184,7 +1184,9 @@ void PrintDialog::useSystemDialogue()
         const bool fullPage = layout.mode() == QPageLayout::FullPageMode;
         if (printer_->fullPage() != fullPage)
             printer_->setFullPage(fullPage);
-        if (!applyMargins(*printer_, layout.margins(), layout.units())) {
+        const QMarginsF margins = layout.isValid() ? layout.margins() : preferredMargins_;
+        const auto units = layout.isValid() ? layout.units() : QPageLayout::Point;
+        if (!applyMargins(*printer_, margins, units)) {
             failed(tr("The selected paper size cannot use these printer margins."));
             return;
         }
@@ -2008,8 +2010,7 @@ void PrintDialog::refreshPaperSizes(const QPageSize &preferred)
         selectPaperSize(preferred);
     else {
         paperSizeCombo_->setCurrentIndex(-1);
-        nativeSettings_.layout = QPageLayout({}, nativeSettings_.layout.orientation(),
-                                             preferredMargins_, QPageLayout::Point);
+        nativeSettings_.layout = QPageLayout({}, nativeSettings_.layout.orientation(), {});
     }
 }
 
@@ -2035,7 +2036,8 @@ void PrintDialog::updateDuplexControl()
 }
 
 bool PrintDialog::applyJobOptions(int copies, QPrinter::ColorMode colour,
-                                  QPrinter::DuplexMode duplex, QPageLayout::Orientation orientation)
+                                  QPrinter::DuplexMode duplex, const QPageSize &paper,
+                                  QPageLayout::Orientation orientation)
 {
     const bool windows = printer_->paintEngine()->type() == QPaintEngine::Windows;
     const bool changeCopies = printer_->copyCount() != copies;
@@ -2054,6 +2056,14 @@ bool PrintDialog::applyJobOptions(int copies, QPrinter::ColorMode colour,
         duplex = QPrinter::DuplexNone;
     const auto previous = printer_->duplex();
     const bool changeDuplex = previous != duplex;
+    // Without a default sheet, establish a valid layout before testing whether
+    // the driver ignores duplex or invalidates the layout during a reset.
+    if (windows && changeDuplex && previous == QPrinter::DuplexNone
+        && !printer_->pageLayout().isValid()) {
+        if (!applyPage(*printer_, paper, orientation, refreshPaperMargins_))
+            return false;
+        refreshPaperMargins_ = false;
+    }
     if (changeDuplex)
         printer_->setDuplex(duplex);
     if (!windows || !(changeCopies || changeColour || changeDuplex))
@@ -2115,7 +2125,7 @@ bool PrintDialog::applyPrinterSettings(QString *error)
     // A failed Windows reset leaves the rejected settings in the driver. Correct
     // them before retrying the sheet, then use the resulting margin limits.
     if (!paper.isValid()
-        || !applyJobOptions(copiesSpin_->value(), colour, duplex, orientation)
+        || !applyJobOptions(copiesSpin_->value(), colour, duplex, paper, orientation)
         || !applyPage(*printer_, paper, orientation, refreshPaperMargins_)) {
         paperLabel_->clear();
         *error = printerSettingsError(paper);

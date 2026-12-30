@@ -965,8 +965,8 @@ void TstPrintOutput::driverOutputRecoversOnlyAbandonedJobs()
 {
     QTemporaryDir files;
     QVERIFY(files.isValid());
-    QTemporaryDir unmarked(files.filePath("MervinPDF-print-XXXXXX"));
-    QVERIFY(unmarked.isValid());
+    const QDir unmarked(files.filePath("MervinPDF-print-0123456789abcdef0123456789abcdef"));
+    QVERIFY(QDir().mkdir(unmarked.path()));
     QFile keep(unmarked.filePath("printed.prn"));
     QVERIFY(keep.open(QIODevice::WriteOnly));
     QCOMPARE(keep.write("keep"), 4);

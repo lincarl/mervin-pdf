@@ -202,7 +202,7 @@ private:
     bool refreshPreview();
     void updateDuplexControl();
     bool applyJobOptions(int copies, QPrinter::ColorMode colour, QPrinter::DuplexMode duplex,
-                         QPageLayout::Orientation orientation);
+                         const QPageSize &paper, QPageLayout::Orientation orientation);
     bool applyPrinterSettings(QString *error);
     QString printerSettingsError(const QPageSize &paper) const;
     void updateNavigation();

@@ -88,10 +88,12 @@ millimeter. It uses them alongside the driver's paper ID and form name to
 match the default and accepted paper before rounding can obscure the
 difference between two sizes.
 When the driver leaves the paper ID flag unset and supplies no other paper
-settings, Qt accepts the ID as the default only if the physical sheet matches
-that form alone. For example, Letter and Letter Borderless can match the same
-pixels even if one form uses rounded millimeters. In that case, Qt tries the
-queue settings at startup and reports no paper in a direct default lookup.
+settings, Qt checks the listed form against the physical sheet in device
+pixels. Several forms can match, such as Letter and Letter Borderless, even
+when one uses rounded millimeters. At startup and when switching printers,
+Qt then prefers a form the queue explicitly identifies among those matches.
+Otherwise it keeps the user's matching ID, including when the queue settings
+are unavailable.
 For layout, Qt uses the driver's dimensions when they differ from the
 standard by more than three points.
 Paper limits round to points the same way as the sheet. Qt's exact millimeter lookup

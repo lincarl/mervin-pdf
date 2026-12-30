@@ -2028,10 +2028,12 @@ difference. A printer that accepts custom stock can use the explicit dimensions.
 When Windows supplies conflicting dimensions without marking them as valid,
 Qt checks the physical sheet size reported by the driver. It keeps the
 marked form if both sizes fit the same pixels or the driver confirms neither.
-When a driver gives a paper ID without marking it as valid and supplies no
-other paper settings, the physical sheet can confirm that default only if
-it distinguishes the form from the others. Two named forms can produce
-the same pixel dimensions, even if the driver rounds one size differently.
+When the driver leaves a paper ID unmarked and supplies no other paper
+settings, Qt checks the ID against the physical dimensions of the sheet.
+If several named forms match, Qt looks for a marked queue setting for
+the same sheet. Without a better match, it keeps the user's matching
+form. This preserves Letter when the printer also offers borderless
+Letter and A4, even if the driver rounds one size differently.
 Qt reads the margins from the updated printer context. Mervin fits the
 preferred margins to the printer's limits after applying job settings,
 since two-sided printing can change the printable area. A rejected setting
@@ -2040,6 +2042,10 @@ If Windows ignores a two-sided request and leaves a valid single-sided
 layout, Mervin clears and disables the checkbox for that printer. Switching
 back to a printer that supports two-sided printing restores the requested
 binding edge. A driver that selects the wrong binding edge still blocks Print.
+If the printer has no initial layout, Mervin applies the chosen sheet before
+checking whether the printer accepts two-sided printing. It keeps the
+preferred margins separately while waiting for a paper choice, then fits
+them to the printer's limits in both dialogs.
 If a saved size is no longer available or a printer stops offering the
 selected size, the dialog tries the printer's default. After a printer
 switch without a usable default, it can keep the previous size if the new
@@ -2181,6 +2187,8 @@ request the printer driver's output with `FILE:`. Mervin asks for a `.prn` filen
 before starting that job. Cancelling leaves the previous choices and file intact.
 For a driver file, the worker checks the destination and reads any existing
 contents before asking for overwrite confirmation. The default answer is No.
+The question follows the source tab when it moves between windows and
+waits until that tab is visible and selected before appearing.
 The worker checks the resolved path and contents again under the write lock
 before opening the output and just before committing it. A changed destination
 or a symbolic link stops replacement.

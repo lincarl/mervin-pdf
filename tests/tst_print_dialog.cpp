@@ -464,6 +464,7 @@ private slots:
     void preferencesFallBackForUnavailablePrinterAndPaper();
     void unavailablePaperUsesSafeFallback_data();
     void unavailablePaperUsesSafeFallback();
+    void systemHandoffRestoresMarginsAfterPaperChoice();
     void customPaperKeepsMetricDimensions_data();
     void customPaperKeepsMetricDimensions();
     void preferencesHandleChangedPageCounts();
@@ -473,6 +474,8 @@ private slots:
     void rejectedDuplexCanBeUndone();
     void ignoredDuplexUsesSingleSided_data();
     void ignoredDuplexUsesSingleSided();
+    void ignoredDuplexAfterPaperChoice_data();
+    void ignoredDuplexAfterPaperChoice();
     void duplexChoiceSurvivesSingleSidedPrinter();
     void systemHandoffRejectsFailedReset();
     void windowsDefaultPaperInitializesDriver_data();
@@ -1047,6 +1050,50 @@ void TstPrintDialog::unavailablePaperUsesSafeFallback()
     QCOMPARE(printer.pageLayout().pageSize().id(), offersA4 ? QPageSize::A4 : QPageSize::Letter);
 }
 
+void TstPrintDialog::systemHandoffRestoresMarginsAfterPaperChoice()
+{
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter geometry;
+    configurePrinter(geometry);
+    RecordingPrintEngine properties(geometry.printEngine());
+    properties.duplexChangesMargins = true;
+    WindowsPaintEngine windowsEngine;
+    EnginePrinter printer(&properties, &windowsEngine);
+    const QPageSize letter(QPageSize::Letter);
+    const PrintDialog::PaperCapabilities forms{{letter, QPageSize(QPageSize::Legal)}, false, {}, {}};
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "margins", nullptr, [forms](const QString &) { return forms; },
+                           listOf({"Office"}, "Office"), onAnyPrinter);
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    auto *portrait = dialog.findChild<QRadioButton *>("printPortrait");
+    auto *twoSided = dialog.findChild<QCheckBox *>("printTwoSided");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
+    QVERIFY(paper && portrait && twoSided && print && system);
+    auto saved = dialog.preferences();
+    saved.setDestination(QStringLiteral("Office"), false, QPageSize(QPageSize::A3));
+    saved.orientation = QPageLayout::Landscape;
+    saved.duplex = printing::DuplexMode::ShortSide;
+    dialog.restorePreferences(saved);
+    QCOMPARE(paper->currentIndex(), -1);
+    portrait->setChecked(true);
+    twoSided->setChecked(false);
+    const int index = paper->findData(QVariant::fromValue(letter));
+    QVERIFY(index >= 0);
+    paper->setCurrentIndex(index);
+    QTRY_VERIFY(print->isEnabled());
+    QCOMPARE(printer.pageLayout().orientation(), QPageLayout::Portrait);
+    QCOMPARE(printer.pageLayout().margins(QPageLayout::Point), QMarginsF(18, 24, 30, 36));
+    system->click();
+    QVERIFY(dialog.useSystemDialog());
+    QCOMPARE(printer.pageLayout().pageSize(), letter);
+    QCOMPARE(printer.pageLayout().orientation(), QPageLayout::Landscape);
+    QCOMPARE(printer.duplex(), QPrinter::DuplexShortSide);
+    QCOMPARE(printer.pageLayout().margins(QPageLayout::Point), QMarginsF(42, 24, 42, 36));
+}
+
 void TstPrintDialog::customPaperKeepsMetricDimensions_data()
 {
     QTest::addColumn<QSizeF>("millimeters");
@@ -1318,6 +1365,64 @@ void TstPrintDialog::ignoredDuplexUsesSingleSided()
     QCOMPARE(dialog.result(), int(QDialog::Accepted));
     QCOMPARE(dialog.useSystemDialog(), handoff);
     QCOMPARE(printer.duplex(), QPrinter::DuplexNone);
+    QCOMPARE(properties.jobWrites, 1);
+}
+
+void TstPrintDialog::ignoredDuplexAfterPaperChoice_data()
+{
+    QTest::addColumn<bool>("handoff");
+    QTest::newRow("print") << false;
+    QTest::newRow("system dialog before preview") << true;
+}
+
+void TstPrintDialog::ignoredDuplexAfterPaperChoice()
+{
+    QFETCH(bool, handoff);
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter geometry;
+    configurePrinter(geometry);
+    RecordingPrintEngine properties(geometry.printEngine());
+    properties.missingDefaultPaper = true;
+    properties.ignoreDuplex = true;
+    WindowsPaintEngine windowsEngine;
+    PrintDialog::PrinterPreparer preparer;
+    preparer.start = [&](const QString &, auto, auto, auto, auto done) {
+        auto result = std::make_shared<PrintDialog::Preparation>();
+        result->printer = std::make_unique<EnginePrinter>(&properties, &windowsEngine);
+        done(std::move(result));
+    };
+    QPrinter initial;
+    configurePrinter(initial);
+    const QPageSize letter(QPageSize::Letter);
+    const PrintDialog::PaperCapabilities forms{{letter, QPageSize(QPageSize::Legal)}, false, {}, {}};
+    TestPrintDialog dialog(&initial, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "duplex", nullptr, [forms](const QString &) { return forms; },
+                           listOf({}), onAnyPrinter, {}, {}, preparer);
+    auto saved = dialog.preferences();
+    saved.setDestination(QStringLiteral("Office"), false, QPageSize(QPageSize::A4));
+    saved.duplex = printing::DuplexMode::LongSide;
+    dialog.restorePreferences(saved);
+    dialog.updatePrinters(listOf({"Office"}, "Office"));
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
+    QVERIFY(paper && print && system);
+    QCOMPARE(paper->currentIndex(), -1);
+    QVERIFY(!print->isEnabled());
+    QCOMPARE(dialog.preferences().duplex, printing::DuplexMode::LongSide);
+    const int index = paper->findData(QVariant::fromValue(letter));
+    QVERIFY(index >= 0);
+    paper->setCurrentIndex(index);
+    if (!handoff)
+        QTRY_VERIFY(print->isEnabled());
+    (handoff ? system : print)->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    QCOMPARE(dialog.useSystemDialog(), handoff);
+    QCOMPARE(dialog.preferences().duplex, printing::DuplexMode::None);
+    QCOMPARE(geometry.pageLayout().pageSize(), letter);
+    QCOMPARE(geometry.pageLayout().orientation(), QPageLayout::Portrait);
     QCOMPARE(properties.jobWrites, 1);
 }
 

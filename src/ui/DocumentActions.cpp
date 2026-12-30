@@ -62,6 +62,7 @@
 
 #include <algorithm>
 #include <unordered_map>
+#include <utility>
 
 using mervin::TabPage;
 using mervin::ViewerWidget;
@@ -808,24 +809,26 @@ struct MainWindow::SecurityResult
     std::optional<mervin::DestinationConsent> consent;
 };
 
-/// Keeps completed information or interrupted choices with their tab until its form can be shown.
-struct MainWindow::RetainedSecurityDialog : QObject
+struct MainWindow::RetainedDialog : QObject
 {
-    /// Watches the surviving tab and posts its first eligibility check.
-    RetainedSecurityDialog(TabPage *tab, std::shared_ptr<SecurityRequest> request)
-        : QObject(tab), page(tab), request(std::move(request))
+    RetainedDialog(TabPage *tab, const QString &name)
+        : QObject(tab), page(tab)
     {
-        setObjectName(QStringLiteral("securityRetainedChoices"));
+        setObjectName(name);
         tab->installEventFilter(this);
         connect(tab, &TabPage::stateChanged, this, [this] { schedule(); });
+    }
+
+    void deliver(std::function<void(MainWindow *)> action, bool needsVisibility = true)
+    {
+        resume = std::move(action);
+        requireVisible = needsVisibility;
         schedule();
     }
 
-    /// Removes choices superseded by a new explicit Security command.
-    static void discard(TabPage *tab)
+    static void discard(TabPage *tab, const QString &name)
     {
-        const auto pending = tab->findChildren<QObject *>(
-            QStringLiteral("securityRetainedChoices"), Qt::FindDirectChildrenOnly);
+        const auto pending = tab->findChildren<QObject *>(name, Qt::FindDirectChildrenOnly);
         for (QObject *object : pending)
             delete object;
     }
@@ -850,7 +853,7 @@ struct MainWindow::RetainedSecurityDialog : QObject
     /// Coalesces real state changes into one attempt on the next GUI turn.
     void schedule()
     {
-        if (scheduled || handedOff)
+        if (scheduled || !resume)
             return;
         scheduled = true;
         QTimer::singleShot(0, this, [this] {
@@ -863,9 +866,11 @@ struct MainWindow::RetainedSecurityDialog : QObject
     MainWindow *eligibleOwner() const
     {
         auto *owner = page ? qobject_cast<MainWindow *>(page->window()) : nullptr;
-        if (!owner || owner->closeConfirmed_ || !page->isUsable()
-            || owner->hiddenToTray_ || !owner->isVisible()
-            || owner->isMinimized() || owner->recentActive_ || owner->currentTab() != page)
+        if (!owner || owner->closeConfirmed_ || !page->isUsable())
+            return nullptr;
+        if (requireVisible && (owner->hiddenToTray_ || !page->isVisible() || !owner->isVisible()
+                               || owner->isMinimized() || owner->recentActive_
+                               || owner->currentTab() != page))
             return nullptr;
         return owner;
     }
@@ -873,7 +878,7 @@ struct MainWindow::RetainedSecurityDialog : QObject
     /// Enters the ordinary tab queue only while the retained form can be presented.
     void tryQueue()
     {
-        if (handedOff)
+        if (!resume)
             return;
         auto *current = page ? qobject_cast<MainWindow *>(page->window()) : nullptr;
         if (current != observedOwner) {
@@ -898,7 +903,7 @@ struct MainWindow::RetainedSecurityDialog : QObject
             return;
         queued = true;
         const quint64 generation = ++deliveryGeneration;
-        owner->whenTabsCanChange([self = QPointer<RetainedSecurityDialog>(this),
+        owner->whenTabsCanChange([self = QPointer<RetainedDialog>(this),
                                   owner = QPointer<MainWindow>(owner), generation] {
             if (!self || self->deliveryGeneration != generation)
                 return;
@@ -911,22 +916,21 @@ struct MainWindow::RetainedSecurityDialog : QObject
                 self->deleteLater();
                 return;
             }
-            const auto request = self->request;
-            const QPointer<TabPage> page = self->page;
-            self->handedOff = true;
-            self->deleteLater();
-            owner->showSecurityDialog(page, request);
+            const auto resume = std::exchange(self->resume, {});
+            resume(owner);
+            if (self)
+                self->deleteLater();
         });
     }
 
     QPointer<TabPage> page;
-    std::shared_ptr<SecurityRequest> request;
+    std::function<void(MainWindow *)> resume;
     QPointer<MainWindow> observedOwner;
     QMetaObject::Connection selectionChanged;
     quint64 deliveryGeneration = 0;
     bool scheduled = false;
     bool queued = false;
-    bool handedOff = false;
+    bool requireVisible = true;
 };
 
 /// Starts a background security-information read for the current usable tab.
@@ -936,7 +940,7 @@ void MainWindow::openSecurity()
     TabPage *tab = currentTab();
     if (!tab || !tab->isUsable())
         return;
-    RetainedSecurityDialog::discard(tab);
+    RetainedDialog::discard(tab, QStringLiteral("securityRetainedChoices"));
     const auto request = std::make_shared<SecurityRequest>();
     request->source = tab->path();
     request->password = tab->password();
@@ -1246,8 +1250,9 @@ void MainWindow::finishSecurity(TabPage *tab, const std::shared_ptr<SecurityRequ
 /// Retains completed information or interrupted choices without keeping an old approval.
 void MainWindow::retainSecurityDialog(TabPage *tab, const std::shared_ptr<SecurityRequest> &request)
 {
-    RetainedSecurityDialog::discard(tab);
-    new RetainedSecurityDialog(tab, request);
+    RetainedDialog::discard(tab, QStringLiteral("securityRetainedChoices"));
+    auto *pending = new RetainedDialog(tab, QStringLiteral("securityRetainedChoices"));
+    pending->deliver([tab, request](MainWindow *owner) { owner->showSecurityDialog(tab, request); });
 }
 
 /// Queues a retained information dialog or failed request in the surviving tab's window.
@@ -2317,6 +2322,7 @@ void MainWindow::printDocument()
     ViewerWidget *viewer = currentViewer();
     if (!tab || !tab->isUsable() || !viewer)
         return;
+    RetainedDialog::discard(tab, QStringLiteral("printRetainedChoices"));
     const QPointer<MainWindow> owner(this);
     const QPointer<TabPage> page(tab);
     const QPointer<ViewerWidget> view(viewer);
@@ -2796,37 +2802,39 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         else if (!key.endsWith(QStringLiteral(".prn"), Qt::CaseInsensitive))
             result->failure = PrintResult::Failure::DestinationChanged;
     };
-    check.finished = [page, request, output, result, preferences, print = std::move(print)]() mutable {
-        auto *window = page ? qobject_cast<MainWindow *>(page->window()) : nullptr;
-        if (!window)
+    const QPointer<RetainedDialog> pending(
+        new RetainedDialog(page, QStringLiteral("printRetainedChoices")));
+    connect(page, &TabPage::waitingStopped, pending, &QObject::deleteLater);
+    const auto validSource = [page, request, save = page->saveGeneration(),
+                              edit = page->editGeneration()] {
+        return page && page->isUsable() && !page->isClosing()
+            && page->saveGeneration() == save && page->editGeneration() == edit
+            && page->viewer()->document()->lifetime() == request->liveLifetime;
+    };
+    check.finished = [pending, page, validSource, request, output, result, preferences,
+                      print = std::move(print)]() mutable {
+        if (!pending)
             return;
-        if (result->failure != PrintResult::Failure::None) {
+        if (!validSource() || !result->consent || result->failure != PrintResult::Failure::None) {
+            pending->deleteLater();
             print.finished();
             return;
         }
-        window->whenTabsCanChange([owner = QPointer<MainWindow>(window), page, request, output,
-                                   result, preferences, print = std::move(print)]() mutable {
+        connect(page, &TabPage::stateChanged, pending, [pending, validSource] {
+            if (!validSource())
+                delete pending.data();
+        });
+        pending->deliver([pending, page, validSource, request, output, result, preferences,
+                          print = std::move(print)](MainWindow *window) mutable {
+            const QPointer<MainWindow> owner(window);
             const auto valid = [&] {
-                return owner && page && page->window() == owner && page->isUsable()
-                    && !page->isClosing() && !owner->closeConfirmed_
-                    && (!owner->wm_ || !owner->wm_->isClosing())
-                    && page->viewer()->document()->lifetime() == request->liveLifetime;
+                return pending && owner && pending->eligibleOwner() == owner && validSource()
+                    && (!owner->wm_ || !owner->wm_->isClosing());
             };
-            if (!valid() || !result->consent) {
-                if (page && !page->isClosing())
-                    deliverPrintFailure(page, tr("Could not start the print job."));
+            if (!valid())
                 return;
-            }
             const OperationScope operation(owner);
             if (result->consent->exists) {
-                const auto canAsk = [&] {
-                    return valid() && !owner->hiddenToTray_ && owner->isVisible()
-                        && !owner->isMinimized() && owner->currentTab() == page;
-                };
-                if (!canAsk()) {
-                    deliverPrintFailure(page, tr("Could not start the print job."));
-                    return;
-                }
                 const QPointer<QMessageBox> question(new QMessageBox(QMessageBox::Question,
                     tr("Print"), QString(), QMessageBox::Yes | QMessageBox::No, owner));
                 question->setWindowModality(Qt::WindowModal);
@@ -2836,18 +2844,13 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
                     QFileInfo(output.path).fileName());
                 const bool accepted = question->exec() == QMessageBox::Yes;
                 delete question.data();
-                if (!accepted)
+                if (!accepted || !valid())
                     return;
-                if (!canAsk()) {
-                    if (page && !page->isClosing())
-                        deliverPrintFailure(page, tr("Could not start the print job."));
-                    return;
-                }
             }
             if (owner->wm_)
                 owner->wm_->savePrintPreferences(request->sourceKey, preferences);
             page->startOperation(std::move(print));
-        });
+        }, result->consent->exists);
     };
     page->startOperation(std::move(check));
 }
