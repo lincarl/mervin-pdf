@@ -2008,9 +2008,8 @@ When several forms match the key and size but the saved form is missing or unkno
 Mervin prefers the active form on that printer or its default when switching
 printers. Otherwise it uses the first direct match, then the first old mapping.
 On Windows, a fresh printer uses the driver's current settings, including
-the user's printing preferences where the driver supplies them. If that
-setup fails, Qt tries the printer queue's settings. These defaults include
-paper, copies, colour and two-sided printing. Saved choices take precedence.
+the user's printing preferences where the driver supplies them. These defaults
+include paper, copies, colour and two-sided printing. Saved choices take precedence.
 Mervin reads the initial paper and margins together. When switching an
 existing printer object to another printer, Mervin asks for that printer's
 default because Qt can carry the previous printer's paper across the switch.
@@ -2028,17 +2027,21 @@ difference. A printer that accepts custom stock can use the explicit dimensions.
 When Windows supplies conflicting dimensions without marking them as valid,
 Qt checks the physical sheet size reported by the driver. It keeps the
 marked form if both sizes fit the same pixels or the driver confirms neither.
-When the driver leaves a paper ID unmarked and supplies no other paper
-settings, Qt checks the ID against the physical dimensions of the sheet.
-If several named forms match, Qt looks for a marked queue setting for
-the same sheet. Without a better match, it keeps the user's matching
-form. This preserves Letter when the printer also offers borderless
-Letter and A4, even if the driver rounds one size differently.
-When opening or switching printers, Qt checks whether the user's settings
-provide a usable paper size. If they do not, Qt tries the queue's default
-paper with the user's other settings. If the driver rejects that combination,
-Qt can fall back to the full queue settings. The tray, number of copies and
-orientation may then change.
+When opening or switching printers, Qt skips the queue lookup for
+a usable, unambiguous default. If the driver leaves a paper ID unmarked
+and supplies no other paper settings, Qt checks the ID against the
+physical sheet. If the ID matches but several forms fit, Qt uses the
+queue's preferred matching form only if the driver accepts it with the
+user's other preferences. Otherwise Qt keeps the user's form and preferences.
+If the user's default is unusable, including an unlisted size outside
+the printer's custom range, Qt tries the queue's paper with the user's
+other preferences. If that fails, Qt uses the full queue settings only
+if they produce a usable, verified sheet. Using those settings can change
+the tray, number of copies and orientation. If no usable default remains,
+the dialog resolves the paper.
+Before using the queue's paper, Qt checks the accepted form and the
+physical sheet in the orientation the driver reports, allowing for
+rounding in both device pixels and registered paper sizes.
 Qt reads the margins from the updated printer context. Mervin fits the
 preferred margins to the printer's limits after applying job settings,
 since two-sided printing can change the printable area. It repeats that

@@ -78,10 +78,10 @@ Mervin's [Windows printing patch](../scripts/qt-patches/0004-qtbase-report-windo
 makes `QPainter::end()` return `false` when the final `EndPage` or `EndDoc` call
 fails. This lets Mervin warn the user when Windows cannot finish a print job.
 Qt starts with the current settings returned by the Windows printer driver
-through `DocumentProperties`. It falls back to the queue's settings from
-`GetPrinter` if it cannot use those settings. It reads the accepted paper
-and margins from the selected printer context without reapplying them or
-querying the default a second time.
+through `DocumentProperties`. An unambiguous, supported default skips
+the queue lookup and the extra validation of combined settings.
+Qt reads the accepted paper and margins from the selected
+printer context without reapplying them or querying the default a second time.
 This keeps custom dimensions, including sizes reported by PostScript drivers.
 Qt keeps the dimensions Windows lists for each paper form in tenths of a
 millimeter. It uses them alongside the driver's paper ID and form name to
@@ -89,18 +89,19 @@ match the default and accepted paper before rounding can obscure the
 difference between two sizes.
 When the driver leaves the paper ID flag unset and supplies no other paper
 settings, Qt checks the listed form against the physical sheet in device
-pixels. Several forms can match, such as Letter and Letter Borderless, even
-when one uses rounded millimeters. At startup and when switching printers,
-Qt then prefers a form the queue explicitly identifies among those matches.
-Otherwise it keeps the user's matching ID, including when the queue settings
-are unavailable.
-If the user's paper is unusable, both lookups try the queue default.
-On a fixed-stock printer, a standard paper ID alone cannot select a
-size missing from the printer's list. When using the queue's paper,
-Qt asks the driver to combine it with the user's settings and checks
-the accepted form and physical sheet against the returned orientation.
-If that fails, Qt uses the working queue settings. A supported,
-unambiguous user default skips this extra validation.
+pixels. If the ID matches but several forms fit, Qt checks whether the
+queue explicitly selects one of them. Qt uses that form only if the
+driver accepts it with the user's other preferences. Otherwise Qt keeps
+the user's form and preferences.
+For unlisted sizes, Qt checks the printer's custom paper limits.
+If the user's default is unusable, Qt tries the queue's paper
+from `GetPrinter` with the user's preferences. If that fails, Qt uses
+the full queue settings only if they yield a usable, verified sheet.
+Otherwise the print dialog resolves the paper.
+When opening or switching printers, Qt verifies the queue's paper
+by checking the accepted form and the physical sheet in the orientation
+the driver returns. It allows for rounding in both device pixels and
+registered paper sizes.
 For layout, Qt uses the driver's dimensions when they differ from the
 standard by more than three points.
 Paper limits round to points the same way as the sheet. Qt's exact millimeter lookup
