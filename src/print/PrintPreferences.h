@@ -20,6 +20,7 @@ struct Preferences
     bool printToFile = false;
     QString paperKey;
     QSizeF paperPoints;
+    QSizeF paperMillimeters;
     QString paperName;
     int paperWindowsId = 0;
     QPageLayout::Orientation orientation = QPageLayout::Portrait;

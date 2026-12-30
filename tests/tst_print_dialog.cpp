@@ -16,6 +16,7 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QInputMethodEvent>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPaintEngine>
@@ -57,11 +58,14 @@ public:
     QList<PrintEnginePropertyKey> layoutWrites;
     int jobWrites = 0;
     bool hasHardwareMargins = false;
+    bool rejectLayout = false;
 
     void setProperty(PrintEnginePropertyKey key, const QVariant &value) override
     {
         if (key == PPK_QPageSize || key == PPK_Orientation || key == PPK_QPageLayout)
             layoutWrites.append(key);
+        if (key == PPK_QPageLayout && rejectLayout)
+            return;
         if (key == PPK_CopyCount || key == PPK_ColorMode || key == PPK_Duplex)
             ++jobWrites;
         if (key == PPK_Duplex)
@@ -417,6 +421,8 @@ private slots:
     void repeatPageControlsAndIndependentOrientation();
     void preferencesRestoreAllChoices();
     void preferencesFallBackForUnavailablePrinterAndPaper();
+    void customPaperKeepsMetricDimensions_data();
+    void customPaperKeepsMetricDimensions();
     void preferencesHandleChangedPageCounts();
     void previewOnlyWritesChangedPrinterSettings_data();
     void previewOnlyWritesChangedPrinterSettings();
@@ -432,6 +438,8 @@ private slots:
     void systemHandoffKeepsSelectedPrinterDefault();
     void systemHandoffRestoresPreferences_data();
     void systemHandoffRestoresPreferences();
+    void systemHandoffRestoresRejectedLayout_data();
+    void systemHandoffRestoresRejectedLayout();
     void restoredDuplexReachesPrinter();
     void customOrderValidationAndStaleResults();
     void sheetAlwaysFitsAfterResizeAndOrientation();
@@ -921,6 +929,50 @@ void TstPrintDialog::preferencesFallBackForUnavailablePrinterAndPaper()
     QVERIFY(confirm->isEnabled());
 }
 
+void TstPrintDialog::customPaperKeepsMetricDimensions_data()
+{
+    QTest::addColumn<QSizeF>("millimeters");
+    QTest::addColumn<QSizeF>("points");
+    QTest::newRow("label") << QSizeF(100, 150) << QSizeF(283, 425);
+    QTest::newRow("fractional near a postcard") << QSizeF(100.3, 148.6) << QSizeF(284, 421);
+}
+
+void TstPrintDialog::customPaperKeepsMetricDimensions()
+{
+    QFETCH(QSizeF, millimeters);
+    QFETCH(QSizeF, points);
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter printer;
+    configurePrinter(printer);
+    const QPageSize label(millimeters, QPageSize::Millimeter, QString(), QPageSize::ExactMatch);
+    const QPageSize rounded(points, QPageSize::Point, QStringLiteral("Driver label"),
+                            QPageSize::ExactMatch);
+    const PrintDialog::PaperCapabilities stock{{QPageSize(QPageSize::A4), rounded}, true, {}, {}};
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "labels", nullptr, [stock](const QString &) { return stock; },
+                           listOf({"Labels"}, "Labels"), onAnyPrinter);
+    printing::Preferences saved;
+    saved.setDestination(QStringLiteral("Labels"), false, label);
+    const auto json = QJsonDocument::fromJson(QJsonDocument(saved.toJson()).toJson()).object();
+    const auto restored = printing::Preferences::fromJson(json);
+    QCOMPARE(restored.paperPoints, points);
+    dialog.restorePreferences(restored);
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    QVERIFY(paper);
+    QCOMPARE(paper->currentData().value<QPageSize>().size(QPageSize::Millimeter), millimeters);
+    QCOMPARE(printer.pageLayout().pageSize().size(QPageSize::Millimeter), millimeters);
+    QCOMPARE(dialog.preferences().paperKey, label.key());
+
+    QJsonObject damaged = json;
+    QJsonObject dimensions = json.value(QStringLiteral("paper")).toObject();
+    dimensions.insert(QStringLiteral("widthMillimeters"), 210);
+    damaged.insert(QStringLiteral("paper"), dimensions);
+    dialog.restorePreferences(printing::Preferences::fromJson(damaged));
+    QCOMPARE(printer.pageLayout().pageSize(), rounded);
+}
+
 // Shorter documents clamp ordinary ranges but preserve invalid custom text for correction.
 void TstPrintDialog::preferencesHandleChangedPageCounts()
 {
@@ -1346,14 +1398,22 @@ void TstPrintDialog::nativePaperSwitchAndPdfFallback()
 void TstPrintDialog::systemHandoffKeepsSelectedPrinterDefault_data()
 {
     QTest::addColumn<int>("switches");
-    QTest::newRow("unchanged printer keeps initial layout") << 0;
-    QTest::newRow("new printer default") << 1;
-    QTest::newRow("original printer default after switching back") << 2;
+    QTest::addColumn<QPageSize>("newDefault");
+    QTest::addColumn<QPageSize>("expected");
+    const QPageSize letter(QPageSize::Letter);
+    QTest::newRow("unchanged printer keeps initial layout") << 0 << letter << QPageSize(QPageSize::A5);
+    QTest::newRow("new printer default") << 1 << letter << letter;
+    QTest::newRow("new printer without default keeps current paper")
+        << 1 << QPageSize() << QPageSize(QPageSize::A3);
+    QTest::newRow("original printer default after switching back")
+        << 2 << letter << QPageSize(QPageSize::A4);
 }
 
 void TstPrintDialog::systemHandoffKeepsSelectedPrinterDefault()
 {
     QFETCH(int, switches);
+    QFETCH(QPageSize, newDefault);
+    QFETCH(QPageSize, expected);
     RenderEngine engine;
     auto document = engine.openDocument(sourcePath_);
     QVERIFY(document);
@@ -1369,9 +1429,8 @@ void TstPrintDialog::systemHandoffKeepsSelectedPrinterDefault()
     const int initial = printers->currentIndex();
     printers->setItemData(initial, QVariant::fromValue(QPageSize(QPageSize::A4)),
                           Qt::UserRole + 1);
-    const QPageSize letter(QPageSize::Letter);
     printers->addItem(QStringLiteral("Letter printer"), QStringLiteral("test-letter"));
-    printers->setItemData(printers->count() - 1, QVariant::fromValue(letter), Qt::UserRole + 1);
+    printers->setItemData(printers->count() - 1, QVariant::fromValue(newDefault), Qt::UserRole + 1);
     if (switches > 0)
         printers->setCurrentIndex(printers->count() - 1);
     if (switches > 1)
@@ -1386,8 +1445,6 @@ void TstPrintDialog::systemHandoffKeepsSelectedPrinterDefault()
     system->click();
     QCOMPARE(dialog.result(), int(QDialog::Accepted));
     QVERIFY(dialog.useSystemDialog());
-    const QPageSize expected = switches == 0 ? QPageSize(QPageSize::A5)
-        : switches == 1 ? letter : QPageSize(QPageSize::A4);
     // Native drivers may give equivalent paper sizes different display names.
     QVERIFY(printer.pageLayout().pageSize().isEquivalentTo(expected));
 }
@@ -1460,6 +1517,58 @@ void TstPrintDialog::systemHandoffRestoresPreferences()
     QCOMPARE(printer.printRange(), static_cast<QPrinter::PrintRange>(expectedRange));
     QCOMPARE(printer.fromPage(), range ? 2 : 1);
     QCOMPARE(printer.toPage(), 3);
+}
+
+void TstPrintDialog::systemHandoffRestoresRejectedLayout_data()
+{
+    QTest::addColumn<QPageSize>("savedPaper");
+    QTest::newRow("unlisted label")
+        << QPageSize(QSizeF(100, 150), QPageSize::Millimeter, QString(), QPageSize::ExactMatch);
+    QTest::newRow("different form with equivalent layout")
+        << QPageSize(QSizeF(210, 297), QPageSize::Millimeter, QStringLiteral("A4 borderless"),
+                     QPageSize::ExactMatch);
+}
+
+void TstPrintDialog::systemHandoffRestoresRejectedLayout()
+{
+    QFETCH(QPageSize, savedPaper);
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter geometry;
+    configurePrinter(geometry);
+    RecordingPrintEngine properties(geometry.printEngine());
+    properties.rejectLayout = true;
+    WindowsPaintEngine windowsEngine;
+    EnginePrinter printer(&properties, &windowsEngine);
+    const QPageSize a4(QPageSize::A4);
+    PrintDialog::PaperCapabilities stock{{a4}, true, {}, {}};
+    if (savedPaper.id() != QPageSize::Custom)
+        stock.supported.append(savedPaper);
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "labels", nullptr, [stock](const QString &) { return stock; },
+                           listOf({"Labels"}, "Labels"), onAnyPrinter);
+    printing::Preferences saved;
+    saved.setDestination(QStringLiteral("Labels"), false, savedPaper);
+    saved.orientation = QPageLayout::Landscape;
+    dialog.restorePreferences(printing::Preferences::fromJson(saved.toJson()));
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
+    QVERIFY(paper && system);
+    QVERIFY(printer.pageLayout().pageSize() != a4);
+    paper->setCurrentIndex(paper->findText(a4.name()));
+    QTRY_COMPARE(printer.pageLayout().pageSize(), a4);
+    if (savedPaper.id() == QPageSize::Custom) {
+        QVERIFY(printer.setPageOrientation(QPageLayout::Portrait));
+        printer.setFullPage(true);
+        QVERIFY(printer.setPageMargins(QMarginsF(), QPageLayout::Point));
+    }
+    system->click();
+    QVERIFY(dialog.useSystemDialog());
+    QCOMPARE(printer.pageLayout().pageSize(), savedPaper);
+    QCOMPARE(printer.pageLayout().orientation(), QPageLayout::Landscape);
+    QVERIFY(!printer.fullPage());
+    QCOMPARE(printer.pageLayout().margins(QPageLayout::Point), QMarginsF(18, 24, 30, 36));
 }
 
 // Binding survives JSON, custom-dialog application and native handoff without a device.

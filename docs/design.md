@@ -2003,8 +2003,10 @@ When several forms match the key and size but the saved form is missing or unkno
 Mervin prefers the active form on that printer or its default when switching
 printers. Otherwise it uses the first match.
 On Windows, the patched Qt engine reads the printable margins from the current
-printer settings. It keeps custom dimensions from the system dialog and checks
-for a PostScript custom size before using a listed form. A change of paper
+printer settings. It checks for a PostScript custom size before using a listed
+form. A listed Windows standard form keeps its ID even if the driver reports
+different dimensions from Qt's table. For a driver-defined form, Mervin
+distinguishes custom label sizes to the whole point reported by Qt. Changing paper
 queries the margins in the current orientation. Mervin sets the initial paper even
 when it matches if all four minimum margins are zero, which can mean Qt skipped
 the lookup. It also does this for printers that default to multiple copies, so
@@ -2279,7 +2281,13 @@ current document, and validates custom page selections without changing their or
 An invalid saved custom selection must be corrected before printing. Entries without
 print settings retain the current printer and document defaults. WindowManager saves
 changes through the existing background writer for `recent.json`.
+Mervin saves custom metric dimensions alongside the size in points, so reopening
+a document preserves fractions of a millimeter. Older records still use points.
 Saved choices also replace the defaults used when opening the native print dialog.
+On Windows this includes custom paper that the driver accepts by size but does
+not list as a form. After a printer switch, the native dialog uses the newly
+selected printer's default paper. If the printer reports no default, it keeps
+the current size.
 The native dialog supports All, Current page and numeric ranges. A saved custom
 page-order expression still belongs to the custom dialog and opens as All in the
 native dialog. Two-sided printing retains the native automatic, long-edge or

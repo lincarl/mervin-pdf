@@ -1118,13 +1118,26 @@ void PrintDialog::useSystemDialogue()
     // Qt look for a printer itself.
     if (printer_->outputFormat() == QPrinter::NativeFormat)
         printer_->setOutputFileName(QString());
-    printer_->setPageLayout(nativeSettings_.layout);
-    if (printerSelectionChanged_) {
-        const QPageSize defaultSize = selectedPrinterDefaultPageSize();
-        if (defaultSize.isValid())
-            printer_->setPageSize(defaultSize);
+    // Windows can reject a whole layout for unlisted paper, and Qt considers
+    // distinct forms with the same dimensions equivalent when checking the result.
+    const QPageLayout &layout = nativeSettings_.layout;
+    const QPageSize paper = printerSelectionChanged_ ? selectedPrinterDefaultPageSize()
+                                                      : layout.pageSize();
+    if (!applyPage(*printer_, paper.isValid() ? paper : printer_->pageLayout().pageSize(),
+                   layout.orientation(), refreshPaperMargins_)) {
+        if (!printerSelectionChanged_)
+            printer_->setPageLayout(layout);
+        if (printer_->pageLayout().orientation() != layout.orientation())
+            printer_->setPageOrientation(layout.orientation());
     }
-    printer_->setPageOrientation(nativeSettings_.layout.orientation());
+    if (!printerSelectionChanged_) {
+        const bool fullPage = layout.mode() == QPageLayout::FullPageMode;
+        if (printer_->fullPage() != fullPage)
+            printer_->setFullPage(fullPage);
+        const QPageLayout current = printer_->pageLayout();
+        if (current.units() != layout.units() || current.margins() != layout.margins())
+            printer_->setPageMargins(layout.margins(), layout.units());
+    }
     printer_->setCopyCount(nativeSettings_.copies);
     printer_->setColorMode(nativeSettings_.colour);
     printer_->setDuplex(nativeSettings_.duplex);
@@ -1599,7 +1612,9 @@ void PrintDialog::restorePreferences(const mervin::printing::Preferences &saved)
 
 void PrintDialog::finishRestore(const mervin::printing::Preferences &saved, bool printerMissing)
 {
-    QPageSize paper(saved.paperPoints, QPageSize::Point, QString(), QPageSize::ExactMatch);
+    QPageSize paper = saved.paperMillimeters.isEmpty()
+        ? QPageSize(saved.paperPoints, QPageSize::Point, QString(), QPageSize::ExactMatch)
+        : QPageSize(saved.paperMillimeters, QPageSize::Millimeter, QString(), QPageSize::ExactMatch);
     if (!printToFile_->isChecked()) {
         const PaperCapabilities &capabilities = selectedPaperCapabilities();
         const QString name = printerCombo_->currentData().toString();

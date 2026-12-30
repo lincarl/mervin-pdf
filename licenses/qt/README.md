@@ -6,9 +6,9 @@ Qt's own license texts are in the parent directory.
 The selected source build in `scripts/build-qt-patched.py` uses the same Qt
 release with the modifications in `scripts/qt-patches`. It updates libpng to
 1.6.59 and PCRE2 to 10.49 and applies Qt's CVE-2026-105924 CBOR correction.
-Mervin PDF also modified Qt PrintSupport on 2026-12-30 to report failures
-from the final `EndPage` and `EndDoc` calls on Windows, retain paper IDs for
-matching driver forms and preserve custom sizes and margins. The changes are in
+Mervin PDF also modified Qt GUI and Qt PrintSupport on 2026-12-30 to report
+failures from the final `EndPage` and `EndDoc` calls on Windows, retain paper IDs
+and dimensions for driver forms and preserve custom sizes and margins. The changes are in
 `scripts/qt-patches/0004-qtbase-report-windows-print-failures.patch`.
 The upstream license texts are unchanged by these updates, so the verbatim
 notices below also apply to this build. Its ICU libraries still come from the

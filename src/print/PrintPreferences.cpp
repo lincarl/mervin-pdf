@@ -51,6 +51,15 @@ QString readText(const QJsonValue &value, qsizetype maximum = 4096)
     return text.size() <= maximum && !text.contains(QChar::Null) ? text : QString();
 }
 
+QSizeF readDimensions(const QJsonValue &width, const QJsonValue &height)
+{
+    const QSizeF size(width.toDouble(), height.toDouble());
+    if (size.width() > 0 && size.height() > 0
+        && size.width() <= 1000000 && size.height() <= 1000000)
+        return size;
+    return {};
+}
+
 constexpr std::initializer_list<std::pair<ScaleMode, const char *>> scaleNames{
     {ScaleMode::FitToPage, "fit"}, {ScaleMode::ActualSize, "actual"},
     {ScaleMode::Custom, "custom"}};
@@ -82,6 +91,10 @@ void Preferences::setDestination(const QString &printer, bool toFile, const QPag
     printToFile = toFile;
     paperKey = paper.key();
     paperPoints = paper.size(QPageSize::Point);
+    // Qt rounds metric paper to whole points. Keep the original definition for custom stock.
+    paperMillimeters = paper.id() == QPageSize::Custom
+        && paper.definitionUnits() == QPageSize::Millimeter
+        ? paper.definitionSize() : QSizeF();
     const bool native = !toFile && !printer.isEmpty();
     paperName = native ? paper.name() : QString();
     paperWindowsId = native ? qMax(0, paper.windowsId()) : 0;
@@ -115,6 +128,10 @@ QJsonObject Preferences::toJson() const
             {QStringLiteral("widthPoints"), paperPoints.width()},
             {QStringLiteral("heightPoints"), paperPoints.height()},
         };
+        if (!paperMillimeters.isEmpty()) {
+            paper.insert(QStringLiteral("widthMillimeters"), paperMillimeters.width());
+            paper.insert(QStringLiteral("heightMillimeters"), paperMillimeters.height());
+        }
         if (!printToFile && !printerName.isEmpty()) {
             if (!paperName.isEmpty())
                 paper.insert(QStringLiteral("name"), paperName);
@@ -167,13 +184,18 @@ Preferences Preferences::fromJson(const QJsonObject &object)
                                                     pageOrientationNames);
 
     const QJsonObject paper = object.value(QStringLiteral("paper")).toObject();
-    const double width = paper.value(QStringLiteral("widthPoints")).toDouble();
-    const double height = paper.value(QStringLiteral("heightPoints")).toDouble();
-    // Leave room for large-format printers while bounding untrusted dimensions.
-    if (std::isfinite(width) && std::isfinite(height)
-        && width > 0 && height > 0 && width <= 1000000 && height <= 1000000) {
-        preferences.paperPoints = QSizeF(width, height);
+    preferences.paperPoints = readDimensions(paper.value(QStringLiteral("widthPoints")),
+                                             paper.value(QStringLiteral("heightPoints")));
+    if (!preferences.paperPoints.isEmpty()) {
         preferences.paperKey = readText(paper.value(QStringLiteral("key")));
+        const QSizeF mm = readDimensions(paper.value(QStringLiteral("widthMillimeters")),
+                                         paper.value(QStringLiteral("heightMillimeters")));
+        if (!mm.isEmpty()) {
+            const QPageSize metric(mm, QPageSize::Millimeter, QString(), QPageSize::ExactMatch);
+            if (metric.id() == QPageSize::Custom && metric.key() == preferences.paperKey
+                && metric.size(QPageSize::Point) == preferences.paperPoints)
+                preferences.paperMillimeters = mm;
+        }
         if (!preferences.printToFile && !preferences.printerName.isEmpty()) {
             preferences.paperName = readText(paper.value(QStringLiteral("name")));
             preferences.paperWindowsId = readInteger(paper.value(QStringLiteral("windowsId")),

@@ -79,6 +79,8 @@ makes `QPainter::end()` return `false` when the final `EndPage` or `EndDoc` call
 fails. This lets Mervin warn the user when Windows cannot finish a print job.
 It reads the accepted paper and margins from Windows without reapplying them.
 This keeps custom dimensions, including sizes reported by PostScript drivers.
+For Windows forms that differ from Qt's standard sizes by more than three
+points, it uses the dimensions supplied by the driver.
 When changing paper, the print job and margin query both use the same supported
 form ID or the same explicit dimensions.
 Rebuild Qt in a new destination if your SDK predates this patch.
