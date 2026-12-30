@@ -76,6 +76,17 @@ constexpr std::initializer_list<std::pair<PageOrientation, const char *>> pageOr
 
 } // namespace
 
+void Preferences::setDestination(const QString &printer, bool toFile, const QPageSize &paper)
+{
+    printerName = printer;
+    printToFile = toFile;
+    paperKey = paper.key();
+    paperPoints = paper.size(QPageSize::Point);
+    const bool native = !toFile && !printer.isEmpty();
+    paperName = native ? paper.name() : QString();
+    paperWindowsId = native ? qMax(0, paper.windowsId()) : 0;
+}
+
 QJsonObject Preferences::toJson() const
 {
     QJsonObject object{
@@ -99,11 +110,18 @@ QJsonObject Preferences::toJson() const
         {QStringLiteral("pageOrientation"), enumName(settings.pageOrientation, pageOrientationNames)},
     };
     if (!paperPoints.isEmpty()) {
-        object.insert(QStringLiteral("paper"), QJsonObject{
+        QJsonObject paper{
             {QStringLiteral("key"), paperKey},
             {QStringLiteral("widthPoints"), paperPoints.width()},
             {QStringLiteral("heightPoints"), paperPoints.height()},
-        });
+        };
+        if (!printToFile && !printerName.isEmpty()) {
+            if (!paperName.isEmpty())
+                paper.insert(QStringLiteral("name"), paperName);
+            if (paperWindowsId > 0)
+                paper.insert(QStringLiteral("windowsId"), paperWindowsId);
+        }
+        object.insert(QStringLiteral("paper"), paper);
     }
     return object;
 }
@@ -156,6 +174,11 @@ Preferences Preferences::fromJson(const QJsonObject &object)
         && width > 0 && height > 0 && width <= 1000000 && height <= 1000000) {
         preferences.paperPoints = QSizeF(width, height);
         preferences.paperKey = readText(paper.value(QStringLiteral("key")));
+        if (!preferences.printToFile && !preferences.printerName.isEmpty()) {
+            preferences.paperName = readText(paper.value(QStringLiteral("name")));
+            preferences.paperWindowsId = readInteger(paper.value(QStringLiteral("windowsId")),
+                                                     0, 1, std::numeric_limits<quint16>::max());
+        }
     }
     return preferences;
 }

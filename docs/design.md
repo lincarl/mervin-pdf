@@ -1994,9 +1994,12 @@ Setting the same paper, orientation, copies or colour again can make the Windows
 driver repeat its setup. When opening Print or updating the preview, Mervin checks
 the current printer's settings and only writes changes. It still checks that the
 selected paper is supported. Paper names, keys and Windows paper IDs matter even
-when the dimensions match. For forms sharing a key and size, the list keeps the
-first reported form unless a specific form is selected. Saved choices identify
-the size and key, so restoring them prefers a matching form already in use.
+when the dimensions match. Forms sharing a key and size occupy one row. The row
+keeps the first reported form unless a specific form is selected. On the same
+printer, Mervin restores the saved form if the driver still offers it. When
+several forms match the key and size but the saved form is missing or unknown,
+Mervin prefers the active form on that printer or its default when switching
+printers. Otherwise it uses the first match.
 On Windows, Qt reads the printable margins when it sets
 the paper, using the current orientation. Mervin sets the initial paper even
 when it matches if all four minimum margins are zero, which can mean Qt skipped
@@ -2262,8 +2265,11 @@ Each recent entry may contain a `print` object with the choices accepted by the
 custom or native print dialog. Cancel does not replace them. The record keeps
 printer identity, paper dimensions and key, orientation, page selection, copies,
 scale mode and custom percentage, colour, quality, alignment and duplex binding mode.
-It never keeps an output filename or a calculated automatic scale. Reopening the
-document preserves these choices, and removing its history entry removes them.
+For printer output, both dialogs also save the driver's paper name and Windows
+paper ID when available. Print to file omits these printer-specific details.
+The record never includes an output filename or a calculated automatic scale.
+Reopening the document preserves these choices, and removing its history entry
+removes them.
 Restoration uses available printers and paper, clamps numeric page ranges to the
 current document, and validates custom page selections without changing their order.
 An invalid saved custom selection must be corrected before printing. Entries without

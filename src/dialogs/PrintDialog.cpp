@@ -1497,11 +1497,8 @@ mervin::printing::Preferences PrintDialog::preferences() const
 {
     using mervin::printing::PageSelection;
     mervin::printing::Preferences saved;
-    saved.printerName = printerCombo_->currentData().toString();
-    saved.printToFile = printToFile_->isChecked();
-    const QPageSize paper = paperSizeCombo_->currentData().value<QPageSize>();
-    saved.paperKey = paper.key();
-    saved.paperPoints = paper.size(QPageSize::Point);
+    saved.setDestination(printerCombo_->currentData().toString(), printToFile_->isChecked(),
+                         paperSizeCombo_->currentData().value<QPageSize>());
     saved.orientation = landscapeRadio_->isChecked() ? QPageLayout::Landscape
                                                      : QPageLayout::Portrait;
     saved.pageSelection = customRadio_->isChecked() ? PageSelection::Custom
@@ -1605,23 +1602,35 @@ void PrintDialog::finishRestore(const mervin::printing::Preferences &saved, bool
     QPageSize paper(saved.paperPoints, QPageSize::Point, QString(), QPageSize::ExactMatch);
     if (!printToFile_->isChecked()) {
         const PaperCapabilities &capabilities = selectedPaperCapabilities();
-        // Saved preferences identify a size, not the driver's variant of that size.
-        // Prefer the active form when it is one of several matches.
+        const QString name = printerCombo_->currentData().toString();
+        const bool hasForm = !saved.printToFile && !name.isEmpty() && saved.printerName == name
+            && (!saved.paperName.isEmpty() || saved.paperWindowsId > 0);
         const auto matches = [&](const QPageSize &size) {
             return size.key() == saved.paperKey && size.isEquivalentTo(paper);
         };
-        const auto first = std::ranges::find_if(capabilities.supported, matches);
-        if (first != capabilities.supported.cend()) {
-            paper = *first;
-            if (std::find_if(first + 1, capabilities.supported.cend(), matches)
-                != capabilities.supported.cend()) {
-                const QPageSize preferred = onPrinter(*printer_, printerCombo_->currentData().toString())
-                    ? printer_->pageLayout().pageSize() : selectedPrinterDefaultPageSize();
-                if (matches(preferred))
-                    paper = preferred;
+        QPageSize match;
+        bool ambiguous = false;
+        for (const QPageSize &size : capabilities.supported) {
+            if (!matches(size))
+                continue;
+            if (hasForm && size.name() == saved.paperName
+                && qMax(0, size.windowsId()) == saved.paperWindowsId) {
+                match = size;
+                ambiguous = false;
+                break;
             }
+            if (match.isValid())
+                ambiguous = true;
+            else
+                match = size;
         }
-        paper = capabilities.acceptedPaper(paper);
+        if (ambiguous) {
+            const QPageSize preferred = onPrinter(*printer_, name)
+                ? printer_->pageLayout().pageSize() : selectedPrinterDefaultPageSize();
+            if (matches(preferred))
+                match = preferred;
+        }
+        paper = capabilities.acceptedPaper(match.isValid() ? match : paper);
         // A saved printer or stock may no longer exist. Start with an available
         // sheet rather than leaving a stale choice that makes printing impossible.
         if (!paper.isValid())
@@ -1822,6 +1831,9 @@ void PrintDialog::selectPaperSize(const QPageSize &size, bool keepExisting)
         if (existing.key() == size.key() && existing.isEquivalentTo(size)) {
             if (keepExisting)
                 return;
+            // QStandardItem skips equal values even when their Windows paper IDs differ.
+            if (existing == size && existing.windowsId() != size.windowsId())
+                paperSizeCombo_->setItemData(index, QVariant());
             paperSizeCombo_->setItemData(index, QVariant::fromValue(size));
             paperSizeCombo_->setItemText(index, size.name());
             paperSizeCombo_->setCurrentIndex(index);

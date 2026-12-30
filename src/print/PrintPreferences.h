@@ -4,6 +4,7 @@
 
 #include <QJsonObject>
 #include <QPageLayout>
+#include <QPageSize>
 #include <QSizeF>
 #include <QString>
 
@@ -19,6 +20,8 @@ struct Preferences
     bool printToFile = false;
     QString paperKey;
     QSizeF paperPoints;
+    QString paperName;
+    int paperWindowsId = 0;
     QPageLayout::Orientation orientation = QPageLayout::Portrait;
     PageSelection pageSelection = PageSelection::All;
     int fromPage = 1;
@@ -30,7 +33,7 @@ struct Preferences
 
     bool operator==(const Preferences &) const = default;
 
-    // Stores stable identifiers and physical paper dimensions, without an output filename.
+    void setDestination(const QString &printer, bool toFile, const QPageSize &paper);
     QJsonObject toJson() const;
     // Keeps defaults for malformed fields. Document and printer constraints apply on restore.
     static Preferences fromJson(const QJsonObject &object);

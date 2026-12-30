@@ -41,7 +41,6 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPageLayout>
-#include <QPageSize>
 #include <QPainter>
 #include <QPointer>
 #include <QPrintDialog>
@@ -2538,12 +2537,11 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         }
         // The native dialog can change the destination, paper and page selection.
         // Remember only accepted Print choices, including the settings it used.
-        preferences.printerName = printer->printerName();
-        preferences.printToFile = printer->outputFormat() == QPrinter::PdfFormat
+        const bool toFile = printer->outputFormat() == QPrinter::PdfFormat
             || !printer->outputFileName().isEmpty();
-        preferences.paperKey = printer->pageLayout().pageSize().key();
-        preferences.paperPoints = printer->pageLayout().pageSize().size(QPageSize::Point);
-        preferences.orientation = printer->pageLayout().orientation();
+        const QPageLayout layout = printer->pageLayout();
+        preferences.setDestination(printer->printerName(), toFile, layout.pageSize());
+        preferences.orientation = layout.orientation();
         preferences.copies = printer->copyCount();
         using mervin::printing::DuplexMode;
         switch (printer->duplex()) {

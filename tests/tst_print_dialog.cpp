@@ -1177,15 +1177,26 @@ void TstPrintDialog::paperAliasesPreserveFirstAndDefaultForms()
     toFile->setChecked(false);
     QCOMPARE(paper->count(), 2);
     QCOMPARE(paper->currentData().value<QPageSize>(), preferred);
-    const auto saved = dialog.preferences();
-    {
-        const QSignalBlocker blocked(paper);
-        paper->setCurrentIndex(1 - paper->currentIndex());
-        QCOMPARE(paper->currentData().value<QPageSize>(), plain);
-    }
-    dialog.restorePreferences(saved);
+    auto legacy = dialog.preferences();
+    legacy.paperName.clear();
+    legacy.paperWindowsId = 0;
+    QCOMPARE(paper->itemData(1 - paper->currentIndex()).value<QPageSize>(), plain);
+    dialog.restorePreferences(legacy);
     QCOMPARE(paper->currentData().value<QPageSize>(), preferred);
     QCOMPARE(printer.pageLayout().pageSize(), preferred);
+
+    paper->setCurrentIndex(1 - paper->currentIndex());
+    const auto selected = mervin::printing::Preferences::fromJson(dialog.preferences().toJson());
+    QCOMPARE(selected.paperName, plain.name());
+    QCOMPARE(selected.paperWindowsId, plain.windowsId());
+    QPrinter reopened;
+    configurePrinter(reopened);
+    QVERIFY(reopened.setPageSize(rotated));
+    TestPrintDialog next(&reopened, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                         "coloured", nullptr, [forms](const QString &) { return forms; },
+                         listOf({"Home"}, "Home"), onAnyPrinter);
+    next.restorePreferences(selected);
+    QCOMPARE(reopened.pageLayout().pageSize(), plain);
 }
 
 // Models the same supported/default/custom-bound fields exposed by QPrinterInfo.
