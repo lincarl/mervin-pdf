@@ -83,12 +83,12 @@ private slots:
         for (QAction *command : std::as_const(commands))
             QVERIFY2(!button->menu()->actions().contains(command), qPrintable(command->text()));
 
-        // Print, Fit Page, Fit Width, Comment, OCR Selection and Measure.
         for (const QKeySequence key : {QKeySequence(QKeySequence::Print),
                                        QKeySequence(Qt::CTRL | Qt::Key_1),
                                        QKeySequence(Qt::CTRL | Qt::Key_2),
                                        QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N),
                                        QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O),
+                                       QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F),
                                        QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M)}) {
             const auto found = std::find_if(commands.cbegin(), commands.cend(), [&key](QAction *a) {
                 return a->shortcuts().contains(key);

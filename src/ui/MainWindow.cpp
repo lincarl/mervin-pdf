@@ -953,6 +953,7 @@ void MainWindow::createActions()
     // collision on European keyboards). Enabled only for documents with fields.
     formAction_ = new QAction(tr("Fill &Forms"), this);
     formAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F));
+    formAction_->setToolTip(SettingsDialog::tr("Fill forms"));
     formAction_->setCheckable(true);
     connect(formAction_, &QAction::toggled, this, &MainWindow::toggleForms);
 
@@ -1307,6 +1308,7 @@ void MainWindow::createToolBar()
     addSep();
     addDocAction(ocrAction_); // rubber-band a region and recognise its text
     addDocAction(measureAction_);
+    addDocAction(formAction_);
     addDocAction(commentAction_); // opens the Comment window (highlight + comment)
     addDocAction(printAction_);
     addDocAction(findCardAction_);
@@ -1328,9 +1330,6 @@ void MainWindow::createToolBar()
     });
     dcLayout->addWidget(comfortButton_);
     syncComfortButton();
-
-    // Fill Forms is intentionally NOT on the command bar - it lives only in the
-    // ⋯ menu (and Ctrl+Shift+F). The toolbar stays focused on the common actions.
 
     commandLayout->addWidget(docControls_);
 
@@ -1368,10 +1367,7 @@ void MainWindow::createMenus()
     // Layout mirrors the design's Main Menu popover: a flat list grouped by
     // section headers (addSectionHeader), with an icon on every
     // command and a check on the toggle/layout items. Icons are assigned in
-    // applyActionIcons() so they re-tint with the theme. Page operations are no
-    // longer here - they moved to the toolbar's Document button. Nor are the
-    // commands that have a toolbar button: Print, Fit Page, Fit Width, Comment,
-    // OCR Selection and Measure.
+    // applyActionIcons() so they re-tint with the theme.
 
     // View - full screen, the spread toggle and Always on Top.
     //: Section heading in the main menu (noun): how the document is shown.
@@ -1404,13 +1400,11 @@ void MainWindow::createMenus()
     }
     mainMenu->addSeparator();
 
-    // Text & Forms - Select All plus the form tools.
     //: Section heading in the main menu (nouns). Its items select all of the document's
-    //: text and fill in or highlight form fields. The ampersand means "and", not a
+    //: text and highlight form fields. The ampersand means "and", not a
     //: keyboard mnemonic.
     addSectionHeader(mainMenu, tr("Text & Forms"));
     mainMenu->addAction(selectAllAction_);
-    mainMenu->addAction(formAction_);
     mainMenu->addAction(highlightFormFieldsAction_);
     mainMenu->addSeparator();
 
@@ -1441,7 +1435,7 @@ void MainWindow::createMenus()
     for (QAction *a : {newTabAction_, newWindowAction_, closeTabAction_, findAction_,
                        findNextAction_, findPrevAction_, copyAction_, zoomInAction_,
                        zoomOutAction_, fitPageAction_, fitWidthAction_, rotateLeftAction_,
-                       rotateRightAction_, ocrAction_, measureAction_, printAction_})
+                       rotateRightAction_, ocrAction_, measureAction_, formAction_, printAction_})
         addAction(a);
 }
 
@@ -2755,10 +2749,6 @@ void MainWindow::wireCurrentViewer(ViewerWidget *v)
                                         //: Context menu item: save the clicked page as a new PDF.
                                         tr("Save Page As"));
                                 }
-                                // Four of these rows are the ☰ menu's own actions
-                                // and are already hint-less; without this the two
-                                // Rotate rows would be the only ones still
-                                // carrying a "Ctrl+Shift+…" column.
                                 hideShortcutHints(&menu);
                                 // The menu runs its own event loop, in which another
                                 // document can take the view. The menu then closes,

@@ -2519,12 +2519,14 @@ Fit page, Ctrl+2 selects Fit width, and Home continues to toggle between them,
 selecting Fit page from custom zoom. The fit actions are disabled while the Recent
 view is active or no document is open.
 
+The Fill Forms button between Measure and Comment shares its action and Lucide
+pencil-line icon with the page context menu. Ctrl+Shift+F toggles the same action.
+
 The main menu button sits at the far end of the toolbar and uses Lucide's ellipsis
 (⋯). It used to be a ☰ directly before Recent, whose list-clock icon also starts
 with stacked lines. Qt opens a tool button's menu from the button's near edge, so
 the window lines the menu's far edge up with the button instead, keeping it inside
-a window that is not maximized. The menu leaves out the commands that have a
-toolbar button: Print, Fit page, Fit width, Comment, OCR Selection and Measure.
+a window that is not maximized. The menu leaves out commands with toolbar buttons.
 Their shortcuts stay registered on the window, because a toolbar button passes on
 its shortcut only while it is enabled, and Recent disables the document group. The
 toolbar cannot be hidden, because it holds the main menu. The window's right-click

@@ -505,7 +505,7 @@ Tooltip of the toolbar&apos;s print button (verb).</extracomment>
     </message>
     <message>
         <source>Text &amp; Forms</source>
-        <extracomment>Section heading in the main menu (nouns). Its items select all of the document&apos;s text and fill in or highlight form fields. The ampersand means &quot;and&quot;, not a keyboard mnemonic.</extracomment>
+        <extracomment>Section heading in the main menu (nouns). Its items select all of the document&apos;s text and highlight form fields. The ampersand means &quot;and&quot;, not a keyboard mnemonic.</extracomment>
         <translation>Teksti dhe formularët</translation>
     </message>
     <message>
@@ -1091,7 +1091,7 @@ Button: starts printing.</extracomment>
     </message>
     <message>
         <source>Fill forms</source>
-        <extracomment>Keyboard shortcut list: turn the form filling tool on or off.</extracomment>
+        <extracomment>Keyboard shortcut list and toolbar tooltip: turn the form filling tool on or off.</extracomment>
         <translation>Plotësoni formularët</translation>
     </message>
     <message>
