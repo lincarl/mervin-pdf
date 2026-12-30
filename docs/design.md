@@ -1994,9 +1994,10 @@ Setting the same paper, orientation, copies or colour again can make the Windows
 driver repeat its setup. When opening Print or updating the preview, Mervin checks
 the current printer's settings and only writes changes. It still checks that the
 selected paper is supported. Paper names, keys and Windows paper IDs matter even
-when the dimensions match. Forms sharing a key and size occupy one row. The row
-keeps the first reported form unless a specific form is selected. On the same
-printer, Mervin restores the saved form if the driver still offers it. When
+when the dimensions match. Differently named printer forms have separate rows.
+For forms sharing a name, key and size, Mervin uses the first reported ID
+unless a specific form is selected. On the same printer, Mervin restores the
+saved form when the name, Windows ID, key and dimensions still match. When
 several forms match the key and size but the saved form is missing or unknown,
 Mervin prefers the active form on that printer or its default when switching
 printers. Otherwise it uses the first match.

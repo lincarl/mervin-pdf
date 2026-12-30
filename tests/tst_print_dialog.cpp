@@ -1175,17 +1175,19 @@ void TstPrintDialog::paperAliasesPreserveFirstAndDefaultForms()
     auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
     QVERIFY(paper && toFile);
     toFile->setChecked(false);
-    QCOMPARE(paper->count(), 2);
+    QCOMPARE(paper->count(), 4);
     QCOMPARE(paper->currentData().value<QPageSize>(), preferred);
     auto legacy = dialog.preferences();
     legacy.paperName.clear();
     legacy.paperWindowsId = 0;
-    QCOMPARE(paper->itemData(1 - paper->currentIndex()).value<QPageSize>(), plain);
+    const int plainIndex = paper->findText(plain.name());
+    QVERIFY(plainIndex >= 0);
+    QCOMPARE(paper->itemData(plainIndex).value<QPageSize>(), plain);
     dialog.restorePreferences(legacy);
     QCOMPARE(paper->currentData().value<QPageSize>(), preferred);
     QCOMPARE(printer.pageLayout().pageSize(), preferred);
 
-    paper->setCurrentIndex(1 - paper->currentIndex());
+    paper->setCurrentIndex(paper->findText(plain.name()));
     const auto selected = mervin::printing::Preferences::fromJson(dialog.preferences().toJson());
     QCOMPARE(selected.paperName, plain.name());
     QCOMPARE(selected.paperWindowsId, plain.windowsId());
@@ -1197,6 +1199,18 @@ void TstPrintDialog::paperAliasesPreserveFirstAndDefaultForms()
                          listOf({"Home"}, "Home"), onAnyPrinter);
     next.restorePreferences(selected);
     QCOMPARE(reopened.pageLayout().pageSize(), plain);
+    auto *choices = next.findChild<QComboBox *>("printPaperSize");
+    QVERIFY(choices);
+    next.show();
+    const int alternate = choices->findText(rotated.name());
+    QVERIFY(alternate >= 0);
+    choices->setCurrentIndex(alternate);
+    QTRY_COMPARE(reopened.pageLayout().pageSize(), rotated);
+    auto *pdf = next.findChild<QCheckBox *>("printToFile");
+    QVERIFY(pdf);
+    pdf->setChecked(true);
+    QCOMPARE(choices->currentData().value<QPageSize>(), rotated);
+    QCOMPARE(choices->findText(plain.name()), -1);
 }
 
 // Models the same supported/default/custom-bound fields exposed by QPrinterInfo.

@@ -77,6 +77,8 @@ for converting an empty CBOR URL to JSON. Mervin does not currently parse CBOR.
 Mervin's [Windows printing patch](../scripts/qt-patches/0004-qtbase-report-windows-print-failures.patch)
 makes `QPainter::end()` return `false` when the final `EndPage` or `EndDoc` call
 fails. This lets Mervin warn the user when Windows cannot finish a print job.
+It also preserves the selected paper ID if the driver lists multiple matching
+forms under the same name.
 Rebuild Qt in a new destination if your SDK predates this patch.
 
 The builder needs Python 3.12 or newer, Git, CMake, Ninja and the platform's C++

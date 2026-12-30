@@ -1821,13 +1821,15 @@ QPageSize PrintDialog::selectedPrinterDefaultPageSize()
     return cached.value<QPageSize>();
 }
 
-// Reuse equivalent paper keys while retaining the selected driver's exact definition.
+// PDF aliases share a row. A printer can offer different named forms at the same size.
 void PrintDialog::selectPaperSize(const QPageSize &size, bool keepExisting)
 {
     if (!size.isValid())
         return;
     for (int index = 0; index < paperSizeCombo_->count(); ++index) {
         const QPageSize existing = paperSizeCombo_->itemData(index).value<QPageSize>();
+        if (printToFile_ && !printToFile_->isChecked() && existing.name() != size.name())
+            continue;
         if (existing.key() == size.key() && existing.isEquivalentTo(size)) {
             if (keepExisting)
                 return;
@@ -1867,8 +1869,15 @@ const PrintDialog::PaperCapabilities &PrintDialog::selectedPaperCapabilities()
 // for validation instead of silently substituting a different sheet.
 void PrintDialog::refreshPaperSizes(const QPageSize &preferred)
 {
+    const QSignalBlocker blocked(paperSizeCombo_);
     if (printToFile_->isChecked()) {
-        // Keep aliases reused by printer-default switching while PDF stays unrestricted.
+        // Keep the available stock, folding printer-specific variants back into one PDF size.
+        QList<QPageSize> sizes;
+        for (int i = paperSizeCombo_->count() - 1; i >= 0; --i)
+            sizes.append(paperSizeCombo_->itemData(i).value<QPageSize>());
+        paperSizeCombo_->clear();
+        for (const QPageSize &size : sizes)
+            selectPaperSize(size, true);
         for (QPageSize::PageSizeId id : kCommonSizes) {
             if (paperSizeCombo_->findData(QVariant::fromValue(QPageSize(id))) < 0)
                 selectPaperSize(QPageSize(id));
@@ -1876,14 +1885,13 @@ void PrintDialog::refreshPaperSizes(const QPageSize &preferred)
         selectPaperSize(preferred);
         return;
     }
-    const QSignalBlocker blocked(paperSizeCombo_);
     const PaperCapabilities &capabilities = selectedPaperCapabilities();
     paperSizeCombo_->clear();
     if (capabilities.supported.isEmpty() && !capabilities.custom) {
         for (QPageSize::PageSizeId id : kCommonSizes)
             paperSizeCombo_->addItem(QPageSize(id).name(), QVariant::fromValue(QPageSize(id)));
     } else {
-        // Keep the first form for each key and size unless the selected form overrides it.
+        // Identically named variants use the first reported ID unless one is selected.
         for (const QPageSize &paper : capabilities.supported)
             selectPaperSize(paper, true);
         if (capabilities.custom) {

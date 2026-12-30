@@ -1,9 +1,10 @@
-Report failures when finishing a native Windows print job in Qt 6.12.0.
+Preserve Windows paper forms and report print failures in Qt 6.12.0.
 
 Modified by Mervin PDF on 2026-12-30.
 Source https://github.com/qt/qtbase/blob/v6.12.0/src/printsupport/platform/windows/qprintengine_win.cpp
 Return false to QPainter::end() if the final EndPage or EndDoc fails.
 Always attempt both calls and preserve Qt's warnings and cleanup.
+Keep an exact supported Windows paper ID when Qt matches another form by name.
 
 diff --git a/src/printsupport/platform/windows/qprintengine_win.cpp b/src/printsupport/platform/windows/qprintengine_win.cpp
 --- a/src/printsupport/platform/windows/qprintengine_win.cpp
@@ -33,3 +34,17 @@ diff --git a/src/printsupport/platform/windows/qprintengine_win.cpp b/src/prints
 -    return true;
 +    return ok;
  }
+@@ -1633,3 +1638,12 @@ void QWin32PrintEnginePrivate::setPageSize(const QPageSize &pageSize)
+     // Use the printer page size if supported
+-    const QPageSize printerPageSize = m_printDevice.supportedPageSize(pageSize);
++    QPageSize printerPageSize = m_printDevice.supportedPageSize(pageSize);
++    if (printerPageSize.isValid() && printerPageSize.windowsId() != pageSize.windowsId()) {
++        const auto supported = m_printDevice.supportedPageSizes();
++        for (const QPageSize &form : supported) {
++            if (form.windowsId() == pageSize.windowsId() && form == pageSize) {
++                printerPageSize = form;
++                break;
++            }
++        }
++    }
+     const QPageSize usePageSize = printerPageSize.isValid() ? printerPageSize : pageSize;
