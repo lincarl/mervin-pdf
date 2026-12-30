@@ -2466,11 +2466,8 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         // A default printer added since the last search joins the list it opens with.
         if (search && info == printers.cend() && !selected.isNull())
             printers.append({selected.printerName(), selected.description(), selected});
-        const QPageSize defaultSize = selected.defaultPageSize();
-        if (defaultSize.isValid())
-            printer->setPageSize(defaultSize);
+        PrintDialog::setDefaultPaper(*printer, selected.defaultPageSize());
     }
-    printer->setPageOrientation(request->orientation);
     // Where a search runs ahead, a chosen printer's QPrinter is prepared on another thread
     // too, as Qt asks the print server for it.
     const QPointer<PrintDialog> dialog(new PrintDialog(

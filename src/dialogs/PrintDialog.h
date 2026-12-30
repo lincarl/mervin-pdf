@@ -57,7 +57,7 @@ public:
 
         // Returns the driver's exact definition, valid custom paper, or invalid paper.
         // An empty list without custom support means metadata is unavailable. In that
-        // case QPrinter::setPageSize remains the final best-effort validation.
+        // case QPrinter::setPageSize validates changes to the current paper.
         QPageSize acceptedPaper(const QPageSize &paper) const;
 
         bool operator==(const PaperCapabilities &) const = default;
@@ -133,6 +133,8 @@ public:
     // so a caller can construct its QPrinter in the meantime. Elsewhere, and when no
     // thread can start, it runs on the calling thread when the result is requested.
     static std::future<QList<QPrinterInfo>> findPrinters();
+
+    static void setDefaultPaper(QPrinter &printer, const QPageSize &paper);
 
     // Valid after exec() == Accepted, when useSystemDialog() == false.
     QList<int> selectedPages() const { return pages_; } // 1-based, in print order
@@ -236,6 +238,7 @@ private:
     QList<int> pages_;
     bool useSystemDialog_ = false;
     bool printerSelectionChanged_ = false;
+    bool refreshPaperMargins_ = false;
     bool previewPending_ = false;
     // Set while typed page numbers are applied, which wait for a pause before rendering.
     bool typingPages_ = false;

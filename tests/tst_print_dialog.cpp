@@ -18,6 +18,7 @@
 #include <QInputMethodEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPaintEngine>
 #include <QPainter>
 #include <QPdfWriter>
 #include <QPrinter>
@@ -48,13 +49,20 @@ Q_DECLARE_METATYPE(PrintDialog::PaperCapabilities)
 
 namespace {
 
-// Uses Qt's real PDF geometry while recording the duplex property ignored by PDF output.
-class DuplexPrintEngine : public QPrintEngine
+// Uses Qt's PDF geometry and supplies the duplex property ignored by PDF output.
+class RecordingPrintEngine : public QPrintEngine
 {
 public:
-    explicit DuplexPrintEngine(QPrintEngine *base) : base_(base) {}
+    explicit RecordingPrintEngine(QPrintEngine *base) : base_(base) {}
+    QList<PrintEnginePropertyKey> layoutWrites;
+    int jobWrites = 0;
+
     void setProperty(PrintEnginePropertyKey key, const QVariant &value) override
     {
+        if (key == PPK_QPageSize || key == PPK_Orientation || key == PPK_QPageLayout)
+            layoutWrites.append(key);
+        if (key == PPK_CopyCount || key == PPK_ColorMode || key == PPK_Duplex)
+            ++jobWrites;
         if (key == PPK_Duplex)
             duplex_ = value;
         else
@@ -74,11 +82,26 @@ private:
     QVariant duplex_ = int(QPrinter::DuplexNone);
 };
 
+// Exercises the Windows setting order with the recording engine.
+class WindowsPaintEngine : public QPaintEngine
+{
+public:
+    Type type() const override { return Windows; }
+    bool begin(QPaintDevice *) override { return false; }
+    bool end() override { return false; }
+    void updateState(const QPaintEngineState &) override {}
+    void drawPixmap(const QRectF &, const QPixmap &, const QRectF &) override {}
+};
+
 // The caller owns both supplied engines and keeps them alive through printer destruction.
 class EnginePrinter : public QPrinter
 {
 public:
-    EnginePrinter(QPrintEngine *print, QPaintEngine *paint) { setEngines(print, paint); }
+    EnginePrinter(QPrintEngine *print, QPaintEngine *paint)
+    {
+        setOutputFormat(QPrinter::PdfFormat);
+        setEngines(print, paint);
+    }
 };
 
 QColor centreColour(PrintPreviewWidget *preview)
@@ -389,6 +412,8 @@ private slots:
     void preferencesRestoreAllChoices();
     void preferencesFallBackForUnavailablePrinterAndPaper();
     void preferencesHandleChangedPageCounts();
+    void previewOnlyWritesChangedPrinterSettings_data();
+    void previewOnlyWritesChangedPrinterSettings();
     void printerChangesSelectDefaultPaper();
     void printerPaperAliasesReuseEntries();
     void nativePaperCapabilities_data();
@@ -936,6 +961,63 @@ void TstPrintDialog::preferencesHandleChangedPageCounts()
     QCOMPARE(pageLabel->text(), QStringLiteral("Page 3 · 1 of 3 selected"));
 }
 
+void TstPrintDialog::previewOnlyWritesChangedPrinterSettings_data()
+{
+    QTest::addColumn<bool>("windows");
+    QTest::newRow("PDF") << false;
+    QTest::newRow("Windows") << true;
+}
+
+void TstPrintDialog::previewOnlyWritesChangedPrinterSettings()
+{
+    QFETCH(bool, windows);
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter geometry;
+    configurePrinter(geometry);
+    QVERIFY(geometry.setPageOrientation(QPageLayout::Portrait));
+    RecordingPrintEngine properties(geometry.printEngine());
+    WindowsPaintEngine windowsEngine;
+    EnginePrinter printer(&properties, windows ? &windowsEngine : geometry.paintEngine());
+    PrintDialog::setDefaultPaper(printer, QPageSize(QPageSize::A4));
+    TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+                           "coloured", nullptr, onePaperEach(), listOf({"Home"}, "Home"),
+                           onAnyPrinter);
+    QVERIFY(properties.layoutWrites.isEmpty());
+    QCOMPARE(properties.jobWrites, 0);
+
+    dialog.restorePreferences(savedForHome(dialog));
+    QCOMPARE(printer.pageLayout().pageSize().id(), QPageSize::Letter);
+    QCOMPARE(printer.copyCount(), 3);
+    QCOMPARE(properties.layoutWrites, QList{QPrintEngine::PPK_QPageSize});
+    QCOMPARE(properties.jobWrites, 1);
+    properties.layoutWrites.clear();
+
+    dialog.show();
+    auto *landscape = dialog.findChild<QRadioButton *>("printLandscape");
+    auto *next = dialog.findChild<QPushButton *>("printNextPage");
+    auto *previous = dialog.findChild<QPushButton *>("printPreviousPage");
+    QVERIFY(landscape && next && previous);
+    QVERIFY(!previous->isEnabled());
+    next->click();
+    QVERIFY(previous->isEnabled());
+    QVERIFY(properties.layoutWrites.isEmpty());
+    QCOMPARE(properties.jobWrites, 1);
+
+    geometry.setCopyCount(1);
+    landscape->click();
+    previous->click();
+    QCOMPARE(printer.pageLayout().orientation(), QPageLayout::Landscape);
+    QCOMPARE(printer.pageLayout().pageSize().id(), QPageSize::Letter);
+    QCOMPARE(printer.copyCount(), 3);
+    QList expected{QPrintEngine::PPK_Orientation};
+    if (windows)
+        expected.append(QPrintEngine::PPK_QPageSize);
+    QCOMPARE(properties.layoutWrites, expected);
+    QCOMPARE(properties.jobWrites, 2);
+}
+
 void TstPrintDialog::printerChangesSelectDefaultPaper()
 {
     RenderEngine engine;
@@ -1283,7 +1365,7 @@ void TstPrintDialog::restoredDuplexReachesPrinter()
     QVERIFY(document);
     QPrinter geometry;
     configurePrinter(geometry);
-    DuplexPrintEngine properties(geometry.printEngine());
+    RecordingPrintEngine properties(geometry.printEngine());
     EnginePrinter printer(&properties, geometry.paintEngine());
     TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1, "duplex",
                        nullptr, {}, std::nullopt, onAnyPrinter);

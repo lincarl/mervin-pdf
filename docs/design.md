@@ -1990,6 +1990,14 @@ gone, as it may be back, which matters most on Windows, where no search delivers
 Print applies the dialog's options after that switch, as Qt maps some of them to the
 new printer.
 
+Setting the same paper, orientation, copies or colour again can make the Windows
+driver repeat its setup. When opening Print or updating the preview, Mervin checks
+the current printer's settings and only writes changes. It still checks that the
+selected paper is supported. Paper names, keys and Windows paper IDs matter even
+when the dimensions match. On Windows, Qt reads the printable margins when it sets
+the paper, using the current orientation. After a change of orientation or printer,
+Mervin sets the paper once in the chosen orientation to refresh those limits.
+
 Switching the QPrinter to a printer asks the print server for that printer's device,
 and its details when the dialog has none, which for a printer discovered on the network
 also asks the printer, about a second, and a server that does not answer holds the

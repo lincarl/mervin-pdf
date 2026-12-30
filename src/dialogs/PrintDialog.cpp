@@ -27,6 +27,7 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QPageSize>
+#include <QPaintEngine>
 #include <QPrinter>
 #include <QPrinterInfo>
 #include <QPushButton>
@@ -79,6 +80,46 @@ QPrinter::DuplexMode nativeDuplex(mervin::printing::DuplexMode mode)
     case DuplexMode::ShortSide: return QPrinter::DuplexShortSide;
     }
     return QPrinter::DuplexNone;
+}
+
+bool samePaper(const QPageSize &current, const QPageSize &paper)
+{
+    // QPageSize equality includes the driver name and key but omits the Windows paper ID.
+    return current == paper && current.windowsId() == paper.windowsId();
+}
+
+bool applyPage(QPrinter &printer, const QPageSize &paper, QPageLayout::Orientation orientation,
+               bool marginsMayBeStale)
+{
+    // Qt's Windows engine reads the printable margins for the current orientation
+    // only when setting paper. A printer switch can also restore orientation after paper.
+    const bool rotate = printer.pageLayout().orientation() != orientation;
+    const bool refreshMargins = (rotate || marginsMayBeStale)
+        && printer.paintEngine()->type() == QPaintEngine::Windows;
+    if (rotate && refreshMargins)
+        printer.setPageOrientation(orientation);
+    if ((refreshMargins || !samePaper(printer.pageLayout().pageSize(), paper))
+        && !printer.setPageSize(paper))
+        return false;
+    if (printer.pageLayout().orientation() != orientation)
+        printer.setPageOrientation(orientation);
+    return true;
+}
+
+void applyJobOptions(QPrinter &printer, int copies, QPrinter::ColorMode colour,
+                     QPrinter::DuplexMode duplex)
+{
+    if (printer.copyCount() != copies)
+        printer.setCopyCount(copies);
+    if (printer.colorMode() != colour)
+        printer.setColorMode(colour);
+    // Windows reports the binding edge even when asked for automatic duplex.
+    auto edge = duplex;
+    if (duplex == QPrinter::DuplexAuto && printer.paintEngine()->type() == QPaintEngine::Windows)
+        edge = printer.pageLayout().orientation() == QPageLayout::Landscape
+            ? QPrinter::DuplexShortSide : QPrinter::DuplexLongSide;
+    if (printer.duplex() != edge)
+        printer.setDuplex(duplex);
 }
 
 // Once keepWidth() has run, asks for no more width than it did then, so a longer name
@@ -794,6 +835,12 @@ void PrintDialog::updatePrinters(const mervin::printing::PrinterList &list)
         restorePreferences(*opening->saved);
 }
 
+void PrintDialog::setDefaultPaper(QPrinter &printer, const QPageSize &paper)
+{
+    if (paper.isValid() && !samePaper(printer.pageLayout().pageSize(), paper))
+        printer.setPageSize(paper);
+}
+
 // The choices a dialog opens with that come from its QPrinter.
 void PrintDialog::takePrinterDefaults(const QPrinter &printer)
 {
@@ -816,9 +863,7 @@ void PrintDialog::showOpenedWithPrinters(const std::optional<mervin::printing::P
                                          QPrinter &fresh)
 {
     const QPrinterInfo info = printerInfo(printerCombo_->currentData().toString());
-    if (const QPageSize paper = info.defaultPageSize(); paper.isValid())
-        fresh.setPageSize(paper);
-    fresh.setPageOrientation(initialOrientation_);
+    setDefaultPaper(fresh, info.defaultPageSize());
     {
         // One change, as restorePreferences() makes it. Half-applied defaults must not
         // reach the preview or the QPrinter.
@@ -1337,19 +1382,20 @@ QString PrintDialog::waitingNotice(const QString &name) const
         .arg(QChar(0x2068) + shown + QChar(0x2069));
 }
 
-// Asks Qt to put the QPrinter on `name`, unless it already could not since the selection
-// last changed or a search last delivered a list and `again` is false. Qt looks up a
-// printer it cannot switch to with the print server each time, which for a queue that is
-// gone can take a fifth of a second and longer when the server does not answer.
+// Each failed switch asks the print server again. Retry only after a new selection,
+// a new list or an explicit print request, as a missing queue can take time to confirm.
 bool PrintDialog::switchPrinter(const QString &name, bool again)
 {
-    if (name.isEmpty() || again || name != unswitchable_) {
+    const bool selected = !name.isEmpty() && onPrinter(*printer_, name);
+    if (!selected && (name.isEmpty() || again || name != unswitchable_)) {
         if (printerSwitch_)
             printerSwitch_(*printer_, name);
         else
             printer_->setPrinterName(name);
     }
-    if (onPrinter(*printer_, name)) {
+    if (selected || onPrinter(*printer_, name)) {
+        if (!selected && printer_->paintEngine()->type() == QPaintEngine::Windows)
+            refreshPaperMargins_ = true;
         if (name == unswitchable_)
             unswitchable_.clear();
         return true;
@@ -1819,12 +1865,13 @@ void PrintDialog::refreshPaperSizes(const QPageSize &preferred)
 
 bool PrintDialog::applyPrinterSettings(QString *error)
 {
-    // Device changes reset driver properties, so apply every explicit option afterwards.
+    // Changing devices can reset driver properties. Read them only after the switch.
     const bool toFile = printToFile_->isChecked();
     const QString name = printerCombo_->currentData().toString();
     if (toFile) {
         if (printer_->outputFormat() != QPrinter::PdfFormat) {
-            printer_->setOutputFileName(QString());
+            if (!printer_->outputFileName().isEmpty())
+                printer_->setOutputFileName(QString());
             printer_->setOutputFormat(QPrinter::PdfFormat);
         }
     } else {
@@ -1841,18 +1888,21 @@ bool PrintDialog::applyPrinterSettings(QString *error)
         else
             switchPrinter(name);
     }
-    printer_->setFullPage(false);
+    if (printer_->fullPage())
+        printer_->setFullPage(false);
     QPageSize paper = paperSizeCombo_->currentData().value<QPageSize>();
     if (!toFile)
         paper = selectedPaperCapabilities().acceptedPaper(paper);
-    if (!paper.isValid() || !printer_->setPageSize(paper)) {
+    const auto orientation = landscapeRadio_->isChecked() ? QPageLayout::Landscape
+                                                         : QPageLayout::Portrait;
+    if (!paper.isValid() || !applyPage(*printer_, paper, orientation, refreshPaperMargins_)) {
         *error = tr("This printer does not support the selected paper size.");
         return false;
     }
-    printer_->setPageOrientation(landscapeRadio_->isChecked() ? QPageLayout::Landscape
-                                                             : QPageLayout::Portrait);
+    refreshPaperMargins_ = false;
 
     QPageLayout pageLayout = printer_->pageLayout();
+    const bool inPoints = pageLayout.units() == QPageLayout::Point;
     pageLayout.setUnits(QPageLayout::Point);
     const QMarginsF minimum = pageLayout.minimumMargins();
     const QMarginsF maximum = pageLayout.maximumMargins();
@@ -1860,15 +1910,16 @@ bool PrintDialog::applyPrinterSettings(QString *error)
                             qBound(minimum.top(), preferredMargins_.top(), maximum.top()),
                             qBound(minimum.right(), preferredMargins_.right(), maximum.right()),
                             qBound(minimum.bottom(), preferredMargins_.bottom(), maximum.bottom()));
-    if (!printer_->setPageMargins(margins, QPageLayout::Point)) {
+    if ((!inPoints || pageLayout.margins() != margins)
+        && !printer_->setPageMargins(margins, QPageLayout::Point)) {
         *error = tr("The selected paper size cannot use these printer margins.");
         return false;
     }
-    printer_->setCopyCount(copiesSpin_->value());
-    printer_->setColorMode(printSettings().colourMode == ColourMode::Colour ? QPrinter::Color
-                                                                          : QPrinter::GrayScale);
-    printer_->setDuplex(!toFile && twoSidedCheck_->isChecked() ? nativeDuplex(duplexMode_)
-                                                             : QPrinter::DuplexNone);
+    const auto colour = printSettings().colourMode == ColourMode::Colour
+        ? QPrinter::Color : QPrinter::GrayScale;
+    const auto duplex = !toFile && twoSidedCheck_->isChecked()
+        ? nativeDuplex(duplexMode_) : QPrinter::DuplexNone;
+    applyJobOptions(*printer_, copiesSpin_->value(), colour, duplex);
     return true;
 }
 
