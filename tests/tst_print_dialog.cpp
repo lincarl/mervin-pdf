@@ -58,7 +58,9 @@ public:
     QList<PrintEnginePropertyKey> layoutWrites;
     int jobWrites = 0;
     bool hasHardwareMargins = false;
+    bool updatesMarginsOnRotation = false;
     bool rejectLayout = false;
+    bool missingDefaultPaper = false;
 
     void setProperty(PrintEnginePropertyKey key, const QVariant &value) override
     {
@@ -75,9 +77,16 @@ public:
     }
     QVariant property(PrintEnginePropertyKey key) const override
     {
+        if (key == PPK_QPageLayout && missingDefaultPaper && !layoutWrites.contains(PPK_QPageSize)) {
+            QPageLayout unresolved;
+            unresolved.setOrientation(QPageLayout::Landscape);
+            return QVariant::fromValue(unresolved);
+        }
         if (key == PPK_QPageLayout && hasHardwareMargins) {
             auto layout = base_->property(key).value<QPageLayout>();
-            layout.setMinimumMargins(QMarginsF(1, 1, 1, 1));
+            const bool rotated = updatesMarginsOnRotation
+                && layout.orientation() == QPageLayout::Landscape;
+            layout.setMinimumMargins(rotated ? QMarginsF(2, 1, 2, 1) : QMarginsF(1, 1, 1, 1));
             return QVariant::fromValue(layout);
         }
         return key == PPK_Duplex ? duplex_ : base_->property(key);
@@ -428,6 +437,8 @@ private slots:
     void previewOnlyWritesChangedPrinterSettings();
     void windowsDefaultPaperInitializesDriver_data();
     void windowsDefaultPaperInitializesDriver();
+    void missingDefaultPaperUsesSupportedFallback_data();
+    void missingDefaultPaperUsesSupportedFallback();
     void printerChangesSelectDefaultPaper();
     void printerPaperAliasesReuseEntries();
     void paperAliasesPreserveFirstAndDefaultForms();
@@ -1026,13 +1037,16 @@ void TstPrintDialog::preferencesHandleChangedPageCounts()
 void TstPrintDialog::previewOnlyWritesChangedPrinterSettings_data()
 {
     QTest::addColumn<bool>("windows");
-    QTest::newRow("PDF") << false;
-    QTest::newRow("Windows") << true;
+    QTest::addColumn<bool>("updatesMargins");
+    QTest::newRow("PDF") << false << false;
+    QTest::newRow("Windows") << true << false;
+    QTest::newRow("Windows refreshes margins on rotation") << true << true;
 }
 
 void TstPrintDialog::previewOnlyWritesChangedPrinterSettings()
 {
     QFETCH(bool, windows);
+    QFETCH(bool, updatesMargins);
     RenderEngine engine;
     auto document = engine.openDocument(sourcePath_);
     QVERIFY(document);
@@ -1041,6 +1055,7 @@ void TstPrintDialog::previewOnlyWritesChangedPrinterSettings()
     QVERIFY(geometry.setPageOrientation(QPageLayout::Portrait));
     RecordingPrintEngine properties(geometry.printEngine());
     properties.hasHardwareMargins = windows;
+    properties.updatesMarginsOnRotation = updatesMargins;
     WindowsPaintEngine windowsEngine;
     EnginePrinter printer(&properties, windows ? &windowsEngine : geometry.paintEngine());
     PrintDialog::setDefaultPaper(printer, QPageSize(QPageSize::A4));
@@ -1075,7 +1090,7 @@ void TstPrintDialog::previewOnlyWritesChangedPrinterSettings()
     QCOMPARE(printer.pageLayout().pageSize().id(), QPageSize::Letter);
     QCOMPARE(printer.copyCount(), 3);
     QList expected{QPrintEngine::PPK_Orientation};
-    if (windows)
+    if (windows && !updatesMargins)
         expected.append(QPrintEngine::PPK_QPageSize);
     QCOMPARE(properties.layoutWrites, expected);
     QCOMPARE(properties.jobWrites, 2);
@@ -1102,6 +1117,69 @@ void TstPrintDialog::windowsDefaultPaperInitializesDriver()
     EnginePrinter printer(&properties, &windowsEngine);
     PrintDialog::setDefaultPaper(printer, QPageSize(QPageSize::A4));
     QCOMPARE(properties.layoutWrites, QList{QPrintEngine::PPK_QPageSize});
+}
+
+void TstPrintDialog::missingDefaultPaperUsesSupportedFallback_data()
+{
+    QTest::addColumn<PrintDialog::PaperCapabilities>("forms");
+    QTest::addColumn<QPageSize>("expected");
+    const QPageSize a4(QPageSize::A4);
+    const QPageSize letter(QPageSize::Letter);
+    const QPageSize legal(QPageSize::Legal);
+    QTest::newRow("A4 before other forms")
+        << PrintDialog::PaperCapabilities{{a4, letter}, false, {}, {}} << a4;
+    QTest::newRow("no metadata") << PrintDialog::PaperCapabilities{} << a4;
+    QTest::newRow("only one form")
+        << PrintDialog::PaperCapabilities{{letter}, false, {}, {}} << letter;
+    QTest::newRow("requires a choice")
+        << PrintDialog::PaperCapabilities{{letter, legal}, false, {}, {}} << QPageSize();
+}
+
+void TstPrintDialog::missingDefaultPaperUsesSupportedFallback()
+{
+    QFETCH(PrintDialog::PaperCapabilities, forms);
+    QFETCH(QPageSize, expected);
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter geometry;
+    configurePrinter(geometry);
+    QVERIFY(geometry.setPageOrientation(QPageLayout::Portrait));
+    RecordingPrintEngine properties(geometry.printEngine());
+    properties.missingDefaultPaper = true;
+    WindowsPaintEngine windowsEngine;
+    PrintDialog::PrinterPreparer preparer;
+    preparer.start = [&](const QString &, auto, auto, auto, auto done) {
+        auto result = std::make_shared<PrintDialog::Preparation>();
+        result->printer = std::make_unique<EnginePrinter>(&properties, &windowsEngine);
+        done(std::move(result));
+    };
+    QPrinter initial;
+    configurePrinter(initial);
+    TestPrintDialog dialog(&initial, &engine, document.get(), 0, QPageLayout::Landscape, 1,
+                           "coloured", nullptr, [forms](const QString &) { return forms; },
+                           listOf({}), onAnyPrinter, {}, {}, preparer);
+    dialog.updatePrinters(listOf({"Office"}, "Office"));
+    auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    auto *preview = dialog.findChild<PrintPreviewWidget *>();
+    QVERIFY(paper && print && preview);
+    QCOMPARE(paper->currentData().value<QPageSize>(), expected);
+    if (!expected.isValid()) {
+        QCOMPARE(preview->message(),
+                 QStringLiteral("This printer does not support the selected paper size."));
+        QVERIFY(!print->isEnabled());
+        QVERIFY(properties.layoutWrites.isEmpty());
+        expected = QPageSize(QPageSize::Letter);
+        const int letter = paper->findData(QVariant::fromValue(expected));
+        QVERIFY(letter >= 0);
+        paper->setCurrentIndex(letter);
+    }
+    QTRY_VERIFY(print->isEnabled());
+    QCOMPARE(geometry.pageLayout().pageSize(), expected);
+    QCOMPARE(geometry.pageLayout().orientation(), QPageLayout::Landscape);
+    QCOMPARE(properties.layoutWrites,
+             (QList{QPrintEngine::PPK_Orientation, QPrintEngine::PPK_QPageSize}));
 }
 
 void TstPrintDialog::printerChangesSelectDefaultPaper()

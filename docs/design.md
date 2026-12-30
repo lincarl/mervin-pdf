@@ -2006,8 +2006,11 @@ now listed with their actual dimensions.
 When several forms match the key and size but the saved form is missing or unknown,
 Mervin prefers the active form on that printer or its default when switching
 printers. Otherwise it uses the first direct match, then the first old mapping.
-On Windows, a fresh printer provides the paper and printable margins from
-the same driver setup. Mervin uses that paper directly. When switching an
+On Windows, a fresh printer uses the driver's current settings, including
+the user's printing preferences where the driver supplies them. If that
+setup fails, Qt tries the printer queue's settings. These defaults include
+paper, copies, colour and two-sided printing. Saved choices take precedence.
+Mervin reads the initial paper and margins together. When switching an
 existing printer object to another printer, Mervin asks for that printer's
 default because Qt can carry the previous printer's paper across the switch.
 The patched Qt engine checks for a PostScript custom size before using a
@@ -2018,19 +2021,27 @@ lists for each form in tenths of a millimeter. This distinguishes labels
 that round to the same size in points and preserves envelope IDs when
 Windows and Qt round the dimensions differently.
 Explicit dimensions can override a stale paper ID. On a printer limited
-to fixed stock, a difference of one tenth of a millimeter on either axis
-can be a rounding difference. A printer that accepts custom stock can use
-the explicit dimensions.
+to fixed stock, the dimensions alone can identify a unique listed sheet.
+A difference of one tenth of a millimeter on either axis can be a rounding
+difference. A printer that accepts custom stock can use the explicit dimensions.
 When Windows supplies conflicting dimensions without marking them as valid,
 Qt checks the physical sheet size reported by the driver. It keeps the
 marked form if both sizes fit the same pixels or the driver confirms neither.
-Changing paper queries the margins in the current orientation.
+After a paper or orientation change, Qt reads the margins from the updated
+printer context. This keeps the preview and job on the same driver settings
+even when the queue has different defaults.
+If the printer has no usable initial size, the dialog tries A4 or the
+printer's only listed size. If there are several alternatives and none
+matches A4, the user must select one before printing. Mervin sends the
+orientation when setting up the first sheet because the orientation of an
+invalid layout can differ from the printer's.
 Mervin sets the initial paper even when it matches if all four minimum
 margins are zero, which can mean Qt skipped
 the lookup. It also does this for printers that default to multiple copies, so
 the driver receives Qt's collation setting.
-After a change of orientation or printer, Mervin sets the paper in the chosen
-orientation to refresh those limits.
+After a printer switch Mervin sets the paper in the chosen orientation.
+It also refreshes the paper when rotation leaves the margin limits unchanged
+because older builds of Qt can leave the previous limits in place.
 
 Switching the QPrinter to a printer asks the print server for that printer's device,
 and its details when the dialog has none, which for a printer discovered on the network

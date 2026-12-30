@@ -91,14 +91,20 @@ bool samePaper(const QPageSize &current, const QPageSize &paper)
 bool applyPage(QPrinter &printer, const QPageSize &paper, QPageLayout::Orientation orientation,
                bool marginsMayBeStale)
 {
-    // Qt's Windows engine reads the printable margins for the current orientation
-    // only when setting paper. A printer switch can also restore orientation after paper.
-    const bool rotate = printer.pageLayout().orientation() != orientation;
-    const bool refreshMargins = (rotate || marginsMayBeStale)
-        && printer.paintEngine()->type() == QPaintEngine::Windows;
-    if (rotate && refreshMargins)
-        printer.setPageOrientation(orientation);
-    if ((refreshMargins || !samePaper(printer.pageLayout().pageSize(), paper))
+    QPageLayout layout = printer.pageLayout();
+    bool refreshMargins = false;
+    if (printer.paintEngine()->type() == QPaintEngine::Windows) {
+        refreshMargins = marginsMayBeStale;
+        // An invalid layout can report Landscape even on a portrait device.
+        if (!layout.isValid() || layout.orientation() != orientation) {
+            const QMarginsF previous = layout.minimumMargins();
+            printer.setPageOrientation(orientation);
+            layout = printer.pageLayout();
+            // Unpatched Qt updates the limits only on a paper change.
+            refreshMargins = refreshMargins || layout.minimumMargins() == previous;
+        }
+    }
+    if (paper.isValid() && (refreshMargins || !samePaper(layout.pageSize(), paper))
         && !printer.setPageSize(paper))
         return false;
     if (printer.pageLayout().orientation() != orientation)
@@ -276,7 +282,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     const QPageSize currentSize = printer_->pageLayout().pageSize();
     for (QPageSize::PageSizeId id : kCommonSizes)
         paperSizeCombo_->addItem(QPageSize(id).name(), QVariant::fromValue(QPageSize(id)));
-    selectPaperSize(currentSize.isValid() ? currentSize : QPageSize(QPageSize::A4));
+    selectPaperSize(currentSize);
     printerForm->addRow(tr("Paper size:"), paperSizeCombo_);
 
     printToFile_ = new QCheckBox(tr("Print to a PDF file instead"), printerBox);
@@ -1922,6 +1928,7 @@ const PrintDialog::PaperCapabilities &PrintDialog::selectedPaperCapabilities()
 void PrintDialog::refreshPaperSizes(const QPageSize &preferred)
 {
     const QSignalBlocker blocked(paperSizeCombo_);
+    const QPageSize requested = preferred.isValid() ? preferred : QPageSize(QPageSize::A4);
     if (printToFile_->isChecked()) {
         // Keep the available stock, folding printer-specific variants back into one PDF size.
         QList<QPageSize> sizes;
@@ -1934,7 +1941,7 @@ void PrintDialog::refreshPaperSizes(const QPageSize &preferred)
             if (paperSizeCombo_->findData(QVariant::fromValue(QPageSize(id))) < 0)
                 selectPaperSize(QPageSize(id));
         }
-        selectPaperSize(preferred);
+        selectPaperSize(requested);
         return;
     }
     const PaperCapabilities &capabilities = selectedPaperCapabilities();
@@ -1954,8 +1961,15 @@ void PrintDialog::refreshPaperSizes(const QPageSize &preferred)
             }
         }
     }
-    const QPageSize accepted = capabilities.acceptedPaper(preferred);
-    selectPaperSize(accepted.isValid() ? accepted : preferred);
+    const QPageSize accepted = capabilities.acceptedPaper(requested);
+    if (accepted.isValid())
+        selectPaperSize(accepted);
+    else if (preferred.isValid())
+        selectPaperSize(preferred);
+    else if (!capabilities.custom && capabilities.supported.size() == 1)
+        selectPaperSize(capabilities.supported.first());
+    else
+        paperSizeCombo_->setCurrentIndex(-1);
 }
 
 bool PrintDialog::applyPrinterSettings(QString *error)
@@ -1991,6 +2005,7 @@ bool PrintDialog::applyPrinterSettings(QString *error)
     const auto orientation = landscapeRadio_->isChecked() ? QPageLayout::Landscape
                                                          : QPageLayout::Portrait;
     if (!paper.isValid() || !applyPage(*printer_, paper, orientation, refreshPaperMargins_)) {
+        paperLabel_->clear();
         *error = tr("This printer does not support the selected paper size.");
         return false;
     }
