@@ -59,6 +59,7 @@ public:
         // An empty list without custom support means metadata is unavailable. In that
         // case QPrinter::setPageSize validates changes to the current paper.
         QPageSize acceptedPaper(const QPageSize &paper) const;
+        QPageSize defaultPaper(const QPageSize &reported, const QPageSize &previous = {}) const;
 
         bool operator==(const PaperCapabilities &) const = default;
     };
@@ -191,6 +192,7 @@ private:
     void showNoPrinters();
     QPageSize selectedPrinterDefaultPageSize();
     const PaperCapabilities &selectedPaperCapabilities();
+    void refreshDefaultPaper(const QPageSize &reported, const QPageSize &previous = {});
     void refreshPaperSizes(const QPageSize &preferred);
     void selectPaperSize(const QPageSize &size, bool keepExisting = false);
     void updatePageLayoutControls();
@@ -198,6 +200,7 @@ private:
     void queuePreview(bool leading);
     bool refreshPreview();
     bool applyPrinterSettings(QString *error);
+    QString printerSettingsError(const QPageSize &paper) const;
     void updateNavigation();
 
     QPrinter *printer_; // the given one or prepared_

@@ -941,8 +941,18 @@ Button: starts printing.</extracomment>
         <translation>एक प्रिंटर चुनें या पीडीएफ फ़ाइल में प्रिंट करें।</translation>
     </message>
     <message>
+        <source>Choose a paper size.</source>
+        <extracomment>Shown in the print preview when the printer has no usable default and the user must choose a paper size.</extracomment>
+        <translation>कागज़ का आकार चुनें।</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>यह प्रिंटर चयनित कागज आकार का समर्थन नहीं करता है।</translation>
+    </message>
+    <message>
+        <source>Could not apply the printer settings.</source>
+        <extracomment>Shown in the print preview when the printer rejects the combination of settings.</extracomment>
+        <translation>प्रिंटर की सेटिंग्स लागू नहीं की जा सकीं।</translation>
     </message>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>

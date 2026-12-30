@@ -938,8 +938,18 @@ Button: starts printing.</extracomment>
         <translation>請選擇印表機或列印至 PDF 檔案。</translation>
     </message>
     <message>
+        <source>Choose a paper size.</source>
+        <extracomment>Shown in the print preview when the printer has no usable default and the user must choose a paper size.</extracomment>
+        <translation>請選擇紙張大小。</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>此印表機不支援所選的紙張大小。</translation>
+    </message>
+    <message>
+        <source>Could not apply the printer settings.</source>
+        <extracomment>Shown in the print preview when the printer rejects the combination of settings.</extracomment>
+        <translation>無法套用印表機設定。</translation>
     </message>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>

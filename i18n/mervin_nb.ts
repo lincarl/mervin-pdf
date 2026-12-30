@@ -941,8 +941,18 @@ Button: starts printing.</extracomment>
         <translation>Velg en skriver eller skriv ut til en PDF-fil.</translation>
     </message>
     <message>
+        <source>Choose a paper size.</source>
+        <extracomment>Shown in the print preview when the printer has no usable default and the user must choose a paper size.</extracomment>
+        <translation>Velg en papirstørrelse.</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Denne skriveren støtter ikke den valgte papirstørrelsen.</translation>
+    </message>
+    <message>
+        <source>Could not apply the printer settings.</source>
+        <extracomment>Shown in the print preview when the printer rejects the combination of settings.</extracomment>
+        <translation>Kunne ikke bruke skriverinnstillingene.</translation>
     </message>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>

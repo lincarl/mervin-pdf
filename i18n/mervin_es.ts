@@ -941,8 +941,18 @@ Button: starts printing.</extracomment>
         <translation>Elija una impresora o imprima en un archivo PDF.</translation>
     </message>
     <message>
+        <source>Choose a paper size.</source>
+        <extracomment>Shown in the print preview when the printer has no usable default and the user must choose a paper size.</extracomment>
+        <translation>Elija un tamaño de papel.</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Esta impresora no admite el tamaño de papel seleccionado.</translation>
+    </message>
+    <message>
+        <source>Could not apply the printer settings.</source>
+        <extracomment>Shown in the print preview when the printer rejects the combination of settings.</extracomment>
+        <translation>No se pudo aplicar la configuración de la impresora.</translation>
     </message>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>

@@ -18,7 +18,8 @@ Identify fixed stock by unique exact dimensions if its ID or name is missing or 
 Keep fixed stock when the driver rounds a dimension by a tenth of a millimeter.
 Compare Windows forms in the driver's original tenths of a millimeter.
 Trust unmarked dimensions only when the device pixels distinguish them from the form.
-Use unmarked paper IDs only as a last resort for an active print job.
+Accept an unmarked default ID only if device pixels confirm the listed form unambiguously.
+Keep unmarked IDs as a last resort for an active print job.
 Keep exact millimeter sizes distinct even when they round to the same points.
 Round valid custom paper limits like page sizes, without altering copy support.
 Read the accepted layout and margins without rewriting the driver settings.
@@ -568,7 +569,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
              }
 
          }
-@@ -178,33 +182,214 @@
+@@ -178,33 +182,234 @@
 
      m_havePageSizes = true;
      QWindowsPrinterInfo *info = windowsDeviceLookup()->data();
@@ -667,6 +668,21 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +            || (registered == whole && size == tenths);
 +}
 +
++static bool matchesWindowsInchForm(HDC dc, const QPageSize &form, QSize registered, bool landscape)
++{
++    if (form.definitionUnits() != QPageSize::Inch)
++        return false;
++    const QSizeF standard = form.size(QPageSize::Millimeter);
++    const QSize tenths = (standard * 10).toSize();
++    if (!matchesWindowsForm(form, registered, tenths))
++        return false;
++    const QSizeF alternate = registered == tenths ? QSizeF(standard.toSize()) : standard;
++    const QSizeF inchTenths = form.size(QPageSize::Inch) * 254;
++    return matchesWindowsDevice(dc, alternate, landscape)
++            || (inchTenths.toSize() == tenths && inchTenths != standard * 10
++                && matchesWindowsDevice(dc, inchTenths / 10, landscape));
++}
++
 +static qsizetype windowsFormByName(const QList<QPageSize> &forms, const QString &name, bool mayBeTruncated)
 +{
 +    qsizetype match = -1;
@@ -717,17 +733,16 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +                index = named;
 +        }
 +    }
-+    int id = markedId;
-+    if (markedId <= 0 && name.isEmpty() && !markedSize && !defaultPrinter) {
-+        id = mode.dmPaperSize;
-+        index = windowsFormById(forms, id);
-+    }
++    const bool unmarkedId = markedId == 0 && mode.dmPaperSize > 0 && name.isEmpty() && !markedSize
++            && (!defaultPrinter || !(mode.dmFields & dimensions));
++    if (unmarkedId)
++        index = windowsFormById(forms, mode.dmPaperSize);
 +    QSize registered;
 +    if (index >= 0) {
 +        paper.page = forms.at(index);
 +        registered = sizes.value(index);
-+    } else if (id > 0) {
-+        paper.page = QPageSize(QPageSize::id(id));
++    } else if (markedId > 0 || (unmarkedId && !defaultPrinter)) {
++        paper.page = QPageSize(QPageSize::id(mode.dmPaperSize));
 +        if (paper.page.isValid())
 +            registered = (paper.page.size(QPageSize::Millimeter) * 10).toSize();
 +    }
@@ -762,9 +777,15 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 +    }
 +
 +    const QSizeF mm = QSizeF(size) / 10;
-+    const bool useDimensions = markedSize ? index < 0 || differs
-+            : differs && matchesWindowsDevice(dc, mm, landscape)
-+                    && !matchesWindowsDevice(dc, QSizeF(registered) / 10, landscape);
++    const bool confirmDefault = !paper.custom && unmarkedId && defaultPrinter && index >= 0;
++    const bool matchesDimensions = !paper.custom && !markedSize && differs
++            && matchesWindowsDevice(dc, mm, landscape);
++    const bool matchesForm = (confirmDefault || matchesDimensions)
++            && (matchesWindowsDevice(dc, QSizeF(registered) / 10, landscape)
++                || (confirmDefault && matchesWindowsInchForm(dc, paper.page, registered, landscape)));
++    if (confirmDefault && (!matchesForm || matchesDimensions))
++        paper.page = QPageSize();
++    const bool useDimensions = markedSize ? index < 0 || differs : matchesDimensions && !matchesForm;
 +    if (!paper.custom && useDimensions) {
 +        const qsizetype exact = sizes.indexOf(size);
 +        const bool unique = exact >= 0 && exact == sizes.lastIndexOf(size)
@@ -802,7 +823,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
  }
 
  QMarginsF QWindowsPrintDevice::printableMargins(const QPageSize &pageSize,
-@@ -223,36 +408,18 @@
+@@ -223,36 +428,18 @@
          bool separateDevMode = false;
          if (!devMode) {
              // GetPrinter() didn't include the DEVMODE. Get it a different way.
@@ -843,7 +864,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          if (separateDevMode)
              free(devMode);
          DeleteDC(pDC);
-@@ -282,7 +449,7 @@
+@@ -282,7 +469,7 @@
  {
      int resolution = 72;  // TODO Set a sensible default?
 
@@ -852,7 +873,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default resolution
          if (pDevMode->dmFields & DM_YRESOLUTION) {
              if (pDevMode->dmPrintQuality > 0)
-@@ -331,7 +498,7 @@
+@@ -331,7 +518,7 @@
  {
      QPrint::InputSlot inputSlot = QPlatformPrintDevice::defaultInputSlot();
 
@@ -861,7 +882,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default input slot
          if (pDevMode->dmFields & DM_DEFAULTSOURCE) {
              QPrint::InputSlot tempSlot =
-@@ -379,7 +546,7 @@
+@@ -379,7 +566,7 @@
  {
      QPrint::DuplexMode duplexMode = QPrint::DuplexNone;
 
@@ -870,7 +891,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default duplex mode
          if (pDevMode->dmFields & DM_DUPLEX) {
              if (pDevMode->dmDuplex == DMDUP_VERTICAL)
-@@ -414,7 +581,7 @@
+@@ -414,7 +601,7 @@
 
      QPrint::ColorMode colorMode = QPrint::GrayScale;
 
@@ -879,7 +900,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default color mode
          if (pDevMode->dmFields & DM_COLOR && pDevMode->dmColor == DMCOLOR_COLOR)
              colorMode = QPrint::Color;
-@@ -506,16 +673,15 @@
+@@ -506,16 +693,15 @@
      // Min/Max custom size is in tenths of a millimeter
      const qreal multiplier = qt_pointMultiplier(QPageLayout::Millimeter);
      auto printerId = wcharId();

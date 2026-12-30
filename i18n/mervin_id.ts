@@ -938,8 +938,18 @@ Button: starts printing.</extracomment>
         <translation>Pilih printer atau cetak ke file PDF.</translation>
     </message>
     <message>
+        <source>Choose a paper size.</source>
+        <extracomment>Shown in the print preview when the printer has no usable default and the user must choose a paper size.</extracomment>
+        <translation>Pilih ukuran kertas.</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Printer ini tidak mendukung ukuran kertas yang dipilih.</translation>
+    </message>
+    <message>
+        <source>Could not apply the printer settings.</source>
+        <extracomment>Shown in the print preview when the printer rejects the combination of settings.</extracomment>
+        <translation>Tidak dapat menerapkan pengaturan printer.</translation>
     </message>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>

@@ -941,8 +941,18 @@ Button: starts printing.</extracomment>
         <translation>Принтерді таңдаңыз немесе PDF файлына басып шығарыңыз.</translation>
     </message>
     <message>
+        <source>Choose a paper size.</source>
+        <extracomment>Shown in the print preview when the printer has no usable default and the user must choose a paper size.</extracomment>
+        <translation>Қағаз өлшемін таңдаңыз.</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Бұл принтер таңдалған қағаз өлшемін қолдамайды.</translation>
+    </message>
+    <message>
+        <source>Could not apply the printer settings.</source>
+        <extracomment>Shown in the print preview when the printer rejects the combination of settings.</extracomment>
+        <translation>Принтер параметрлерін қолдану мүмкін болмады.</translation>
     </message>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>

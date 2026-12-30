@@ -2027,12 +2027,17 @@ difference. A printer that accepts custom stock can use the explicit dimensions.
 When Windows supplies conflicting dimensions without marking them as valid,
 Qt checks the physical sheet size reported by the driver. It keeps the
 marked form if both sizes fit the same pixels or the driver confirms neither.
-After a paper or orientation change, Qt reads the margins from the updated
-printer context. This keeps the preview and job on the same driver settings
-even when the queue has different defaults.
-If the printer has no usable initial size, the dialog tries A4 or the
-printer's only listed size. If there are several alternatives and none
-matches A4, the user must select one before printing. Mervin sends the
+When a driver gives a paper ID without marking it as valid, a matching
+physical sheet can confirm that default in the absence of other paper settings.
+Qt reads the margins from the updated printer context. Mervin fits the
+preferred margins to the printer's limits after applying job settings,
+since two-sided printing can change the printable area. A rejected setting
+that invalidates the layout disables Print until a valid layout is restored.
+If the printer has no usable initial size, the dialog tries supported A4
+or the printer's only fixed size. After a printer switch without a usable
+default, it can also keep the previous paper if the printer accepts it.
+If there is no match and several choices remain, the preview asks the
+user to choose a paper size before printing. Mervin sends the
 orientation when setting up the first sheet because the orientation of an
 invalid layout can differ from the printer's.
 Mervin sets the initial paper even when it matches if all four minimum
@@ -2166,12 +2171,23 @@ output begins. Mervin's own dialog writes a PDF. The Windows system dialog can a
 request the printer driver's output with `FILE:`. Mervin asks for a `.prn` filename
 before starting that job. Cancelling leaves the previous choices and file intact.
 Both paths write to a private temporary file and close the printer before the worker
-replaces the destination through DocumentOutput. On Windows the worker checks that
-the driver's file is nonempty and denies writers while copying it. If the driver
-still has it open for writing, the copy fails and Windows can delay temporary file
-cleanup. Stop before the guarded replacement keeps the destination's previous bytes.
-Closing tabs or windows commits active
-editors and offers Save, Discard, or Cancel for unsaved changes.
+replaces the destination through DocumentOutput. Stop before the guarded replacement
+keeps the destination's previous bytes.
+
+Windows can finish the job before the driver releases its file. For driver output
+the worker checks every 50 ms for up to 30 seconds. It needs a nonempty file
+that stays unchanged for 250 ms and a handle that excludes writers through the
+copy. This detects a file still being written, but cannot predict a driver
+reopening a closed file after a longer pause. A timeout leaves the destination
+untouched.
+
+If a driver still has the file open at cleanup, Mervin retries in the background
+for up to a minute. Windows startup also checks for abandoned jobs. An exclusive
+marker tied to the temporary directory identifies the job and protects active
+jobs. Mervin leaves files it cannot safely remove, including links, in place.
+
+Closing tabs or windows commits active editors and offers Save, Discard, or
+Cancel for unsaved changes.
 
 Split retains overwrite and password consent with its source tab until that tab
 is selected in a visible, restored window. It never selects a background tab to

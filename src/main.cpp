@@ -41,6 +41,7 @@
 
 #ifdef Q_OS_WIN
 #  include "platform/PlatformIntegration.h"
+#  include "print/PrintOutput.h"
 #endif
 
 #include <cstdio>
@@ -246,6 +247,11 @@ int runUi(QApplication &app, const CliOptions &cli, const QStringList &cliPaths,
     // copy does not decode the icon's frames.
     QApplication::setWindowIcon(mervin::icons::applicationIcon());
     app.setQuitOnLastWindowClosed(false); // WindowManager drives process exit
+#ifdef Q_OS_WIN
+    mervin::background::startUnawaited([] {
+        mervin::printing::DriverOutput::recover(QDir::tempPath());
+    });
+#endif
 #ifdef Q_OS_LINUX
     // Qt reads the font configuration on the first text layout, which the first
     // window would otherwise wait for.

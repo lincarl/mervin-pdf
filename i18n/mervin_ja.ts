@@ -938,8 +938,18 @@ Button: starts printing.</extracomment>
         <translation>プリンターを選択するか、PDF ファイルに印刷してください。</translation>
     </message>
     <message>
+        <source>Choose a paper size.</source>
+        <extracomment>Shown in the print preview when the printer has no usable default and the user must choose a paper size.</extracomment>
+        <translation>用紙サイズを選択してください。</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>このプリンタは選択された用紙サイズをサポートしていません。</translation>
+    </message>
+    <message>
+        <source>Could not apply the printer settings.</source>
+        <extracomment>Shown in the print preview when the printer rejects the combination of settings.</extracomment>
+        <translation>プリンターの設定を適用できませんでした。</translation>
     </message>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>

@@ -947,8 +947,18 @@ Button: starts printing.</extracomment>
         <translation>Izberite tiskalnik ali natisnite v datoteko PDF.</translation>
     </message>
     <message>
+        <source>Choose a paper size.</source>
+        <extracomment>Shown in the print preview when the printer has no usable default and the user must choose a paper size.</extracomment>
+        <translation>Izberite velikost papirja.</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Ta tiskalnik ne podpira izbrane velikosti papirja.</translation>
+    </message>
+    <message>
+        <source>Could not apply the printer settings.</source>
+        <extracomment>Shown in the print preview when the printer rejects the combination of settings.</extracomment>
+        <translation>Nastavitev tiskalnika ni bilo mogoče uporabiti.</translation>
     </message>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>

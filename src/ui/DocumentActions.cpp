@@ -60,10 +60,6 @@
 #include <QToolButton>
 #include <QWidgetAction>
 
-#ifdef Q_OS_WIN
-#include <qt_windows.h>
-#endif
-
 #include <algorithm>
 #include <unordered_map>
 
@@ -2629,9 +2625,10 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     print.destination = output.path.isEmpty() ? QString() : QFileInfo(output.path).absolutePath();
     print.work = [work, request, lifetime, pages, settings, printerName, output, open, result,
                   page] {
+        std::optional<mervin::printing::DriverOutput> driver;
+        std::unique_ptr<QTemporaryDir> stage;
         // Once output begins, every QPrinter call and its destruction stays here.
         auto printer = std::move(work->printer);
-        std::unique_ptr<QTemporaryDir> stage;
         QString staged;
         if (!output.path.isEmpty()) {
             if (!mervin::job::writing(QFileInfo(output.path).absolutePath()))
@@ -2649,15 +2646,21 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             }
             if (!mervin::job::writing(QDir::tempPath()))
                 return;
-            stage = std::make_unique<QTemporaryDir>();
-            if (!stage->isValid()) {
-                result->failure = PrintResult::Failure::TemporaryFile;
-                result->error = stage->errorString();
-                return;
+            if (output.pdf) {
+                stage = std::make_unique<QTemporaryDir>();
+                if (!stage->isValid()) {
+                    result->failure = PrintResult::Failure::TemporaryFile;
+                    result->error = stage->errorString();
+                    return;
+                }
+                staged = stage->filePath(output.stageName());
+            } else {
+                staged = driver.emplace(QDir::tempPath()).path();
+                if (staged.isEmpty()) {
+                    result->failure = PrintResult::Failure::Start;
+                    return;
+                }
             }
-            staged = stage->filePath(output.stageName());
-            if (!output.pdf)
-                staged = QDir::toNativeSeparators(staged);
             printer->setOutputFileName(staged);
             if (!output.pdf && (printer->outputFormat() != QPrinter::NativeFormat
                                 || printer->outputFileName() != staged)) {
@@ -2690,25 +2693,16 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         if (output.path.isEmpty() || result->failure != PrintResult::Failure::None
             || mervin::job::stopped())
             return;
-#ifdef Q_OS_WIN
-        // EndDoc can return while the driver still writes. Deny writers through the copy.
-        HANDLE file = INVALID_HANDLE_VALUE;
-        const auto close = qScopeGuard([&] {
-            if (file != INVALID_HANDLE_VALUE)
-                CloseHandle(file);
-        });
-        if (!output.pdf) {
-            file = CreateFileW(reinterpret_cast<LPCWSTR>(staged.utf16()), GENERIC_READ,
-                               FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-            LARGE_INTEGER size{};
-            if (file == INVALID_HANDLE_VALUE || !GetFileSizeEx(file, &size) || size.QuadPart <= 0) {
+        if (driver) {
+            using Result = mervin::printing::DriverOutput::Result;
+            const auto outcome = driver->publish(output.path, &result->error);
+            if (outcome == Result::Incomplete)
                 result->failure = PrintResult::Failure::End;
-                return;
-            }
-        }
-#endif
-        if (!mervin::DocumentOutput::replace(staged, output.path, &result->error))
+            else if (outcome == Result::WriteFailed)
+                result->failure = PrintResult::Failure::Write;
+        } else if (!mervin::DocumentOutput::replace(staged, output.path, &result->error)) {
             result->failure = PrintResult::Failure::Write;
+        }
     };
     // Output paths identify staged Print to file, whose private bytes are discarded.
     // A native job can have irreversible side effects even after Stop releases its tab.

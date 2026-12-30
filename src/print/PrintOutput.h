@@ -2,6 +2,8 @@
 
 #include <QPrinter>
 
+#include <functional>
+#include <memory>
 #include <optional>
 
 class QWidget;
@@ -21,5 +23,26 @@ struct PrintOutput
 
 std::optional<PrintOutput> systemPrintOutput(QWidget *parent, QPrinter::OutputFormat format,
                                             const QString &fileName, const QString &baseName);
+
+class DriverOutput
+{
+public:
+    explicit DriverOutput(const QString &temporaryRoot);
+    ~DriverOutput();
+    DriverOutput(const DriverOutput &) = delete;
+    DriverOutput &operator=(const DriverOutput &) = delete;
+
+    QString path() const;
+    enum class Result { Published, Incomplete, WriteFailed };
+    Result publish(const QString &destination, QString *error,
+                   const std::function<void()> &pause = {}) const;
+#ifdef Q_OS_WIN
+    static void recover(const QString &temporaryRoot);
+#endif
+
+private:
+    struct Stage;
+    std::shared_ptr<Stage> stage_;
+};
 
 }

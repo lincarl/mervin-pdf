@@ -944,8 +944,18 @@ Button: starts printing.</extracomment>
         <translation>Vyberte tlačiareň alebo vytlačte do súboru PDF.</translation>
     </message>
     <message>
+        <source>Choose a paper size.</source>
+        <extracomment>Shown in the print preview when the printer has no usable default and the user must choose a paper size.</extracomment>
+        <translation>Vyberte veľkosť papiera.</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Táto tlačiareň nepodporuje zvolenú veľkosť papiera.</translation>
+    </message>
+    <message>
+        <source>Could not apply the printer settings.</source>
+        <extracomment>Shown in the print preview when the printer rejects the combination of settings.</extracomment>
+        <translation>Nastavenia tlačiarne sa nepodarilo použiť.</translation>
     </message>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>

@@ -57,6 +57,10 @@
 #include <QUuid>
 #include <QtTest>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -523,6 +527,15 @@ private slots:
     void printPreferencesPersistOnlyAfterPrint();
     void windowsPrintToFileUsesDriver();
     void windowsPrintToFileCanCancel();
+    void driverOutputWaitsForCompletion();
+    void driverOutputStopsWaiting();
+    void driverOutputTimesOut_data();
+    void driverOutputTimesOut();
+#ifdef Q_OS_WIN
+    void driverOutputExcludesWriters();
+    void driverOutputCleansUpAfterRelease();
+    void driverOutputRecoversOnlyAbandonedJobs();
+#endif
 #ifdef Q_OS_LINUX
     void printerSwitchSavesOnlyWithPrint();
 #endif
@@ -665,6 +678,198 @@ void TstPrintOutput::windowsPrintToFileCanCancel()
     QVERIFY(cancelled);
     QVERIFY(!selected);
 }
+
+void TstPrintOutput::driverOutputWaitsForCompletion()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QString destination = files.filePath("report.prn");
+    QString path;
+    {
+        printing::DriverOutput output(files.path());
+        path = output.path();
+        QVERIFY(!path.isEmpty());
+        int waits = 0;
+        QString error;
+        const auto result = output.publish(destination, &error, [&] {
+            ++waits;
+            QFile spool(path);
+            if (waits == 1) {
+                QVERIFY(spool.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+            } else if (waits == 2 || waits == 3) {
+                QVERIFY(spool.open(QIODevice::Append));
+                const QByteArray chunk = waits == 2 ? "first page" : " and last page";
+                QCOMPARE(spool.write(chunk), chunk.size());
+            }
+        });
+        QCOMPARE(result, printing::DriverOutput::Result::Published);
+        QCOMPARE(bytes(destination), QByteArray("first page and last page"));
+    }
+    QVERIFY(!QFileInfo::exists(QFileInfo(path).absolutePath()));
+}
+
+void TstPrintOutput::driverOutputStopsWaiting()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    QFile destination(files.filePath("report.prn"));
+    QVERIFY(destination.open(QIODevice::WriteOnly));
+    QCOMPARE(destination.write("original"), 8);
+    destination.close();
+    job::State state;
+    job::Scope scope(state);
+    printing::DriverOutput output(files.path());
+    QVERIFY(!output.path().isEmpty());
+    int waits = 0;
+    QString error;
+    const auto result = output.publish(destination.fileName(), &error, [&] {
+        ++waits;
+        state.stop();
+    });
+    QCOMPARE(result, printing::DriverOutput::Result::Incomplete);
+    QCOMPARE(waits, 1);
+    QCOMPARE(bytes(destination.fileName()), QByteArray("original"));
+}
+
+void TstPrintOutput::driverOutputTimesOut_data()
+{
+    QTest::addColumn<bool>("empty");
+    QTest::newRow("missing") << false;
+    QTest::newRow("empty") << true;
+}
+
+void TstPrintOutput::driverOutputTimesOut()
+{
+    QFETCH(bool, empty);
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    QFile destination(files.filePath("report.prn"));
+    QVERIFY(destination.open(QIODevice::WriteOnly));
+    QCOMPARE(destination.write("original"), 8);
+    destination.close();
+    printing::DriverOutput output(files.path());
+    QVERIFY(!output.path().isEmpty());
+    if (empty) {
+        QFile spool(output.path());
+        QVERIFY(spool.open(QIODevice::WriteOnly));
+    }
+    int waits = 0;
+    QString error;
+    const auto result = output.publish(destination.fileName(), &error, [&] { ++waits; });
+    QCOMPARE(result, printing::DriverOutput::Result::Incomplete);
+    QVERIFY(waits > 1);
+    QCOMPARE(bytes(destination.fileName()), QByteArray("original"));
+}
+
+#ifdef Q_OS_WIN
+void TstPrintOutput::driverOutputExcludesWriters()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    printing::DriverOutput output(files.path());
+    const QString path = output.path();
+    QVERIFY(!path.isEmpty());
+    const auto openWriter = [&] {
+        return CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()), FILE_APPEND_DATA,
+                           FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    };
+    HANDLE writer = openWriter();
+    QVERIFY(writer != INVALID_HANDLE_VALUE);
+    const auto close = qScopeGuard([&] {
+        if (writer != INVALID_HANDLE_VALUE)
+            CloseHandle(writer);
+    });
+    DWORD written = 0;
+    QVERIFY(WriteFile(writer, "first", 5, &written, nullptr));
+    QCOMPARE(written, 5u);
+    const QString destination = files.filePath("report.prn");
+    bool excluded = false;
+    job::testing::failWhen([&](job::Step step, const QString &file) {
+        if (step == job::Step::Commit && file == destination) {
+            const HANDLE other = openWriter();
+            excluded = other == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
+            if (other != INVALID_HANDLE_VALUE)
+                CloseHandle(other);
+        }
+        return false;
+    });
+    const auto unhook = qScopeGuard([] { job::testing::failWhen({}); });
+    int waits = 0;
+    QString error;
+    const auto result = output.publish(destination, &error, [&] {
+        if (++waits == 12) {
+            QVERIFY(WriteFile(writer, "last", 4, &written, nullptr));
+            QCOMPARE(written, 4u);
+            QVERIFY(CloseHandle(writer));
+            writer = INVALID_HANDLE_VALUE;
+        }
+    });
+    QCOMPARE(result, printing::DriverOutput::Result::Published);
+    QCOMPARE(bytes(destination), QByteArray("firstlast"));
+    QVERIFY(excluded);
+}
+
+void TstPrintOutput::driverOutputCleansUpAfterRelease()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    QFile spool;
+    {
+        job::State state;
+        job::Scope scope(state);
+        printing::DriverOutput output(files.path());
+        QVERIFY(!output.path().isEmpty());
+        spool.setFileName(output.path());
+        QVERIFY(spool.open(QIODevice::WriteOnly));
+        QCOMPARE(spool.write("private"), 7);
+        QVERIFY(spool.flush());
+        QString error;
+        const QString destination = files.filePath("report.prn");
+        QCOMPARE(output.publish(destination, &error, [&] { state.stop(); }),
+                 printing::DriverOutput::Result::Incomplete);
+        QVERIFY(state.stopped());
+        QVERIFY(!QFileInfo::exists(destination));
+    }
+    QVERIFY(QFileInfo::exists(spool.fileName()));
+    spool.close();
+    QVERIFY(background::settleUnawaited(10000));
+    QVERIFY(!QFileInfo::exists(QFileInfo(spool.fileName()).absolutePath()));
+}
+
+void TstPrintOutput::driverOutputRecoversOnlyAbandonedJobs()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    QTemporaryDir unmarked(files.filePath("MervinPDF-print-XXXXXX"));
+    QVERIFY(unmarked.isValid());
+    QFile keep(unmarked.filePath("printed.prn"));
+    QVERIFY(keep.open(QIODevice::WriteOnly));
+    QCOMPARE(keep.write("keep"), 4);
+    keep.close();
+    const QString other = files.filePath("unrelated.prn");
+    QString path;
+    {
+        printing::DriverOutput output(files.path());
+        path = output.path();
+        QVERIFY(!path.isEmpty());
+        QFile spool(path);
+        QVERIFY(spool.open(QIODevice::WriteOnly));
+        QCOMPARE(spool.write("private"), 7);
+        spool.close();
+        printing::DriverOutput::recover(files.path());
+        QCOMPARE(bytes(path), QByteArray("private"));
+        QVERIFY(CreateHardLinkW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(other).utf16()),
+                                reinterpret_cast<LPCWSTR>(path.utf16()), nullptr));
+    }
+    printing::DriverOutput::recover(files.path());
+    QCOMPARE(bytes(path), QByteArray("private"));
+    QCOMPARE(bytes(other), QByteArray("private"));
+    QVERIFY(QFile::remove(other));
+    printing::DriverOutput::recover(files.path());
+    QVERIFY(!QFileInfo::exists(QFileInfo(path).absolutePath()));
+    QCOMPARE(bytes(keep.fileName()), QByteArray("keep"));
+}
+#endif
 
 // Accepted choices survive restart per document, while Cancel preserves the last Print.
 void TstPrintOutput::printPreferencesPersistOnlyAfterPrint()

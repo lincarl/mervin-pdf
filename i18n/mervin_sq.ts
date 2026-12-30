@@ -941,8 +941,18 @@ Button: starts printing.</extracomment>
         <translation>Zgjidhni një printer ose printoni në një skedar PDF.</translation>
     </message>
     <message>
+        <source>Choose a paper size.</source>
+        <extracomment>Shown in the print preview when the printer has no usable default and the user must choose a paper size.</extracomment>
+        <translation>Zgjidhni madhësinë e letrës.</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Ky printer nuk e mbështet madhësinë e zgjedhur të letrës.</translation>
+    </message>
+    <message>
+        <source>Could not apply the printer settings.</source>
+        <extracomment>Shown in the print preview when the printer rejects the combination of settings.</extracomment>
+        <translation>Nuk u zbatuan dot cilësimet e printerit.</translation>
     </message>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
