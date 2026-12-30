@@ -241,15 +241,22 @@ PublishResult replacePrintFile(const QString &staged, const QString &destination
                                const DestinationConsent &approved, QString *error)
 {
     PublishResult failure = PublishResult::WriteFailed;
+    const auto hasFullMetadata = [](const SourceStamp &stamp) {
+        return stamp.exists && stamp.identity && stamp.modifiedSubMs && stamp.changedSubMs;
+    };
     const auto mayReplace = [&] {
         if (QFileInfo(destination).isSymbolicLink()) {
             failure = PublishResult::Changed;
             return false;
         }
+        const auto before = approved.exists ? sourceStamp(destination) : SourceStamp{};
         const auto current = DestinationConsent::read(destination, error);
         if (!current)
             return false;
-        if (*current != approved || QFileInfo(destination).isSymbolicLink()) {
+        const auto after = approved.exists ? sourceStamp(destination) : SourceStamp{};
+        const bool stable = !approved.exists
+            || (hasFullMetadata(before) && hasFullMetadata(after) && before == after);
+        if (*current != approved || !stable || QFileInfo(destination).isSymbolicLink()) {
             failure = PublishResult::Changed;
             return false;
         }

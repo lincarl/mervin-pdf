@@ -2034,9 +2034,14 @@ If several named forms match, Qt looks for a marked queue setting for
 the same sheet. Without a better match, it keeps the user's matching
 form. This preserves Letter when the printer also offers borderless
 Letter and A4, even if the driver rounds one size differently.
+If the user's settings give no usable paper, opening and switching printers
+both try the queue's default. Taking the paper from the queue preserves
+other usable user settings, including the tray, copies and orientation.
 Qt reads the margins from the updated printer context. Mervin fits the
 preferred margins to the printer's limits after applying job settings,
-since two-sided printing can change the printable area. A rejected setting
+since two-sided printing can change the printable area. It repeats that
+step when handing a different printer to the system dialog so larger
+preview margins do not carry over. A rejected setting
 that invalidates the layout disables Print until a valid layout is restored.
 If Windows ignores a two-sided request and leaves a valid single-sided
 layout, Mervin clears and disables the checkbox for that printer. Switching
@@ -2188,11 +2193,18 @@ before starting that job. Cancelling leaves the previous choices and file intact
 For both PDF and driver files, the worker checks the destination and reads
 any existing contents before asking for overwrite confirmation. The default
 answer is No. Mervin asks once, after the file picker closes.
+No returns to the picker with the current print settings and filename.
+Choosing a different filename starts a fresh check. Cancel ends the job.
 The question follows the source tab when it moves between windows and
 waits until that tab is visible and selected before appearing.
+If Mervin unloads the source while the question is pending, it reports
+that the print job could not start.
 The worker checks the resolved path and contents again under the write lock
-before opening the output and just before committing it. A changed destination
-or a symbolic link stops replacement.
+before opening the output and just before committing it. For existing files
+it compares file identity, size and timestamps across each read so another
+save during the read can be detected. A changed destination or a symbolic
+link stops replacement. The lock coordinates Mervin jobs. Another program
+can still write between the last check and the final rename.
 Both paths write to a private temporary file and close the printer before the worker
 replaces the destination through DocumentOutput. Stop before the guarded replacement
 keeps the destination's previous bytes.

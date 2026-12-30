@@ -1184,12 +1184,13 @@ void PrintDialog::useSystemDialogue()
         const bool fullPage = layout.mode() == QPageLayout::FullPageMode;
         if (printer_->fullPage() != fullPage)
             printer_->setFullPage(fullPage);
-        const QMarginsF margins = layout.isValid() ? layout.margins() : preferredMargins_;
-        const auto units = layout.isValid() ? layout.units() : QPageLayout::Point;
-        if (!applyMargins(*printer_, margins, units)) {
-            failed(tr("The selected paper size cannot use these printer margins."));
-            return;
-        }
+    }
+    const bool useSavedMargins = !printerSelectionChanged_ && layout.isValid();
+    const QMarginsF margins = useSavedMargins ? layout.margins() : preferredMargins_;
+    const auto units = useSavedMargins ? layout.units() : QPageLayout::Point;
+    if (!applyMargins(*printer_, margins, units)) {
+        failed(tr("The selected paper size cannot use these printer margins."));
+        return;
     }
     printer_->setFromTo(nativeSettings_.from, nativeSettings_.to);
     printer_->setPrintRange(nativeSettings_.range);

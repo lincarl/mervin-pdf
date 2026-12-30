@@ -94,13 +94,23 @@ when one uses rounded millimeters. At startup and when switching printers,
 Qt then prefers a form the queue explicitly identifies among those matches.
 Otherwise it keeps the user's matching ID, including when the queue settings
 are unavailable.
+When the user's settings have no usable paper, both lookups try the queue
+default. Qt applies the selected paper to the user's other settings and
+reads the margins from that combination. It uses the full queue settings
+only when it cannot create a usable printer context with the user's settings.
 For layout, Qt uses the driver's dimensions when they differ from the
 standard by more than three points.
 Paper limits round to points the same way as the sheet. Qt's exact millimeter lookup
 keeps custom sizes that would otherwise round to a standard size in points.
 When changing paper, Qt reads the printable margins from the updated job
 so they include settings such as borderless printing.
-Rebuild Qt in a new destination if your SDK predates this patch.
+The [Linux print dialog patch](../scripts/qt-patches/0005-qtbase-defer-pdf-confirmation.patch)
+lets Mervin check a PDF destination before asking to replace it. Mervin
+sets `_mervin_checksPrintDestination` on its system print dialog. Qt then
+validates the name and permissions without opening or removing a test file.
+Other dialogs retain Qt's usual checks. An unpatched Linux development
+build can ask twice before overwriting a PDF through the system dialog.
+Rebuild Qt in a new destination if your SDK predates these patches.
 
 The builder needs Python 3.12 or newer, Git, CMake, Ninja and the platform's C++
 compiler. Run Windows builds from an x64 MSVC developer shell. Linux builds

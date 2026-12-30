@@ -35,6 +35,7 @@ namespace printing {
 class PasswordAsk;
 struct Credentials;
 struct PasswordRequest;
+struct PrintOutput;
 } // namespace printing
 } // namespace mervin
 
@@ -293,6 +294,8 @@ private:
                                    const std::shared_ptr<PrintRequest> &request);
     // Collects custom or native print choices before transferring output to its worker.
     void showPrintDialog(mervin::TabPage *tab, const std::shared_ptr<PrintRequest> &request);
+    void startPrintJob(mervin::TabPage *tab, const std::shared_ptr<PrintRequest> &request,
+                       const mervin::printing::PrintOutput &output);
     // Queues printer failure in the current surviving window of the source tab.
     // `printer`, when given, takes the place of %1 in `message`.
     static void deliverPrintFailure(mervin::TabPage *tab, const QString &message,

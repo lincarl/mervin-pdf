@@ -57,8 +57,10 @@ Alignment defaults to centering on both axes, with vertical-only,
 horizontal-only, and top-left placement available within the printable area.
 Grayscale keeps shades of gray; Black and white converts them to pure black or white.
 Fit to page and Actual size show the applied percentage in a disabled field. Custom
-keeps the last percentage you entered. Choosing Print saves the dialog's settings
-for that document in its recent-file record. Cancel leaves the saved settings unchanged.
+keeps the last percentage you entered. Mervin remembers the settings for each
+document when you confirm printing. For file output, choosing No at the
+overwrite prompt lets you pick another name with the same print settings.
+Cancel leaves the saved settings unchanged.
 Repeat page prints each selected PDF page several times on its own sheet. Choose
 1–8 rows and columns, for example 2 rows × 4 columns for eight repetitions.
 The grid divides the printable area into equal cells. Fit to cell scales each

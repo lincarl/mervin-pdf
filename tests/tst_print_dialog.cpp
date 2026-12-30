@@ -470,6 +470,7 @@ private slots:
     void preferencesHandleChangedPageCounts();
     void previewOnlyWritesChangedPrinterSettings_data();
     void previewOnlyWritesChangedPrinterSettings();
+    void duplexChangesRespectPreferredMargins_data();
     void duplexChangesRespectPreferredMargins();
     void rejectedDuplexCanBeUndone();
     void ignoredDuplexUsesSingleSided_data();
@@ -1249,8 +1250,19 @@ void TstPrintDialog::previewOnlyWritesChangedPrinterSettings()
     QCOMPARE(properties.jobWrites, 2);
 }
 
+void TstPrintDialog::duplexChangesRespectPreferredMargins_data()
+{
+    QTest::addColumn<bool>("switchPrinter");
+    QTest::addColumn<QPageSize>("newDefault");
+    QTest::newRow("same printer") << false << QPageSize();
+    QTest::newRow("new printer with default") << true << QPageSize(QPageSize::Letter);
+    QTest::newRow("new printer without default") << true << QPageSize();
+}
+
 void TstPrintDialog::duplexChangesRespectPreferredMargins()
 {
+    QFETCH(bool, switchPrinter);
+    QFETCH(QPageSize, newDefault);
     RenderEngine engine;
     auto document = engine.openDocument(sourcePath_);
     QVERIFY(document);
@@ -1260,8 +1272,14 @@ void TstPrintDialog::duplexChangesRespectPreferredMargins()
     properties.duplexChangesMargins = true;
     WindowsPaintEngine windowsEngine;
     EnginePrinter printer(&properties, &windowsEngine);
+    const QPageSize letter(QPageSize::Letter);
+    const auto forms = [letter](const QString &name) {
+        if (name == QStringLiteral("Office"))
+            return onePaperEach()(name);
+        return PrintDialog::PaperCapabilities{{letter, QPageSize(QPageSize::Legal)}, false, {}, {}};
+    };
     TestPrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
-                           "duplex", nullptr, onePaperEach(), listOf({"Office"}, "Office"),
+                           "duplex", nullptr, forms, listOf({"Office", "Home"}, "Office"),
                            onAnyPrinter);
     auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
     auto *twoSided = dialog.findChild<QCheckBox *>("printTwoSided");
@@ -1269,6 +1287,21 @@ void TstPrintDialog::duplexChangesRespectPreferredMargins()
     auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
     QVERIFY(toFile && twoSided && print && system);
     toFile->setChecked(false);
+    if (switchPrinter) {
+        auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+        auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+        QVERIFY(printers && paper);
+        const int home = printers->findData(QStringLiteral("Home"));
+        QVERIFY(home >= 0);
+        printers->setItemData(home, QVariant::fromValue(newDefault), Qt::UserRole + 1);
+        printers->setCurrentIndex(home);
+        if (!newDefault.isValid()) {
+            QCOMPARE(paper->currentIndex(), -1);
+            const int index = paper->findData(QVariant::fromValue(letter));
+            QVERIFY(index >= 0);
+            paper->setCurrentIndex(index);
+        }
+    }
     twoSided->setChecked(true);
     QTRY_VERIFY(print->isEnabled());
     QCOMPARE(printer.duplex(), QPrinter::DuplexLongSide);
@@ -1282,6 +1315,7 @@ void TstPrintDialog::duplexChangesRespectPreferredMargins()
     system->click();
     QVERIFY(dialog.useSystemDialog());
     QCOMPARE(printer.duplex(), QPrinter::DuplexNone);
+    QCOMPARE(printer.pageLayout().pageSize().id(), switchPrinter ? QPageSize::Letter : QPageSize::A4);
     QCOMPARE(printer.pageLayout().margins(QPageLayout::Point), QMarginsF(18, 24, 30, 36));
 }
 
