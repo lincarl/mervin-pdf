@@ -110,6 +110,7 @@ Open it now?</source>
     <message>
         <source>Could not save:
 %1</source>
+        <extracomment>Save failure. %1 is the error or the file name, such as print-timing.log.</extracomment>
         <translation>無法儲存：
 %1</translation>
     </message>

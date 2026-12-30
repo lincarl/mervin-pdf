@@ -2524,6 +2524,7 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     }
     delete dialog.data();
     if (owner && timingError) {
+        //: Save failure. %1 is the error or the file name, such as print-timing.log.
         QString message = tr("Could not save:\n%1");
         if (!timingError->isEmpty())
             message += '\n' + *timingError;

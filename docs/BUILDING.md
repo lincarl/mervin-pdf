@@ -266,6 +266,8 @@ merging. Start any speed fix from `main` to keep these probes out of releases.
    `print-timing.enabled` file. Either enables the isolated `profile` folder,
    skips initial downloads and update checks, and leaves PDF associations
    alone. The test copy starts in English and needs no installation.
+   If no window opens, the app may have been unable to create its profile
+   or log. Extract a fresh copy to another writable local folder and try again.
 2. Press Ctrl+O and open the included `Print sample.pdf`. Press Ctrl+P, wait for the page
    preview to appear, then click **Cancel**. Repeat twice more on the same
    document without restarting Mervin PDF or changing printers.

@@ -297,6 +297,8 @@ private slots:
     void renderFailure();
     void print_data() { addLanguageMatrix(); }
     void print();
+    void printTimingWarning_data() { addLanguageMatrix(); }
+    void printTimingWarning();
     void printPassword_data() { addLanguageMatrix(); }
     void printPassword();
     void security_data() { addLanguageMatrix(); }
@@ -1985,6 +1987,17 @@ void TstTranslationLayout::print()
             + MainWindow::tr("Pages sent to the printer may already have printed."),
         QMessageBox::Ok);
     inspect(warning, QStringLiteral("Native print submission warning"));
+}
+
+void TstTranslationLayout::printTimingWarning()
+{
+    QMessageBox warning(QMessageBox::Warning, MainWindow::tr("Print"), QString(),
+                        QMessageBox::Ok);
+    mervin::setTextWithName(warning, MainWindow::tr("Could not save:\n%1")
+        + QStringLiteral("\nThe process cannot access the file because it is being used by another process."),
+        QStringLiteral("print-timing.log"));
+    QVERIFY(warning.text().contains(QStringLiteral("print-timing.log")));
+    inspect(warning, QStringLiteral("Print timing log write failure"));
 }
 
 /// Checks Security information, retained choices and destination-consent messages in every language.

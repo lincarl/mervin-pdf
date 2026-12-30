@@ -120,6 +120,7 @@ Warning after a native print failure. Submitted pages cannot be retracted.</extr
     <message>
         <source>Could not save:
 %1</source>
+        <extracomment>Save failure. %1 is the error or the file name, such as print-timing.log.</extracomment>
         <translation>Nu s-a putut salva:
 %1</translation>
     </message>
