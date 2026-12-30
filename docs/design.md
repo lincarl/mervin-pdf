@@ -2020,22 +2020,33 @@ a form by name alone, Qt looks for a unique match. It keeps the dimensions Windo
 lists for each form in tenths of a millimeter. This distinguishes labels
 that round to the same size in points and preserves envelope IDs when
 Windows and Qt round the dimensions differently.
-Explicit dimensions can override a stale paper ID. On a printer limited
-to fixed stock, the dimensions alone can identify a unique listed sheet.
+Explicit dimensions can override a stale paper ID. If the printer accepts
+only fixed stock or the size falls outside its custom paper limits, Qt
+uses the listed form if exactly one matches the dimensions.
 A difference of one tenth of a millimeter on either axis can be a rounding
-difference. A printer that accepts custom stock can use the explicit dimensions.
+difference. If the printer accepts the custom size, Qt can use the
+explicit dimensions.
 When Windows supplies conflicting dimensions without marking them as valid,
 Qt checks the physical sheet size reported by the driver. It keeps the
 marked form if both sizes fit the same pixels or the driver confirms neither.
+If Windows and PostScript report different orientations for custom paper,
+Qt uses the orientation that matches the physical sheet when only one fits.
 When opening or switching printers, Qt skips the queue lookup for
 a usable, unambiguous default. If the driver leaves a paper ID unmarked
 and supplies no other paper settings, Qt checks the ID against the
-physical sheet. If the ID matches but several forms fit, Qt uses the
-queue's preferred matching form only if the driver accepts it with the
-user's other preferences. Otherwise Qt keeps the user's form and preferences.
+physical sheet. A listed form can match even if the driver truncates
+the pixel counts instead of rounding them, provided no other form or
+dimensions match better.
+If the ID matches but several forms fit, Qt asks the driver to combine
+the queue's preferred matching form with the user's other preferences.
+If the driver rejects the form or changes another standard Windows setting
+such as the paper tray or two-sided printing, Qt keeps the user's working
+form and preferences.
+Qt does not interpret the driver's private settings.
 If the user's default is unusable, including an unlisted size outside
 the printer's custom range, Qt tries the queue's paper with the user's
-other preferences. If that fails, Qt uses the full queue settings only
+other preferences. In this case the driver may adjust those preferences
+to accept the paper. If that fails, Qt uses the full queue settings only
 if they produce a usable, verified sheet. Using those settings can change
 the tray, number of copies and orientation. If no usable default remains,
 the dialog resolves the paper.

@@ -87,21 +87,28 @@ Qt keeps the dimensions Windows lists for each paper form in tenths of a
 millimeter. It uses them alongside the driver's paper ID and form name to
 match the default and accepted paper before rounding can obscure the
 difference between two sizes.
-When the driver leaves the paper ID flag unset and supplies no other paper
-settings, Qt checks the listed form against the physical sheet in device
-pixels. If the ID matches but several forms fit, Qt checks whether the
-queue explicitly selects one of them. Qt uses that form only if the
-driver accepts it with the user's other preferences. Otherwise Qt keeps
-the user's form and preferences.
-For unlisted sizes, Qt checks the printer's custom paper limits.
+Qt checks unlisted defaults against the printer's custom paper limits.
+When reading the default or the system print dialog's settings, Qt uses
+a listed form if it alone matches dimensions outside those limits.
+When the driver leaves the default paper ID flag unset and supplies no
+other paper settings, Qt checks the listed form against the physical
+sheet in device pixels. It accepts truncated as well as rounded pixel
+counts if no other form or dimensions match better.
+If the ID matches but several forms fit, Qt checks whether the queue
+explicitly selects one of them. Qt uses that form only if the driver
+accepts it without changing the user's other standard Windows settings,
+such as the tray or two-sided printing. Otherwise Qt keeps the user's
+form and preferences. This check excludes settings private to the driver.
 If the user's default is unusable, Qt tries the queue's paper
-from `GetPrinter` with the user's preferences. If that fails, Qt uses
+from `GetPrinter` with the user's preferences. The driver may adjust
+those preferences to accept the paper. If that fails, Qt uses
 the full queue settings only if they yield a usable, verified sheet.
 Otherwise the print dialog resolves the paper.
 When opening or switching printers, Qt verifies the queue's paper
 by checking the accepted form and the physical sheet in the orientation
 the driver returns. It allows for rounding in both device pixels and
-registered paper sizes.
+registered paper sizes. If Windows and PostScript disagree on the
+orientation of custom paper, the physical sheet can resolve the conflict.
 For layout, Qt uses the driver's dimensions when they differ from the
 standard by more than three points.
 Paper limits round to points the same way as the sheet. Qt's exact millimeter lookup
