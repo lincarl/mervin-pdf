@@ -1816,7 +1816,8 @@ void PrintDialog::growToFitSettings()
         ? settings->heightForWidth(settings->width()) : settings->sizeHint().height();
     const int requiredHeight = height() + contentHeight - settingsScroll_->viewport()->height();
     const int frameHeight = frameGeometry().height() - height();
-    const int availableHeight = screen()->availableGeometry().height() - frameHeight;
+    const int availableHeight = screen()->availableGeometry().height()
+        - (frameHeight > 0 ? frameHeight : 60);
     const int preferredHeight = qMin(requiredHeight, availableHeight);
     if (preferredHeight > height())
         resize(width(), preferredHeight);
