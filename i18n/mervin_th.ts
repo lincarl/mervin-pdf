@@ -963,7 +963,7 @@ Button: starts printing.</extracomment>
     <message>
         <source>Could not check the printer list.</source>
         <extracomment>Shown in the print preview when Windows could not confirm the available printers. No print job has been sent.</extracomment>
-        <translation>ตรวจสอบรายการเครื่องพิมพ์ไม่ได้</translation>
+        <translation>ตรวจสอบ รายการเครื่องพิมพ์ไม่ได้</translation>
     </message>
     <message>
         <source>No pages selected</source>
