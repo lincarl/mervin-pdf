@@ -1,6 +1,6 @@
 Preserve Windows paper forms and report print failures in Qt 6.12.0.
 
-Modified by Mervin PDF on 2026-12-30.
+Modified by Mervin PDF on 2026-12-30 and 2026-12-31.
 Source https://github.com/qt/qtbase/blob/v6.12.0/src/gui/painting/qpagesize.cpp
 Source https://github.com/qt/qtbase/blob/v6.12.0/src/gui/painting/qpagesize.h
 Source https://github.com/qt/qtbase/blob/v6.12.0/src/printsupport/dialogs/qprintdialog_win.cpp
@@ -19,6 +19,7 @@ Match unique form names when the printer does not list the marked paper ID.
 Identify fixed stock by unique exact dimensions if its ID or name is missing or stale.
 Keep fixed stock when the driver rounds a dimension by a tenth of a millimeter.
 Compare Windows forms in the driver's original tenths of a millimeter.
+Let Mervin clear a queue's cached forms without changing device indices.
 Trust unmarked dimensions only when the device pixels distinguish them from the form.
 Require a listed form and matching device pixels for an unmarked default ID.
 For unmarked IDs, accept truncated pixels only if no form matches by rounding and no competing dimensions fit.
@@ -655,7 +656,12 @@ diff --git a/src/printsupport/platform/windows/qprintengine_win_p.h b/src/prints
 diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/printsupport/platform/windows/qwindowsprintdevice.cpp
 --- a/src/printsupport/platform/windows/qwindowsprintdevice.cpp
 +++ b/src/printsupport/platform/windows/qwindowsprintdevice.cpp
-@@ -6,6 +6,8 @@
+@@ -2,10 +2,13 @@
+ // Copyright (C) 2018 The Qt Company Ltd.
+ // SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+ // Qt-Security score:significant reason:default
++// Modified by Mervin PDF on 2026-12-30 and 2026-12-31.
+
  #include "qwindowsprintdevice_p.h"
 
  #include <QtCore/qdebug.h>
@@ -664,7 +670,27 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
 
  #ifndef DC_COLLATE
  #  define DC_COLLATE 22
-@@ -28,19 +30,22 @@
+@@ -16,6 +19,19 @@
+ using WindowsPrinterLookup = QList<QWindowsPrinterInfo>;
+ Q_GLOBAL_STATIC(WindowsPrinterLookup, windowsDeviceLookup);
+
++extern "C" Q_PRINTSUPPORT_EXPORT void qt_mervinForgetPrinterForms(const QString &name)
++{
++    if (!windowsDeviceLookup.exists())
++        return;
++    for (QWindowsPrinterInfo &info : *windowsDeviceLookup()) {
++        if (info.m_id != name)
++            continue;
++        info.m_pageSizes.clear();
++        info.m_paperSizesInTenths.clear();
++        info.m_havePageSizes = false;
++    }
++}
++
+ extern qreal qt_pointMultiplier(QPageLayout::Unit unit);
+
+ static inline uint qwcsnlen(const wchar_t *str, uint maxlen)
+@@ -28,19 +44,22 @@
      return length;
  }
 
@@ -696,7 +722,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
      }
      return pDevMode;
  }
-@@ -77,8 +82,9 @@
+@@ -77,8 +96,9 @@
              m_infoIndex = windowsDeviceLookup()->indexOf(m_info);
              if (m_infoIndex != -1) {
                  m_info = windowsDeviceLookup()->at(m_infoIndex);
@@ -707,7 +733,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
                  m_haveResolutions = m_info.m_haveResolutions;
                  m_resolutions = m_info.m_resolutions;
                  m_haveCopies = m_info.m_haveCopies;
-@@ -171,6 +177,7 @@
+@@ -171,6 +191,7 @@
                  wchar_t *paper = paperNames.data() + (i * 64);
                  QString name = QString::fromWCharArray(paper, qwcsnlen(paper, 64));
                  m_pageSizes.append(createPageSize(papers[i], size, name));
@@ -715,7 +741,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
              }
 
          }
-@@ -178,33 +185,617 @@
+@@ -178,33 +199,617 @@
 
      m_havePageSizes = true;
      QWindowsPrinterInfo *info = windowsDeviceLookup()->data();
@@ -1355,7 +1381,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
  }
 
  QMarginsF QWindowsPrintDevice::printableMargins(const QPageSize &pageSize,
-@@ -223,36 +814,18 @@
+@@ -223,36 +828,18 @@
          bool separateDevMode = false;
          if (!devMode) {
              // GetPrinter() didn't include the DEVMODE. Get it a different way.
@@ -1396,7 +1422,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          if (separateDevMode)
              free(devMode);
          DeleteDC(pDC);
-@@ -282,7 +855,7 @@
+@@ -282,7 +869,7 @@
  {
      int resolution = 72;  // TODO Set a sensible default?
 
@@ -1405,7 +1431,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default resolution
          if (pDevMode->dmFields & DM_YRESOLUTION) {
              if (pDevMode->dmPrintQuality > 0)
-@@ -331,7 +904,7 @@
+@@ -331,7 +918,7 @@
  {
      QPrint::InputSlot inputSlot = QPlatformPrintDevice::defaultInputSlot();
 
@@ -1414,7 +1440,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default input slot
          if (pDevMode->dmFields & DM_DEFAULTSOURCE) {
              QPrint::InputSlot tempSlot =
-@@ -379,7 +952,7 @@
+@@ -379,7 +966,7 @@
  {
      QPrint::DuplexMode duplexMode = QPrint::DuplexNone;
 
@@ -1423,7 +1449,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default duplex mode
          if (pDevMode->dmFields & DM_DUPLEX) {
              if (pDevMode->dmDuplex == DMDUP_VERTICAL)
-@@ -414,7 +987,7 @@
+@@ -414,7 +1001,7 @@
 
      QPrint::ColorMode colorMode = QPrint::GrayScale;
 
@@ -1432,7 +1458,7 @@ diff --git a/src/printsupport/platform/windows/qwindowsprintdevice.cpp b/src/pri
          // Get the default color mode
          if (pDevMode->dmFields & DM_COLOR && pDevMode->dmColor == DMCOLOR_COLOR)
              colorMode = QPrint::Color;
-@@ -506,16 +1079,15 @@
+@@ -506,16 +1093,15 @@
      // Min/Max custom size is in tenths of a millimeter
      const qreal multiplier = qt_pointMultiplier(QPageLayout::Millimeter);
      auto printerId = wcharId();

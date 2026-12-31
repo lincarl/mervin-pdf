@@ -42,7 +42,17 @@ std::function<bool()> watchPrinterSettings()
 
 PrinterPreparation::Backend PrinterPreparation::system()
 {
-    Backend backend{listPrinters, [](const QString &name) {
+#ifdef Q_OS_WIN
+#  ifdef QT_DEBUG
+    const auto module = GetModuleHandleW(L"Qt6PrintSupportd.dll");
+#  else
+    const auto module = GetModuleHandleW(L"Qt6PrintSupport.dll");
+#  endif
+    using ForgetPrinterForms = void (*)(const QString &);
+    const auto forget = module ? GetProcAddress(module, "qt_mervinForgetPrinterForms") : nullptr;
+    const auto forgetForms = forget ? std::bit_cast<ForgetPrinterForms>(forget) : nullptr;
+#endif
+    Backend backend{listPrinters, [=](const QString &name) {
         Ready ready;
         if (name.isEmpty()) {
             ready.printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
@@ -51,15 +61,23 @@ PrinterPreparation::Backend PrinterPreparation::system()
         }
 #ifdef Q_OS_WIN
         auto changed = watchPrinterSettings();
+        if (forgetForms)
+            forgetForms(name);
 #endif
         const QPrinterInfo info = QPrinterInfo::printerInfo(name);
         if (info.isNull())
             return ready;
+        const auto supported = info.supportedPageSizes();
         auto printer = std::make_unique<QPrinter>(info, QPrinter::HighResolution);
+#ifdef Q_OS_WIN
+        // Qt can retain the printer name even when creating the device context failed.
+        if (printer->resolution() <= 0)
+            return ready;
+#endif
         if (printer->outputFormat() != QPrinter::NativeFormat || printer->printerName() != name)
             return ready;
         ready.defaultPaper = PrintDialog::initializePaper(*printer, info);
-        ready.paper = {info.supportedPageSizes(), info.supportsCustomPageSizes(),
+        ready.paper = {supported, info.supportsCustomPageSizes(),
                        info.minimumPhysicalPageSize(), info.maximumPhysicalPageSize()};
         ready.printer = std::move(printer);
 #ifdef Q_OS_WIN
@@ -68,11 +86,6 @@ PrinterPreparation::Backend PrinterPreparation::system()
         return ready;
     }, background::startUnawaited};
 #ifdef Q_OS_WIN
-#  ifdef QT_DEBUG
-    const auto module = GetModuleHandleW(L"Qt6PrintSupportd.dll");
-#  else
-    const auto module = GetModuleHandleW(L"Qt6PrintSupport.dll");
-#  endif
     if (module) {
         if (const auto factory = GetProcAddress(module, "qt_mervinCreatePdfPrinter")) {
             using CreatePdfPrinter = QPrinter *(*)();
@@ -231,8 +244,10 @@ void PrinterPreparation::prepare(const QString &name)
     const auto requester = requests_.empty() ? QPointer<QObject>() : requests_.front().context;
     backend_.run([self, name, requester, makePrinter = backend_.prepare, result = ready_] {
         *result = makePrinter(name);
+        constexpr qint64 watchedLifetimeMs = 60 * 60 * 1000;
+        const QDeadlineTimer expires(result->settingsChanged ? watchedLifetimeMs : PrinterSearch::kIntervalMs);
         // Queued callbacks may outlive printer cleanup at shutdown.
-        background::post(self, [self, requester, expires = QDeadlineTimer(PrinterSearch::kIntervalMs)] {
+        background::post(self, [self, requester, expires] {
             const bool requested = requester && !self->requests_.empty()
                 && requester == self->requests_.front().context;
             self->setupSucceeded_ = bool(self->ready_->printer);

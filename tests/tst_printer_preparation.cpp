@@ -77,6 +77,15 @@ struct FakePrinters
     };
     PrinterPreparation preparation{backend};
 
+    static PrinterPreparation::Ready directPdf()
+    {
+        PrinterPreparation::Ready pdf;
+        pdf.printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
+        pdf.printer->setOutputFormat(QPrinter::PdfFormat);
+        pdf.printer->setPageSize(QPageSize(QPageSize::A4));
+        return pdf;
+    }
+
     bool runNext(bool deliver = true)
     {
         QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
@@ -122,7 +131,8 @@ class TstPrinterPreparation : public QObject
     RenderEngine engine_;
     std::unique_ptr<Document> document_;
 
-    PrintDialog openDialog(FakePrinters &fake)
+    PrintDialog openDialog(FakePrinters &fake,
+                           std::optional<printing::Preferences> saved = std::nullopt)
     {
         return PrintDialog(nullptr, &engine_, document_.get(), 0, QPageLayout::Portrait, 1,
                            "properties", nullptr, {}, *fake.preparation.list(),
@@ -133,7 +143,7 @@ class TstPrinterPreparation : public QObject
                            [](const QString &) {
                                QTest::qFail("Synchronous printer lookup", __FILE__, __LINE__);
                                return QPrinterInfo();
-                           }, {}, &fake.preparation);
+                           }, {}, &fake.preparation, std::move(saved));
     }
 
 private slots:
@@ -296,6 +306,121 @@ private slots:
         QCOMPARE(selected.pageSelection, pages);
         QCOMPARE(selected.copies, copies);
         QCOMPARE(selected.settings.colourMode, colour);
+    }
+
+    void switchingReadyPrintersKeepsOnlyChosenOptions_data()
+    {
+        using printing::ColourMode;
+        QTest::addColumn<bool>("restore");
+        QTest::addColumn<bool>("edit");
+        QTest::addColumn<int>("expectedCopies");
+        QTest::addColumn<ColourMode>("expectedColour");
+        QTest::newRow("printer defaults") << false << false << 5 << ColourMode::Grayscale;
+        QTest::newRow("saved choices") << true << false << 7 << ColourMode::Colour;
+        QTest::newRow("explicit edits") << false << true << 4 << ColourMode::BlackAndWhite;
+    }
+
+    void switchingReadyPrintersKeepsOnlyChosenOptions()
+    {
+        QFETCH(bool, restore);
+        QFETCH(bool, edit);
+        QFETCH(int, expectedCopies);
+        QFETCH(printing::ColourMode, expectedColour);
+        FakePrinters fake;
+        QVERIFY(fake.start());
+        fake.finish();
+        std::optional<printing::Preferences> saved;
+        if (restore) {
+            saved.emplace().setDestination("Office", false, QPageSize(QPageSize::Legal));
+            saved->copies = 7;
+        }
+        auto dialog = openDialog(fake, saved);
+        dialog.show();
+        fake.finish();
+        auto *printers = dialog.findChild<QComboBox *>("printPrinter");
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        QVERIFY(printers && print);
+        QTRY_VERIFY(print->isEnabled());
+        QCOMPARE(dialog.preferences().printerName, QStringLiteral("Office"));
+        QCOMPARE(dialog.preferences().copies, restore ? 7 : 3);
+        if (edit) {
+            auto *copies = dialog.findChild<QSpinBox *>("printCopies");
+            auto *colour = dialog.findChild<QComboBox *>("printColour");
+            QVERIFY(copies && colour);
+            copies->setValue(4);
+            QTest::keyClick(colour, Qt::Key_End);
+        }
+        QTest::keyClick(printers, Qt::Key_Home);
+        fake.finish();
+        QTRY_VERIFY(print->isEnabled());
+        const auto selected = dialog.preferences();
+        QCOMPARE(selected.printerName, QStringLiteral("Home"));
+        QCOMPARE(selected.paperKey, QPageSize(QPageSize::A5).key());
+        QCOMPARE(selected.copies, expectedCopies);
+        QCOMPARE(selected.settings.colourMode, expectedColour);
+    }
+
+    void togglingPdfWhilePreparingKeepsNativeDefaults()
+    {
+        FakePrinters fake{.createPdf = FakePrinters::directPdf};
+        QVERIFY(fake.start());
+        auto dialog = openDialog(fake);
+        dialog.show();
+        auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        QVERIFY(toFile && print);
+        toFile->click();
+        QVERIFY(dialog.preferences().printToFile);
+        QCOMPARE(dialog.preferences().paperKey, QPageSize(QPageSize::A4).key());
+        QVERIFY(fake.prepared.isEmpty());
+        toFile->click();
+        QVERIFY(!print->isEnabled());
+        fake.finish();
+        QTRY_VERIFY(print->isEnabled());
+        const auto selected = dialog.preferences();
+        QVERIFY(!selected.printToFile);
+        QCOMPARE(selected.printerName, QStringLiteral("Office"));
+        QCOMPARE(selected.paperKey, QPageSize(QPageSize::Legal).key());
+        QCOMPARE(selected.copies, 3);
+        QCOMPARE(selected.settings.colourMode, printing::ColourMode::Grayscale);
+    }
+
+    void savedPdfWaitsForNativePrinterOnlyOnSystemRequest()
+    {
+        FakePrinters fake{.createPdf = FakePrinters::directPdf};
+        QVERIFY(fake.start());
+        fake.finish();
+        PrinterPreparation::Device active;
+        QObject requester;
+        QVERIFY(fake.preparation.request(&requester, "Office",
+                                        [&](auto device) { active = std::move(device); }));
+        QVERIFY(active && active->printer);
+        QSignalSpy waiting(&fake.preparation, &PrinterPreparation::dialogWaiting);
+        printing::Preferences saved;
+        saved.setDestination("Office", true, QPageSize(QPageSize::Letter));
+        saved.copies = 7;
+        auto dialog = openDialog(fake, saved);
+        dialog.show();
+        fake.finish();
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
+        QVERIFY(print && system);
+        QTRY_VERIFY(print->isEnabled() && system->isEnabled());
+        QVERIFY(dialog.preferences().printToFile);
+        QCOMPARE(dialog.preferences().paperKey, QPageSize(QPageSize::Letter).key());
+        QCOMPARE(waiting.size(), 0);
+
+        system->click();
+        QCOMPARE(waiting.size(), 1);
+        QVERIFY(!print->isEnabled() && !system->isEnabled());
+        active.reset();
+        fake.finish();
+        QVERIFY(dialog.useSystemDialog());
+        const auto device = dialog.takeDevice();
+        QVERIFY(device && device->printer);
+        QCOMPARE(device->printer->docName(), QStringLiteral("Office"));
+        QCOMPARE(device->printer->pageLayout().pageSize().id(), QPageSize::Legal);
+        QCOMPARE(device->printer->copyCount(), 7);
     }
 
     void pdfKeepsUnselectedPrinterPaperSizes()

@@ -233,7 +233,8 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                          std::optional<mervin::printing::PrinterList> available,
                          PrinterCheck printerCheck, PrinterSwitch printerSwitch,
                          PrinterLookup printerLookup, PrinterPreparer preparer,
-                         mervin::printing::PrinterPreparation *preparation)
+                         mervin::printing::PrinterPreparation *preparation,
+                         std::optional<mervin::printing::Preferences> saved)
     : QDialog(parent)
     , printer_(printer)
     , given_(printer)
@@ -649,7 +650,13 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
         if (preparation_) {
             destinationChosen_ = true;
             printerSelectionChanged_ = true;
-            savedDeviceChoices_.reset();
+            if (printToFile_->isChecked()) {
+                if (printer_)
+                    return;
+            } else {
+                paperChosen_ = false;
+                savedDeviceChoices_.reset();
+            }
             requestDevice();
             return;
         }
@@ -741,13 +748,15 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
         schedulePreview();
     });
     // A paper the user picks replaces a printer's default that waits for its details.
-    connect(paperSizeCombo_, &QComboBox::activated, this, [this] {
+    const auto choosePaper = [this] {
         defaultPaperFor_.clear();
         if (preparation_) {
             destinationChosen_ = true;
+            paperChosen_ = true;
             savedDeviceChoices_.reset();
         }
-    });
+    };
+    connect(paperSizeCombo_, &QComboBox::activated, this, choosePaper);
     connect(previousButton_, &QPushButton::clicked, this, [this] {
         if (previewIndex_ > 0) {
             --previewIndex_;
@@ -767,6 +776,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     // The settings column has its width now. Printers found later must not widen it.
     printerCombo->keepWidth();
     if (preparation_) {
+        connect(paperSizeCombo_, &QComboBox::currentIndexChanged, this, choosePaper);
         copiesSpin_->installEventFilter(this);
         connect(copiesSpin_, &QSpinBox::valueChanged, this, [this] { copiesEdited_ = true; });
         if (auto *edit = copiesSpin_->findChild<QLineEdit *>(QString(), Qt::FindDirectChildrenOnly)) {
@@ -791,7 +801,10 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                 checkDestinations();
         });
         checkDestinations();
-        requestDevice();
+        if (saved)
+            restorePreferences(*saved);
+        else
+            requestDevice();
     } else {
         refreshDefaultPaper(currentSize);
         refreshPreview();
@@ -975,27 +988,26 @@ void PrintDialog::requestDevice(DeviceRequest request, const QString &notice)
         systemButton_->setEnabled(!checking_ && !checkFailed_
                                   && !printerCombo_->currentData().toString().isEmpty());
         updateDuplexControl();
+        if (!pdf && !haveSavedSettings_) {
+            const QSignalBlocker copies(copiesSpin_), colour(colorCombo_);
+            takePrinterDefaults(*printer_);
+        } else if (!reuse && (!pdf || savedDeviceChoices_ || !nativeSettings_.layout.isValid())) {
+            preferredMargins_ = printer_->pageLayout().margins(QPageLayout::Point);
+        }
         if (request == DeviceRequest::SystemDialogue) {
             refreshPaperSizes(previousPaper_);
             useSystemDialogue();
             return;
-        }
-
-        if (!savedDeviceChoices_ && (!destinationChosen_ || !haveNativeSettings_)) {
-            const QSignalBlocker copies(copiesSpin_), colour(colorCombo_);
-            takePrinterDefaults(*printer_);
-        } else if (!reuse && (!pdf || savedDeviceChoices_)) {
-            preferredMargins_ = printer_->pageLayout().margins(QPageLayout::Point);
         }
         if (savedDeviceChoices_) {
             const auto &saved = *savedDeviceChoices_;
             finishRestore(saved, !saved.printerName.isEmpty()
                                  && printerCombo_->findData(saved.printerName) < 0);
         } else {
-            if (request == DeviceRequest::ToggleFile && previousPaper_.isValid())
-                refreshPaperSizes(previousPaper_);
-            else if (pdf)
+            if (pdf)
                 refreshDefaultPaper(previousPaper_, printer_->pageLayout().pageSize());
+            else if (request == DeviceRequest::ToggleFile && paperChosen_ && previousPaper_.isValid())
+                refreshPaperSizes(previousPaper_);
             else
                 refreshDefaultPaper(device_->defaultPaper, previousPaper_);
             refreshPreview();
@@ -1125,14 +1137,14 @@ void PrintDialog::setDefaultPaper(QPrinter &printer, const QPageSize &paper)
         printer.setPageSize(size);
 }
 
-// The choices a dialog opens with that come from its QPrinter.
 void PrintDialog::takePrinterDefaults(const QPrinter &printer)
 {
-    haveNativeSettings_ = true;
     preferredMargins_ = printer.pageLayout().margins(QPageLayout::Point);
     nativeSettings_ = {printer.pageLayout(), printer.copyCount(), printer.colorMode(),
                        printer.duplex(), QPrinter::AllPages, 1, qMax(1, pageCount_)};
     nativeSettings_.layout.setOrientation(initialOrientation_);
+    if (preparation_ && printToFile_->isChecked())
+        return;
     if (!copiesEdited_)
         copiesSpin_->setValue(qMax(1, nativeSettings_.copies));
     if (!colourEdited_)
@@ -1408,10 +1420,8 @@ void PrintDialog::useSystemDialogue()
         return;
     }
     commitGone_.clear();
-    // Live preview changes the supplied printer. Restore the saved baseline
-    // before native handoff, or the constructor defaults for an unsaved file. On a
-    // PDF QPrinter, which only tests let through, clearing the file name would make
-    // Qt look for a printer itself.
+    // On a PDF QPrinter, which only tests let through, clearing the file name
+    // would make Qt look for a printer itself.
     if (printer_->outputFormat() == QPrinter::NativeFormat)
         printer_->setOutputFileName(QString());
     const auto failed = [this](const QString &message) {
@@ -1945,7 +1955,7 @@ void PrintDialog::restorePreferences(const mervin::printing::Preferences &saved)
     if (opening_)
         opening_ = Opening{preferences(), saved, printerMissing};
     if (preparation_) {
-        haveNativeSettings_ = true;
+        haveSavedSettings_ = true;
         nativeSettings_.layout.setOrientation(saved.orientation);
         savedDeviceChoices_ = saved;
         requestDevice();
@@ -1960,6 +1970,8 @@ void PrintDialog::finishRestore(const mervin::printing::Preferences &saved, bool
     QPageSize paper = saved.paperMillimeters.isEmpty()
         ? QPageSize(saved.paperPoints, QPageSize::Point, QString(), QPageSize::ExactMatch)
         : mervin::printing::restoreCustomMetricPaper(saved.paperMillimeters);
+    if (preparation_)
+        paperChosen_ = paper.isValid();
     if (!printToFile_->isChecked()) {
         const PaperCapabilities &capabilities = selectedPaperCapabilities();
         const QString name = printerCombo_->currentData().toString();
@@ -2024,7 +2036,9 @@ void PrintDialog::finishRestore(const mervin::printing::Preferences &saved, bool
     // Keep custom page order intact. A document that lost a selected page shows
     // the existing validation error instead of silently printing different pages.
     refreshPreview();
-    if (paper.isValid()) {
+    if (preparation_ && printToFile_->isChecked() && !paperChosen_) {
+        nativeSettings_.layout = {};
+    } else if (paper.isValid()) {
         nativeSettings_.layout = printer_->pageLayout();
         nativeSettings_.layout.setPageSize(paper);
     }

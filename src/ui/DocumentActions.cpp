@@ -2576,20 +2576,20 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
             PrintDialog::initializePaper(*printer, selected);
         }
     }
+    const auto saved = wm_ ? wm_->printPreferences(request->sourceKey) : std::nullopt;
     const QPointer<PrintDialog> dialog(new PrintDialog(
         work->printer.get(), engine_, document, request->rotation, request->orientation,
         request->currentPage + 1, request->baseName, this, {}, std::move(list), {}, {}, {},
-        search ? PrintDialog::backgroundPreparer() : PrintDialog::PrinterPreparer(), preparation));
+        search ? PrintDialog::backgroundPreparer() : PrintDialog::PrinterPreparer(), preparation,
+        preparation ? saved : std::nullopt));
     if (search) {
         connect(search, &mervin::printing::PrinterSearch::found, dialog.data(),
                 &PrintDialog::updatePrinters);
         connect(search, &mervin::printing::PrinterSearch::endedWithoutList, dialog.data(),
                 &PrintDialog::searchEndedWithoutList);
     }
-    if (wm_) {
-        if (const auto saved = wm_->printPreferences(request->sourceKey))
-            dialog->restorePreferences(*saved);
-    }
+    if (!preparation && saved)
+        dialog->restorePreferences(*saved);
     const bool accepted = dialog->exec() == QDialog::Accepted;
     auto &pages = request->pages;
     auto &settings = request->settings;

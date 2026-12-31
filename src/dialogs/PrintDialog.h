@@ -87,7 +87,8 @@ public:
     static PrinterPreparer backgroundPreparer();
 
     // Supplied printers, and the default printer among them, replace the dialog's own
-    // search.
+    // search. With exclusive preparation, pass saved choices here so the first
+    // device request goes to the saved destination.
     PrintDialog(QPrinter *printer, mervin::RenderEngine *engine, mervin::Document *document,
                 int rotation, QPageLayout::Orientation initialOrientation, int currentPage,
                 const QString &suggestedFileName, QWidget *parent = nullptr,
@@ -95,7 +96,8 @@ public:
                 std::optional<mervin::printing::PrinterList> printers = std::nullopt,
                 PrinterCheck printerCheck = {}, PrinterSwitch printerSwitch = {},
                 PrinterLookup printerLookup = {}, PrinterPreparer preparer = {},
-                mervin::printing::PrinterPreparation *preparation = nullptr);
+                mervin::printing::PrinterPreparation *preparation = nullptr,
+                std::optional<mervin::printing::Preferences> saved = std::nullopt);
 
     mervin::printing::PrinterPreparation::Device takeDevice();
 
@@ -227,7 +229,8 @@ private:
     bool closed_ = false;
     bool previewValid_ = false;
     bool destinationChosen_ = false;
-    bool haveNativeSettings_ = false;
+    bool haveSavedSettings_ = false;
+    bool paperChosen_ = false;
     bool copiesEdited_ = false;
     bool colourEdited_ = false;
     bool duplexEdited_ = false;
@@ -275,8 +278,8 @@ private:
     bool previewPending_ = false;
     // Set while typed page numbers are applied, which wait for a pause before rendering.
     bool typingPages_ = false;
-    // Saved choices replace constructor defaults for native handoff. Live custom
-    // edits leave this baseline intact, as they did before preference persistence.
+    // Live preview changes the printer. The system dialogue needs the saved
+    // settings or printer defaults from before those edits.
     struct NativeSettings
     {
         QPageLayout layout;

@@ -1804,12 +1804,13 @@ default, the first printer listed. Windows or a driver can contact that printer
 even if the user never chooses Print. Mervin reads paper sizes and the default
 paper only for the printer it prepares. With no printers it uses PDF output.
 
-Mervin listens for `WM_DEVMODECHANGE` and, when available, registry notifications
-about changes to the user's printer settings. Either notification invalidates
-cached settings and any automatic preparation still in progress. A dialog or
-job keeps the printer it already has. Cached settings also expire after five
-minutes in case a change goes unreported. If preparation fails at startup,
-Mervin retries on demand without polling.
+Both `WM_DEVMODECHANGE` and registry notifications for the user's printer
+settings immediately invalidate cached settings and any automatic preparation
+in progress. A dialog or job keeps the printer it already has. Cached settings
+expire after one hour with registry monitoring or five minutes without it.
+Until then an unreported change can go unnoticed. Mervin does not poll printers
+for changes. It retries failed setup on demand, including when the driver could
+not create the initial device context.
 
 Print uses the last list and starts a fresh Windows lookup. If the first list
 has not arrived, Print waits for it without blocking the window. Repeated requests
@@ -1818,9 +1819,11 @@ and preview immediately. Saved choices for the document and an explicit choice
 in the dialog take precedence over a changed Windows default. While the requested
 device is being prepared, the paper list and preview show "Loading…". The user
 can change pages, select another printer or cancel. A late result cannot replace
-a newer choice. When the first settings arrive, the dialog applies defaults for
-copies, colour and two-sided printing only to controls the user has yet to edit.
-Editing the page range alone leaves all three defaults in effect.
+a newer choice. When the dialog opens or the user switches printers, the
+selected printer supplies defaults for copies, colour and two-sided printing.
+Each saved or edited value takes precedence. Editing the page range alone
+leaves all three defaults in effect. The same rules apply when the user
+selects Print to file during setup and then switches back to a printer.
 Print and the system dialogue button wait for the lookup and the correct
 device. If Windows cannot confirm the list, the preview reports that
 failure and only PDF output is available. Choosing a printer retries the lookup.
@@ -1832,6 +1835,16 @@ printing, the next setup waits for the unused printer to close in the background
 Otherwise the next setup can start as soon as the output worker takes the
 configured `QPrinter`. The worker alone uses and destroys that printer.
 
+Before preparing a new native printer, the setup thread calls
+`qt_mervinForgetPrinterForms` in the bundled Windows Qt to clear that
+printer's cached paper sizes. It reads the sizes before constructing
+`QPrinter` so the print engine can reuse them. Opening Print with a prepared
+device adds no paper lookup. Stock Qt lacks this function and can retain
+outdated sizes or an empty list from a failed lookup.
+
+If the document's saved choice is Print to file, the dialog requests PDF output
+directly. A temporary request for a native printer could otherwise cancel
+another job waiting for overwrite confirmation.
 The bundled Windows Qt exports `qt_mervinCreatePdfPrinter`, which creates a PDF
 printer without looking up a native printer or waiting for native setup.
 With stock Qt this optional function is absent. Mervin queues PDF creation
