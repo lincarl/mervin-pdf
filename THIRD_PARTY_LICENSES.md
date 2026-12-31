@@ -89,7 +89,7 @@ as the patch records. The patch files are part of the corresponding modified sou
 
 ## LGPL implications for Qt (relevant only on distribution)
 
-- Qt is linked **dynamically**. Installers ship its DLLs on Windows and private shared libraries on Linux. The selected build includes libpng 1.6.59, PCRE2 10.49 and Qt's CVE-2026-105924 fix. Keep the pinned Qt sources, patches and build scripts with the corresponding source offer.
+- Qt is linked **dynamically**. Installers ship its DLLs on Windows and private shared libraries on Linux. The selected build includes libpng 1.6.59, PCRE2 10.49, Qt's CVE-2026-105924 fix and Mervin's Windows fixes for paper selection and reporting print failures. Keep the pinned Qt sources, patches and build scripts with the corresponding source offer.
 - Include the Qt LGPL notice on the About page in Settings and in bundled documentation.
 - Avoid static linking unless prepared to meet the additional LGPL obligations.
 

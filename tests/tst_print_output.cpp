@@ -4,10 +4,12 @@
 #include "config/Settings.h"
 #include "io/AppFiles.h"
 #include "io/Background.h"
+#include "io/DestinationConsent.h"
 #include "io/JobContext.h"
 #include "dialogs/PrintDialog.h"
 #include "dialogs/PrintPasswordDialog.h"
 #include "print/PrintLayout.h"
+#include "print/PrintOutput.h"
 #include "print/PrintServer.h"
 #include "print/PrinterSearch.h"
 #include "print/PrintPreviewWidget.h"
@@ -56,6 +58,12 @@
 #include <QUuid>
 #include <QtTest>
 
+#ifdef Q_OS_WIN
+#include "ipc/Handoff.h"
+#include <qt_windows.h>
+#include <aclapi.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -81,7 +89,7 @@ public:
     {
         elapsed_.start();
         QObject::connect(&timer_, &QTimer::timeout, &window,
-                [this, output = std::move(output), preview = std::move(preview),
+                [this, &window, output = std::move(output), preview = std::move(preview),
                  configure = std::move(configure)] {
             QWidget *modal = QApplication::activeModalWidget();
             if (elapsed_.elapsed() > 20000) {
@@ -93,6 +101,20 @@ public:
             }
             if (auto *box = qobject_cast<QMessageBox *>(modal)) {
                 messageOwner = box->parentWidget();
+                const bool retry = !retrySuggestion.isEmpty() && !retryOutput.isEmpty();
+                if (!(retry ? approvedRetry : askedToReplace) && replacementAnswer != QMessageBox::NoButton
+                    && box->standardButtons() == (QMessageBox::Yes | QMessageBox::No)) {
+                    if (box->parentWidget() != &window
+                        || box->defaultButton() != box->button(QMessageBox::No)
+                        || !box->text().contains(QFileInfo(retry ? retryOutput : output).fileName()))
+                        messages.append(box->text());
+                    askedToReplace = true;
+                    approvedRetry = retry;
+                    if (!retry && replacementAnswer == QMessageBox::No)
+                        saveQueued_ = false;
+                    box->button(retry ? QMessageBox::Yes : replacementAnswer)->click();
+                    return;
+                }
                 messages.append(box->text());
                 box->accept();
             } else if (auto *dialog = qobject_cast<PrintDialog *>(modal)) {
@@ -138,10 +160,18 @@ public:
                     return;
                 }
                 saveQueued_ = true;
-                picker->setOption(QFileDialog::DontConfirmOverwrite, true);
-                name->setText(QDir::toNativeSeparators(output));
-                QMetaObject::invokeMethod(picker, "accept", Qt::DirectConnection);
-                saved = picker->result() == QDialog::Accepted;
+                if (askedToReplace) {
+                    retrySuggestion = picker->selectedFiles().value(0);
+                    if (retryOutput.isEmpty()) {
+                        picker->reject();
+                        return;
+                    }
+                }
+                QTimer::singleShot(0, picker, [this, picker, name, path = askedToReplace ? retryOutput : output] {
+                    name->setText(QDir::toNativeSeparators(path));
+                    QMetaObject::invokeMethod(picker, "accept", Qt::DirectConnection);
+                    saved = picker->result() == QDialog::Accepted;
+                });
             }
         });
         timer_.start(10);
@@ -149,6 +179,11 @@ public:
 
     QStringList messages;
     QPointer<QWidget> messageOwner;
+    QMessageBox::StandardButton replacementAnswer = QMessageBox::NoButton;
+    bool askedToReplace = false;
+    QString retryOutput;
+    QString retrySuggestion;
+    bool approvedRetry = false;
     bool saved = false;
 
 private:
@@ -520,6 +555,20 @@ private slots:
     void selectedPagesReachOutput_data();
     void selectedPagesReachOutput();
     void printPreferencesPersistOnlyAfterPrint();
+    void windowsPrintToFileUsesDriver();
+    void windowsPrintToFileCanCancel();
+    void driverOutputWaitsForCompletion();
+    void driverOutputKeepsUnapprovedChanges_data();
+    void driverOutputKeepsUnapprovedChanges();
+    void driverOutputProtectsLinkedTab();
+    void driverOutputStopsWaiting();
+    void driverOutputTimesOut_data();
+    void driverOutputTimesOut();
+#ifdef Q_OS_WIN
+    void driverOutputExcludesWriters();
+    void driverOutputCleansUpAfterRelease();
+    void driverOutputRecoversOnlyAbandonedJobs();
+#endif
 #ifdef Q_OS_LINUX
     void printerSwitchSavesOnlyWithPrint();
 #endif
@@ -530,6 +579,11 @@ private slots:
     void independentBandBoundaryCoverage();
     void printDestinationConflict_data();
     void printDestinationConflict();
+    void pdfOutputKeepsUnapprovedChanges_data();
+    void pdfOutputKeepsUnapprovedChanges();
+    void declinedReplacementKeepsPrintChoices();
+    void pdfReplacementWaitsForSourceTab_data();
+    void pdfReplacementWaitsForSourceTab();
     void stoppedFileOutputKeepsDestination_data();
     void stoppedFileOutputKeepsDestination();
     void printEndFailureIsReported();
@@ -606,6 +660,437 @@ void TstPrintOutput::cleanup()
     QVERIFY(Document::waitForCloses(10000));
     QVERIFY(appfiles::flush(10000));
 }
+
+void TstPrintOutput::windowsPrintToFileUsesDriver()
+{
+    QWidget owner;
+    const QString pdf = files_.filePath("driver.pdf");
+    QStringList suggestions;
+    QTimer driver;
+    connect(&driver, &QTimer::timeout, &owner, [&] {
+        auto *picker = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+        if (!picker)
+            return;
+        auto *name = picker->findChild<QLineEdit *>("fileNameEdit");
+        if (!name || picker->parentWidget() != &owner || suggestions.size() >= 2) {
+            picker->reject();
+            return;
+        }
+        suggestions.append(QFileInfo(picker->selectedFiles().value(0)).fileName());
+        name->setText(QDir::toNativeSeparators(suggestions.size() == 1 ? pdf : pdf + ".prn"));
+        QMetaObject::invokeMethod(picker, "accept", Qt::DirectConnection);
+    });
+    driver.start(10);
+    const auto selected = printing::systemPrintOutput(&owner, QPrinter::NativeFormat,
+                                                       "FILE:", "report");
+    QVERIFY(selected);
+    QCOMPARE(selected->path, pdf + ".prn");
+    QCOMPARE(suggestions, (QStringList{"report.prn", "driver.pdf.prn"}));
+    QVERIFY(!selected->pdf);
+    QCOMPARE(QFileInfo(selected->stageName()).suffix(), QStringLiteral("prn"));
+    const auto queue = printing::systemPrintOutput(&owner, QPrinter::NativeFormat, {}, "report");
+    QVERIFY(queue);
+    QVERIFY(!queue->pdf);
+    QVERIFY(queue->path.isEmpty());
+    const auto file = printing::systemPrintOutput(&owner, QPrinter::PdfFormat, pdf, "report");
+    QVERIFY(file);
+    QVERIFY(file->pdf);
+    QCOMPARE(file->path, pdf);
+    QCOMPARE(QFileInfo(file->stageName()).suffix(), QStringLiteral("pdf"));
+}
+
+void TstPrintOutput::windowsPrintToFileCanCancel()
+{
+    QWidget owner;
+    bool cancelled = false;
+    QTimer driver;
+    connect(&driver, &QTimer::timeout, &owner, [&] {
+        if (auto *picker = qobject_cast<QFileDialog *>(QApplication::activeModalWidget())) {
+            picker->reject();
+            cancelled = true;
+        }
+    });
+    driver.start(10);
+    const auto selected = printing::systemPrintOutput(&owner, QPrinter::NativeFormat,
+                                                       "FILE:", "report");
+    QVERIFY(cancelled);
+    QVERIFY(!selected);
+}
+
+void TstPrintOutput::driverOutputWaitsForCompletion()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QString destination = files.filePath("report.prn");
+    QString path;
+    {
+        printing::DriverOutput output(files.path());
+        path = output.path();
+        QVERIFY(!path.isEmpty());
+        int waits = 0;
+        QString error;
+        const auto approved = DestinationConsent::read(destination);
+        QVERIFY(approved);
+        const auto result = output.publish(destination, *approved, &error, [&] {
+            ++waits;
+            QFile spool(path);
+            if (waits == 1) {
+                QVERIFY(spool.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+            } else if (waits == 2 || waits == 3) {
+                QVERIFY(spool.open(QIODevice::Append));
+                const QByteArray chunk = waits == 2 ? "first page" : " and last page";
+                QCOMPARE(spool.write(chunk), chunk.size());
+            }
+        });
+        QCOMPARE(result, printing::DriverOutput::Result::Published);
+        QCOMPARE(bytes(destination), QByteArray("first page and last page"));
+    }
+    QVERIFY(!QFileInfo::exists(QFileInfo(path).absolutePath()));
+}
+
+void TstPrintOutput::driverOutputKeepsUnapprovedChanges_data()
+{
+    QTest::addColumn<bool>("existing");
+    QTest::addColumn<QString>("change");
+    QTest::newRow("created while printing") << false << QStringLiteral("printing");
+    QTest::newRow("replaced while waiting for spool") << true << QStringLiteral("waiting");
+    QTest::newRow("created during copy") << false << QStringLiteral("copying");
+#ifndef Q_OS_WIN
+    QTest::newRow("replaced during final read") << true << QStringLiteral("replacing");
+#endif
+    QTest::newRow("edited during final read") << true << QStringLiteral("editing");
+    QTest::newRow("approved overwrite") << true << QString();
+}
+
+void TstPrintOutput::driverOutputKeepsUnapprovedChanges()
+{
+    QFETCH(bool, existing);
+    QFETCH(QString, change);
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    QFile destination(files.filePath("report.prn"));
+    const bool duringRead = change == "replacing" || change == "editing";
+    const QByteArray tail(duringRead ? 1024 * 1024 : 0, 'x');
+    if (existing) {
+        QVERIFY(destination.open(QIODevice::WriteOnly));
+        QCOMPARE(destination.write("original"), 8);
+        QCOMPARE(destination.write(tail), tail.size());
+        destination.close();
+    }
+    const auto approved = DestinationConsent::read(destination.fileName());
+    QVERIFY(approved);
+    QCOMPARE(approved->exists, existing);
+    job::State state;
+    job::Scope scope(state);
+    QVERIFY(job::reserveDestinations({approved->key}));
+    printing::DriverOutput output(files.path());
+    QVERIFY(!output.path().isEmpty());
+    QFile spool(output.path());
+    QVERIFY(spool.open(QIODevice::WriteOnly));
+    QCOMPARE(spool.write("printed"), 7);
+    spool.close();
+
+    bool changed = false;
+    const auto replace = [&] {
+        if (change == "editing") {
+            QVERIFY(destination.open(QIODevice::ReadWrite));
+            QCOMPARE(destination.write("new data"), 8);
+            QVERIFY(destination.flush());
+            QVERIFY(destination.setFileTime(QDateTime::fromSecsSinceEpoch(1700000000),
+                                            QFileDevice::FileModificationTime));
+        } else {
+            if (existing)
+                QVERIFY(destination.remove());
+            QVERIFY(destination.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+            QCOMPARE(destination.write("new data"), 8);
+            QCOMPARE(destination.write(tail), tail.size());
+        }
+        destination.close();
+        changed = true;
+    };
+    if (change == "printing")
+        replace();
+    quint64 beforeFinalRead = 0;
+    if (change == "copying" || duringRead) {
+        job::testing::failWhen([&](job::Step step, const QString &path) {
+            const auto ticks = state.snapshot().ticks;
+            if (!changed && step == job::Step::Writing && path == files.path() && ticks > 0) {
+                if (change == "copying")
+                    replace();
+                else
+                    beforeFinalRead = ticks;
+            }
+            if (!changed && step == job::Step::Reading && path == destination.fileName()
+                && beforeFinalRead && ticks > beforeFinalRead)
+                replace();
+            return false;
+        });
+    }
+    const auto unhook = qScopeGuard([] { job::testing::failWhen({}); });
+    QString error;
+    const auto result = output.publish(destination.fileName(), *approved, &error, [&] {
+        if (!changed && change == "waiting")
+            replace();
+    });
+    if (change.isEmpty()) {
+        QCOMPARE(result, printing::DriverOutput::Result::Published);
+        QCOMPARE(bytes(destination.fileName()), QByteArray("printed"));
+    } else {
+        QVERIFY(changed);
+        QCOMPARE(bytes(destination.fileName()), QByteArray("new data") + tail);
+        QCOMPARE(result, printing::DriverOutput::Result::Changed);
+    }
+}
+
+void TstPrintOutput::driverOutputProtectsLinkedTab()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QString destination = files.filePath("report.prn");
+    const QString pdf = files.filePath("open.pdf");
+    QVERIFY(QFile::copy(sourcePath_, pdf));
+    job::OpenPath tab(fileKey(QFileInfo(pdf)));
+    QVERIFY(tab.admitted());
+    job::State state;
+    job::Scope scope(state);
+    const auto approved = DestinationConsent::read(destination);
+    QVERIFY(approved && !approved->exists);
+    QVERIFY(job::reserveDestinations({approved->key}));
+    printing::DriverOutput output(files.path());
+    QVERIFY(!output.path().isEmpty());
+    QFile spool(output.path());
+    QVERIFY(spool.open(QIODevice::WriteOnly));
+    QCOMPARE(spool.write("printed"), 7);
+    spool.close();
+#ifdef Q_OS_WIN
+    const auto link = QDir::toNativeSeparators(destination).toStdWString();
+    const auto target = QDir::toNativeSeparators(pdf).toStdWString();
+    if (!CreateSymbolicLinkW(link.c_str(), target.c_str(),
+                             SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        if (GetLastError() == ERROR_PRIVILEGE_NOT_HELD)
+            QSKIP("File symlink fixture needs Developer Mode or symbolic-link privilege.");
+        QFAIL(qPrintable(QString::number(GetLastError())));
+    }
+#else
+    QVERIFY(QFile::link(pdf, destination));
+#endif
+    QString error;
+    const auto result = output.publish(destination, *approved, &error, [] {});
+    QCOMPARE(bytes(pdf), bytes(sourcePath_));
+    QVERIFY(QFileInfo(destination).isSymbolicLink());
+    QCOMPARE(result, printing::DriverOutput::Result::Changed);
+}
+
+void TstPrintOutput::driverOutputStopsWaiting()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    QFile destination(files.filePath("report.prn"));
+    QVERIFY(destination.open(QIODevice::WriteOnly));
+    QCOMPARE(destination.write("original"), 8);
+    destination.close();
+    job::State state;
+    job::Scope scope(state);
+    printing::DriverOutput output(files.path());
+    QVERIFY(!output.path().isEmpty());
+    int waits = 0;
+    QString error;
+    const auto approved = DestinationConsent::read(destination.fileName());
+    QVERIFY(approved);
+    const auto result = output.publish(destination.fileName(), *approved, &error, [&] {
+        ++waits;
+        state.stop();
+    });
+    QCOMPARE(result, printing::DriverOutput::Result::Incomplete);
+    QCOMPARE(waits, 1);
+    QCOMPARE(bytes(destination.fileName()), QByteArray("original"));
+}
+
+void TstPrintOutput::driverOutputTimesOut_data()
+{
+    QTest::addColumn<bool>("empty");
+    QTest::newRow("missing") << false;
+    QTest::newRow("empty") << true;
+}
+
+void TstPrintOutput::driverOutputTimesOut()
+{
+    QFETCH(bool, empty);
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    QFile destination(files.filePath("report.prn"));
+    QVERIFY(destination.open(QIODevice::WriteOnly));
+    QCOMPARE(destination.write("original"), 8);
+    destination.close();
+    printing::DriverOutput output(files.path());
+    QVERIFY(!output.path().isEmpty());
+    if (empty) {
+        QFile spool(output.path());
+        QVERIFY(spool.open(QIODevice::WriteOnly));
+    }
+    int waits = 0;
+    QString error;
+    const auto approved = DestinationConsent::read(destination.fileName());
+    QVERIFY(approved);
+    const auto result = output.publish(destination.fileName(), *approved, &error, [&] { ++waits; });
+    QCOMPARE(result, printing::DriverOutput::Result::Incomplete);
+    QVERIFY(waits > 1);
+    QCOMPARE(bytes(destination.fileName()), QByteArray("original"));
+}
+
+#ifdef Q_OS_WIN
+void TstPrintOutput::driverOutputExcludesWriters()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    printing::DriverOutput output(files.path());
+    const QString path = output.path();
+    QVERIFY(!path.isEmpty());
+    const auto openWriter = [&] {
+        return CreateFileW(reinterpret_cast<LPCWSTR>(path.utf16()), FILE_APPEND_DATA,
+                           FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    };
+    HANDLE writer = openWriter();
+    QVERIFY(writer != INVALID_HANDLE_VALUE);
+    const auto close = qScopeGuard([&] {
+        if (writer != INVALID_HANDLE_VALUE)
+            CloseHandle(writer);
+    });
+    DWORD written = 0;
+    QVERIFY(WriteFile(writer, "first", 5, &written, nullptr));
+    QCOMPARE(written, 5u);
+    const QString destination = files.filePath("report.prn");
+    bool excluded = false;
+    job::testing::failWhen([&](job::Step step, const QString &file) {
+        if (step == job::Step::Commit && file == destination) {
+            const HANDLE other = openWriter();
+            excluded = other == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION;
+            if (other != INVALID_HANDLE_VALUE)
+                CloseHandle(other);
+        }
+        return false;
+    });
+    const auto unhook = qScopeGuard([] { job::testing::failWhen({}); });
+    int waits = 0;
+    QString error;
+    const auto approved = DestinationConsent::read(destination);
+    QVERIFY(approved);
+    const auto result = output.publish(destination, *approved, &error, [&] {
+        if (++waits == 12) {
+            QVERIFY(WriteFile(writer, "last", 4, &written, nullptr));
+            QCOMPARE(written, 4u);
+            QVERIFY(CloseHandle(writer));
+            writer = INVALID_HANDLE_VALUE;
+        }
+    });
+    QCOMPARE(result, printing::DriverOutput::Result::Published);
+    QCOMPARE(bytes(destination), QByteArray("firstlast"));
+    QVERIFY(excluded);
+}
+
+void TstPrintOutput::driverOutputCleansUpAfterRelease()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    QFile spool;
+    {
+        job::State state;
+        job::Scope scope(state);
+        printing::DriverOutput output(files.path());
+        QVERIFY(!output.path().isEmpty());
+        spool.setFileName(output.path());
+        QVERIFY(spool.open(QIODevice::WriteOnly));
+        QCOMPARE(spool.write("private"), 7);
+        QVERIFY(spool.flush());
+        QString error;
+        const QString destination = files.filePath("report.prn");
+        const auto approved = DestinationConsent::read(destination);
+        QVERIFY(approved);
+        QCOMPARE(output.publish(destination, *approved, &error, [&] { state.stop(); }),
+                 printing::DriverOutput::Result::Incomplete);
+        QVERIFY(state.stopped());
+        QVERIFY(!QFileInfo::exists(destination));
+    }
+    QVERIFY(QFileInfo::exists(spool.fileName()));
+    spool.close();
+    QVERIFY(background::settleUnawaited(10000));
+    QVERIFY(!QFileInfo::exists(QFileInfo(spool.fileName()).absolutePath()));
+}
+
+void TstPrintOutput::driverOutputRecoversOnlyAbandonedJobs()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QDir unmarked(files.filePath("MervinPDF-print-0123456789abcdef0123456789abcdef"));
+    QVERIFY(QDir().mkdir(unmarked.path()));
+    QFile keep(unmarked.filePath("printed.prn"));
+    QVERIFY(keep.open(QIODevice::WriteOnly));
+    QCOMPARE(keep.write("keep"), 4);
+    keep.close();
+    const QString other = files.filePath("unrelated.prn");
+    QString path;
+    {
+        printing::DriverOutput output(files.path());
+        path = output.path();
+        QVERIFY(!path.isEmpty());
+        QFile spool(path);
+        QVERIFY(spool.open(QIODevice::WriteOnly));
+        QCOMPARE(spool.write("private"), 7);
+        spool.close();
+        printing::DriverOutput::recover(files.path());
+        QCOMPARE(bytes(path), QByteArray("private"));
+        QVERIFY(CreateHardLinkW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(other).utf16()),
+                                reinterpret_cast<LPCWSTR>(path.utf16()), nullptr));
+    }
+    printing::DriverOutput::recover(files.path());
+    QCOMPARE(bytes(path), QByteArray("private"));
+    QCOMPARE(bytes(other), QByteArray("private"));
+    const QDir root(files.path());
+    const auto markers = root.entryList({QStringLiteral("*.job")}, QDir::Files);
+    QCOMPARE(markers.size(), 1);
+    const auto user = ipc::currentUser();
+    QVERIFY(!user.isEmpty());
+    const QString folder = QFileInfo(path).absolutePath();
+    const QString marker = root.filePath(markers.first());
+    for (const QString &item : {folder, marker}) {
+        const auto native = QDir::toNativeSeparators(item).toStdWString();
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        PSID owner = nullptr;
+        PACL acl = nullptr;
+        QCOMPARE(GetNamedSecurityInfoW(native.c_str(), SE_FILE_OBJECT,
+                                       OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                                       &owner, nullptr, &acl, nullptr, &descriptor), DWORD(ERROR_SUCCESS));
+        const auto freeDescriptor = qScopeGuard([&] { LocalFree(descriptor); });
+        QVERIFY(owner && EqualSid(owner, const_cast<char *>(user.constData())));
+        SECURITY_DESCRIPTOR_CONTROL control = 0;
+        DWORD revision = 0;
+        QVERIFY(GetSecurityDescriptorControl(descriptor, &control, &revision));
+        QVERIFY(control & SE_DACL_PROTECTED);
+        QVERIFY(acl);
+        bool userAccess = false;
+        bool systemAccess = false;
+        for (DWORD i = 0; i < acl->AceCount; ++i) {
+            void *raw = nullptr;
+            QVERIFY(GetAce(acl, i, &raw));
+            auto *ace = static_cast<ACCESS_ALLOWED_ACE *>(raw);
+            QCOMPARE(ace->Header.AceType, BYTE(ACCESS_ALLOWED_ACE_TYPE));
+            PSID sid = &ace->SidStart;
+            if (EqualSid(sid, const_cast<char *>(user.constData())))
+                userAccess = true;
+            else if (IsWellKnownSid(sid, WinLocalSystemSid))
+                systemAccess = true;
+            else
+                QFAIL("Unexpected access to private print job");
+        }
+        QVERIFY(userAccess && systemAccess);
+    }
+    QVERIFY(QFile::remove(other));
+    printing::DriverOutput::recover(files.path());
+    QVERIFY(!QFileInfo::exists(QFileInfo(path).absolutePath()));
+    QVERIFY(!QFileInfo::exists(marker));
+    QCOMPARE(bytes(keep.fileName()), QByteArray("keep"));
+}
+#endif
 
 // Accepted choices survive restart per document, while Cancel preserves the last Print.
 void TstPrintOutput::printPreferencesPersistOnlyAfterPrint()
@@ -855,6 +1340,7 @@ void TstPrintOutput::printerSwitchSavesOnlyWithPrint()
             auto *tab = window->findChild<TabPage *>();
             QVERIFY(tab);
             QTRY_VERIFY_WITH_TIMEOUT(!tab->isBusy(), 10000);
+            QVERIFY(QFileInfo::exists(output));
             QVERIFY2(dialogs.messages.isEmpty(), qPrintable(dialogs.messages.join('\n')));
         }
         QCOMPARE(manager.printPreferences(sourcePath_)->printerName, QStringLiteral("Office"));
@@ -877,9 +1363,10 @@ void TstPrintOutput::printerSwitchSavesOnlyWithPrint()
                 searchNow(*search, {"Home"});
                 QCOMPARE(printers->currentData().toString(), QStringLiteral("Home"));
             });
+            dialogs.replacementAnswer = QMessageBox::Yes;
             QVERIFY(QMetaObject::invokeMethod(window, "printDocument"));
             auto *tab = window->findChild<TabPage *>();
-            QTRY_VERIFY_WITH_TIMEOUT(!tab->isBusy(), 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(dialogs.askedToReplace && !tab->isBusy(), 10000);
             QVERIFY2(dialogs.messages.isEmpty(), qPrintable(dialogs.messages.join('\n')));
             QVERIFY(dialogs.saved);
         }
@@ -1725,12 +2212,15 @@ void TstPrintOutput::laterBandFailureStartsNoSheet()
     });
     RenderEngine engine;
     MainWindow window(&engine, nullptr);
+    window.show();
     QVERIFY(testing::openAndWait(window, sourcePath_));
     PrintInteraction dialogs(window, output, {}, [](PrintDialog &dialog) {
         dialog.findChild<QComboBox *>("printQuality")->setCurrentIndex(2); // 600 dpi
     });
+    dialogs.replacementAnswer = QMessageBox::Yes;
     QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
     QTRY_COMPARE(dialogs.messages, QStringList{"Could not render page 1."});
+    QVERIFY(dialogs.askedToReplace);
     QCOMPARE(rendered.load(), 2);
     QCOMPARE(begun.load(), 0);
     QCOMPARE(submitted.load(), 0);
@@ -1929,6 +2419,7 @@ void TstPrintOutput::printDestinationConflict_data()
     QTest::newRow("another open file") << 1;
 #ifdef Q_OS_UNIX
     QTest::newRow("source alias") << 2;
+    QTest::newRow("unopened symlink") << 3;
 #endif
 }
 
@@ -1944,18 +2435,212 @@ void TstPrintOutput::printDestinationConflict()
         output = files.filePath("other.pdf");
         QVERIFY(QFile::copy(sourcePath_, output));
         QVERIFY(mervin::testing::openAndWait(window, output));
-    } else if (kind == 2) {
+    } else if (kind == 2 || kind == 3) {
         output = files.filePath("alias.pdf");
-        QVERIFY(QFile::link(sourcePath_, output));
+        QVERIFY(QFile::link(kind == 2 ? sourcePath_ : largePath_, output));
     }
     QVERIFY(mervin::testing::openAndWait(window, sourcePath_));
     const QByteArray before = bytes(output);
     QVERIFY(!before.isEmpty());
     PrintInteraction dialogs(window, output);
     QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
-    QTRY_COMPARE_WITH_TIMEOUT(dialogs.messages, QStringList{"The destination is open in a tab."}, 10000);
+    const QString expected = kind == 3
+        ? QStringLiteral("Could not check the destination. Try again or choose another name.")
+        : QStringLiteral("The destination is open in a tab.");
+    QTRY_COMPARE_WITH_TIMEOUT(dialogs.messages, QStringList{expected}, 10000);
     QCOMPARE(bytes(output), before);
-    QCOMPARE(bytes(sourcePath_), before);
+    QCOMPARE(bytes(kind == 3 ? largePath_ : sourcePath_), before);
+    if (kind == 2 || kind == 3)
+        QVERIFY(QFileInfo(output).isSymbolicLink());
+}
+
+void TstPrintOutput::pdfOutputKeepsUnapprovedChanges_data()
+{
+    QTest::addColumn<bool>("existing");
+    QTest::addColumn<bool>("redirect");
+    QTest::newRow("created while printing") << false << false;
+    QTest::newRow("same size edit after approval") << true << false;
+#ifdef Q_OS_UNIX
+    QTest::newRow("redirected to open tab with identical bytes") << true << true;
+#endif
+}
+
+void TstPrintOutput::pdfOutputKeepsUnapprovedChanges()
+{
+    QFETCH(bool, existing);
+    QFETCH(bool, redirect);
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QString source = files.filePath("open.pdf");
+    const QString output = files.filePath("report.pdf");
+    QVERIFY(QFile::copy(sourcePath_, source));
+    if (existing)
+        QVERIFY(QFile::copy(source, output));
+    const QByteArray original = bytes(source);
+    const QByteArray updated(original.size(), 'x');
+    RenderEngine engine;
+    MainWindow window(&engine, nullptr);
+    window.show();
+    QVERIFY(testing::openAndWait(window, source));
+    auto *tab = window.findChild<TabPage *>();
+    QVERIFY(tab);
+    const auto changed = std::make_shared<std::atomic_bool>(false);
+    printing::testing::setHook([=](const printing::testing::Event &event,
+                                   const printing::testing::PrinterCall &call) {
+        if (event.phase == printing::testing::Phase::PublishFile && event.path == output) {
+            QFile file(output);
+            if (redirect)
+                *changed = file.remove() && QFile::link(source, output);
+            else
+                *changed = file.open(QIODevice::WriteOnly
+                                     | (existing ? QIODevice::ExistingOnly : QIODevice::NewOnly))
+                    && file.write(updated) == updated.size() && file.flush();
+        }
+        return !call || call();
+    });
+    const auto clearHook = qScopeGuard([] { printing::testing::setHook({}); });
+    PrintInteraction dialogs(window, output);
+    if (existing)
+        dialogs.replacementAnswer = QMessageBox::Yes;
+    QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
+    QTRY_VERIFY_WITH_TIMEOUT(changed->load() && tab->isUsable(), 10000);
+    QCOMPARE(bytes(source), original);
+    QCOMPARE(bytes(output), redirect ? original : updated);
+    QCOMPARE(QFileInfo(output).isSymbolicLink(), redirect);
+    QCOMPARE(dialogs.askedToReplace, existing);
+    QTRY_COMPARE_WITH_TIMEOUT(dialogs.messages,
+                             QStringList{"The destination changed. Try again to review it."}, 10000);
+}
+
+void TstPrintOutput::declinedReplacementKeepsPrintChoices()
+{
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QString source = files.filePath("source.pdf");
+    const QString first = files.filePath("declined.pdf");
+    const QString second = files.filePath("approved.pdf");
+    QVERIFY(QFile::copy(sourcePath_, source));
+    QVERIFY(QFile::copy(largePath_, first));
+    QVERIFY(QFile::copy(largePath_, second));
+    WindowManager manager;
+    MainWindow *window = manager.createWindow();
+    QVERIFY(testing::openAndWait(*window, source));
+    auto *tab = window->findChild<TabPage *>();
+    QVERIFY(tab);
+    PrintInteraction dialogs(*window, first, {}, [](PrintDialog &dialog) {
+        auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+        paper->setCurrentIndex(paper->findData(QVariant::fromValue(QPageSize(QPageSize::A5))));
+        dialog.findChild<QRadioButton *>("printPortrait")->setChecked(true);
+        dialog.findChild<QRadioButton *>("printCustomPages")->setChecked(true);
+        dialog.findChild<QLineEdit *>("printPages")->setText("1,1");
+    });
+    dialogs.replacementAnswer = QMessageBox::No;
+    dialogs.retryOutput = second;
+    QVERIFY(QMetaObject::invokeMethod(window, "printDocument"));
+    QTRY_VERIFY_WITH_TIMEOUT(dialogs.approvedRetry && tab->isUsable(), 10000);
+    QVERIFY2(dialogs.messages.isEmpty(), qPrintable(dialogs.messages.join('\n')));
+    QCOMPARE(dialogs.retrySuggestion, first);
+    QCOMPARE(bytes(first), bytes(largePath_));
+    auto printed = manager.engine()->openDocument(second);
+    QVERIFY(printed);
+    QCOMPARE(printed->pageCount(), 2);
+    QCOMPARE(printed->pageSize(0).toSize(), QPageSize(QPageSize::A5).sizePoints());
+    const auto choices = manager.printPreferences(source);
+    QVERIFY(choices);
+    QCOMPARE(choices->pageSelection, printing::PageSelection::Custom);
+}
+
+void TstPrintOutput::pdfReplacementWaitsForSourceTab_data()
+{
+    QTest::addColumn<bool>("move");
+    QTest::addColumn<bool>("unload");
+    QTest::newRow("switch tabs and decline") << false << false;
+    QTest::newRow("move tab and approve after restoring window") << true << false;
+    QTest::newRow("unload pending source") << false << true;
+}
+
+void TstPrintOutput::pdfReplacementWaitsForSourceTab()
+{
+    QFETCH(bool, move);
+    QFETCH(bool, unload);
+    QTemporaryDir files;
+    QVERIFY(files.isValid());
+    const QString source = files.filePath("source.pdf");
+    const QString output = files.filePath("report.pdf");
+    QVERIFY(QFile::copy(sourcePath_, source));
+    QVERIFY(QFile::copy(largePath_, output));
+    const QByteArray before = bytes(output);
+    WindowManager manager;
+    const QPointer<MainWindow> first(manager.createWindow());
+    MainWindow *owner = move ? manager.createWindow() : first.data();
+    QVERIFY(testing::openAndWait(*first, source));
+    const QPointer<TabPage> tab(first->findChild<TabPage *>());
+    QVERIFY(tab);
+    if (!move)
+        QVERIFY(testing::openAndWait(*first, largePath_, false, -1, false));
+    const auto rendered = std::make_shared<std::atomic_bool>(false);
+    printing::testing::setHook([rendered](const printing::testing::Event &event,
+                                          const printing::testing::PrinterCall &call) {
+        if (event.phase == printing::testing::Phase::RenderBand)
+            *rendered = true;
+        return !call || call();
+    });
+    const auto clearHook = qScopeGuard([] { printing::testing::setHook({}); });
+    job::testing::holdWhen([output](job::Step step, const QString &path) {
+        return step == job::Step::Reading && path == output;
+    });
+    const auto release = qScopeGuard([] { job::testing::release(); });
+    PrintInteraction dialogs(*owner, output);
+    dialogs.replacementAnswer = move ? QMessageBox::Yes : QMessageBox::No;
+    QVERIFY(QMetaObject::invokeMethod(first, "printDocument"));
+    QVERIFY(!dialogs.askedToReplace);
+    QTRY_COMPARE_WITH_TIMEOUT(job::testing::held(), 1, 10000);
+    QVERIFY(tab->isBusy());
+    if (move) {
+        manager.mergeTab(first, 0, owner, 0);
+        owner->showMinimized();
+        QVERIFY(owner->isMinimized());
+    } else {
+        QVERIFY(owner->focusTabIfOpen(QFileInfo(largePath_).canonicalFilePath()));
+    }
+    job::testing::release();
+    QTRY_VERIFY_WITH_TIMEOUT(tab && tab->isUsable(), 10000);
+    QCoreApplication::processEvents();
+    owner->runTabChanges();
+    QVERIFY(!dialogs.askedToReplace);
+    QVERIFY(!rendered->load());
+    QVERIFY2(dialogs.messages.isEmpty(), qPrintable(dialogs.messages.join('\n')));
+    QCOMPARE(bytes(output), before);
+    QVERIFY(!manager.printPreferences(source));
+    if (unload) {
+        QVERIFY(tab->suspend());
+        QVERIFY(tab->isSuspended());
+        QTRY_COMPARE_WITH_TIMEOUT(dialogs.messages, QStringList{"Could not start the print job."}, 10000);
+        QVERIFY(!dialogs.askedToReplace);
+        QVERIFY(!rendered->load());
+        QCOMPARE(bytes(output), before);
+        QVERIFY(!manager.printPreferences(source));
+        return;
+    }
+    if (move)
+        owner->showNormal();
+    else
+        QVERIFY(owner->focusTabIfOpen(tab->canonicalPath()));
+    QTRY_VERIFY_WITH_TIMEOUT(dialogs.askedToReplace && tab && tab->isUsable(), 10000);
+    QVERIFY2(dialogs.messages.isEmpty(), qPrintable(dialogs.messages.join('\n')));
+    QCOMPARE(dialogs.messageOwner.data(), static_cast<QWidget *>(owner));
+    QCOMPARE(owner->currentTabPath(), tab->canonicalPath());
+    if (move) {
+        auto printed = manager.engine()->openDocument(output);
+        QVERIFY(printed);
+        QCOMPARE(printed->pageCount(), 1);
+        QVERIFY(!redPageBounds(printed->renderPage(0, 1, 0)).isEmpty());
+    } else {
+        QTRY_COMPARE_WITH_TIMEOUT(dialogs.retrySuggestion, output, 10000);
+        QVERIFY(!rendered->load());
+        QCOMPARE(bytes(output), before);
+        QVERIFY(!manager.printPreferences(source));
+    }
 }
 
 // Selects Stop during writing and before final print-to-file commit.
@@ -1979,6 +2664,7 @@ void TstPrintOutput::stoppedFileOutputKeepsDestination()
     destination.close();
     RenderEngine engine;
     MainWindow window(&engine, nullptr);
+    window.show();
     QVERIFY(mervin::testing::openAndWait(window, sourcePath_));
     auto *tab = window.findChild<TabPage *>();
     QVERIFY(tab);
@@ -1996,9 +2682,12 @@ void TstPrintOutput::stoppedFileOutputKeepsDestination()
             return step == job::Step::Commit && path == output;
         return publishing && step == job::Step::Writing && path == files.path();
     });
+    const auto release = qScopeGuard([] { job::testing::release(); });
     PrintInteraction dialogs(window, output);
+    dialogs.replacementAnswer = QMessageBox::Yes;
     QVERIFY(QMetaObject::invokeMethod(&window, "printDocument"));
     QTRY_COMPARE_WITH_TIMEOUT(job::testing::held(), 1, 10000);
+    QVERIFY(dialogs.askedToReplace);
     tab->stopWaiting();
     QVERIFY(tab->isUsable());
     QCOMPARE(bytes(output), before);

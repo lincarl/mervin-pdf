@@ -74,6 +74,77 @@ to 10.49, preserving Qt's configuration and symbol prefixes. It also applies
 Qt's official [CVE-2026-105924 patch](https://download.qt.io/official_releases/qt/6.12/CVE-2026-105924-qtbase-6.12.diff)
 for converting an empty CBOR URL to JSON. Mervin does not currently parse CBOR.
 
+Mervin's [Windows printing patch](../scripts/qt-patches/0004-qtbase-report-windows-print-failures.patch)
+makes `QPainter::end()` return `false` when the final `EndPage` or `EndDoc` call
+fails. This lets Mervin warn the user when Windows cannot finish a print job.
+Qt starts with the current settings returned by the Windows printer driver
+through `DocumentProperties`. An unambiguous, supported default skips
+the queue lookup and the extra validation of combined settings.
+Qt reads the accepted paper and margins from the selected
+printer context without reapplying them or querying the default a second time.
+This keeps custom dimensions, including sizes reported by PostScript drivers.
+Qt keeps the dimensions Windows lists for each paper form in tenths of a
+millimeter. It uses them alongside the driver's paper ID and form name to
+match the default and accepted paper before rounding can obscure the
+difference between two sizes.
+Qt checks unlisted defaults against the printer's custom paper limits.
+When reading the default or the system print dialog's settings, Qt uses
+a listed form if it alone matches dimensions outside those limits.
+When the driver supplies a default paper ID without marking any paper
+settings as valid, Qt checks the listed form against the physical sheet
+in device pixels. It tries rounded counts first. It accepts
+truncated counts only if no listed form matches by rounding and no
+conflicting dimensions fit the sheet by either method.
+If the ID matches but several forms fit, Qt checks whether the queue
+explicitly selects one of them. Qt uses that form only if the driver
+accepts it without changing the user's other standard Windows settings,
+such as the tray or two-sided printing. Otherwise Qt keeps the user's
+form and preferences. This check excludes settings private to the driver.
+If the user's default is unusable, Qt tries the queue's paper
+from `GetPrinter` with the user's preferences. The driver may adjust
+those preferences to accept the paper. If that fails, Qt uses
+the full queue settings only if they yield a usable, verified sheet.
+Otherwise the print dialog resolves the paper.
+When opening or switching printers, Qt verifies the queue's paper
+by checking the accepted form and the physical sheet in the orientation
+the driver returns. It allows for rounding in both device pixels and
+registered paper sizes. For PostScript custom paper, Qt checks whether the
+driver could have rounded or truncated the same dimensions independently
+to whole points and device pixels. It uses the same check when Windows
+and PostScript disagree on orientation.
+If PostScript reports a custom width or height one point below the printer's
+rounded minimum, Qt checks both dimensions against the original metric limits.
+When several sizes fit, Qt can use explicit dimensions or a listed form
+that Windows selects by ID or unique name. Both dimensions must agree
+with the points, pixels and limits. Qt keeps the form ID only if neither
+explicit dimension conflicts with the form.
+An unresolved size cannot serve as a default. If the readings agree and fit
+the limits, a job already accepted by Windows keeps its PostScript layout
+and driver settings.
+For an unresolved size on the same printer, the Windows print dialog can
+return the previous `QPageSize` in its `_mervin_reprintPaper` property for
+future jobs. Qt checks the registered form or custom dimensions against
+both readings, the metric limits and the paper settings Windows marked
+as valid. This uses the measurements already taken for the current job.
+Use the headers and libraries from the same patched Qt build.
+The patch adds `QPageSize::MervinCustom`, an opt-in matching policy that
+keeps custom millimeter dimensions even when they match a standard size.
+The Windows print engine uses it for recovered custom sizes. Mervin also uses it
+when restoring saved custom paper if the policy is available.
+For layout, Qt uses the driver's dimensions when they differ from the
+standard by more than three points.
+Paper limits round to points the same way as the sheet. Qt's exact millimeter lookup
+keeps custom sizes that would otherwise round to a standard size in points.
+When changing paper, Qt reads the printable margins from the updated job
+so they include settings such as borderless printing.
+The [Linux print dialog patch](../scripts/qt-patches/0005-qtbase-defer-pdf-confirmation.patch)
+lets Mervin check a PDF destination before asking to replace it. Mervin
+sets `_mervin_checksPrintDestination` on its system print dialog. Qt then
+validates the name and permissions without opening or removing a test file.
+Other dialogs retain Qt's usual checks. An unpatched Linux development
+build can ask twice before overwriting a PDF through the system dialog.
+Rebuild Qt in a new destination if your SDK predates these patches.
+
 The builder needs Python 3.12 or newer, Git, CMake, Ninja and the platform's C++
 compiler. Run Windows builds from an x64 MSVC developer shell. Linux builds
 also need development headers for OpenGL/EGL, X11/XCB, xkbcommon, Wayland,

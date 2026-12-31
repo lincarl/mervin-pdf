@@ -941,8 +941,18 @@ Button: starts printing.</extracomment>
         <translation>Printer seçin və ya PDF faylına çap edin.</translation>
     </message>
     <message>
+        <source>Choose a paper size.</source>
+        <extracomment>Shown in the print preview when the printer has no usable default and the user must choose a paper size.</extracomment>
+        <translation>Kağız ölçüsünü seçin.</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Bu printer seçilmiş kağız ölçüsünü dəstəkləmir.</translation>
+    </message>
+    <message>
+        <source>Could not apply the printer settings.</source>
+        <extracomment>Shown in the print preview when the printer rejects the combination of settings.</extracomment>
+        <translation>Printer parametrlərini tətbiq etmək mümkün olmadı.</translation>
     </message>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
@@ -3540,17 +3550,17 @@ Davam edilsin?</translation>
     </message>
     <message>
         <source>&quot;%1&quot; already exists. Replace it?</source>
-        <extracomment>%1 is the destination filename. The background check captured its contents before this question. Yes approves replacing that version; nothing has been replaced yet. A changed file will require another decision.</extracomment>
+        <extracomment>%1 is the destination filename for a Security action or Print to file (PDF or printer output). Yes approves replacing only the version checked in the background. Nothing has been replaced yet. A changed file will require another decision.</extracomment>
         <translation>«%1» artıq mövcuddur. Əvəz edilsin?</translation>
     </message>
     <message>
         <source>The destination changed. Try again to review it.</source>
-        <extracomment>The output contents or target changed after this Security action was approved. Nothing was replaced. Security reopens with the same choices. Try again means choosing Encrypt, Remove Password or Strip Owner Restrictions again to check the destination and confirm any replacement of an existing file.</extracomment>
+        <extracomment>The destination file or its contents changed during a Security action or Print to file. Nothing was replaced. Try again means repeating the action to check the destination and confirm any replacement.</extracomment>
         <translation>Təyinat dəyişib. Onu yoxlamaq üçün yenidən cəhd edin.</translation>
     </message>
     <message>
         <source>Could not check the destination. Try again or choose another name.</source>
-        <extracomment>The destination could not be read to verify replacement consent. Nothing was replaced. Security reopens with the same choices so the user can retry the action or choose another output filename in its Save As picker.</extracomment>
+        <extracomment>Nothing was replaced. Security reopens with the same choices. Print to file ends without reopening the dialog. The user must start Print again to retry or choose another output filename.</extracomment>
         <translation>Təyinatı yoxlamaq mümkün olmadı. Yenidən cəhd edin və ya başqa ad seçin.</translation>
     </message>
     <message>

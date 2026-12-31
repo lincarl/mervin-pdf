@@ -272,22 +272,23 @@ private slots:
         auto *scroll = dialog.findChild<QScrollArea *>(QStringLiteral("printSettingsScroll"));
         auto *mode = dialog.findChild<QComboBox *>(QStringLiteral("printPageLayout"));
         QVERIFY(scroll && mode);
+        const auto fitsBeforeScrolling = [&] {
+            const QRect frame = dialog.frameGeometry();
+            return available.contains(frame)
+                && (scroll->verticalScrollBar()->maximum() == 0
+                    || frame.height() >= available.height() - 2);
+        };
         dialog.show();
         QTRY_COMPARE(dialog.screen(), screen);
-        QTRY_VERIFY(available.contains(dialog.frameGeometry()));
-        QTRY_VERIFY(scroll->verticalScrollBar()->maximum() == 0
-                    || dialog.frameGeometry().height() >= available.height() - 2);
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(fitsBeforeScrolling());
         if (!restoreRepeat) {
             const int initialHeight = dialog.height();
             mode->setCurrentIndex(mode->findData(int(mervin::printing::PageLayoutMode::Repeat)));
-            QTRY_VERIFY(scroll->verticalScrollBar()->maximum() == 0
-                        || dialog.frameGeometry().height() >= available.height() - 2);
+            QCoreApplication::processEvents();
+            QTRY_VERIFY(fitsBeforeScrolling());
             QVERIFY(dialog.height() >= initialHeight);
         }
-        QTest::qWait(50);
-        QVERIFY(available.contains(dialog.frameGeometry()));
-        QVERIFY(scroll->verticalScrollBar()->maximum() == 0
-                || dialog.frameGeometry().height() >= available.height() - 2);
         // The tall screen has enough room for the default-font repeat controls.
         if (screenIndex == 2 && fontSize == 10)
             QCOMPARE(scroll->verticalScrollBar()->maximum(), 0);

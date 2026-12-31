@@ -1,0 +1,53 @@
+Defer PDF overwrite confirmation to Mervin in Qt 6.12.0's Unix print dialog.
+
+Modified by Mervin PDF on 2026-12-30.
+Source https://github.com/qt/qtbase/blob/v6.12.0/src/printsupport/dialogs/qprintdialog_unix.cpp
+Mervin checks the file contents before asking to replace them. For dialogs
+that opt in, validate the destination without opening or removing a file.
+
+diff --git a/src/printsupport/dialogs/qprintdialog_unix.cpp b/src/printsupport/dialogs/qprintdialog_unix.cpp
+--- a/src/printsupport/dialogs/qprintdialog_unix.cpp
++++ b/src/printsupport/dialogs/qprintdialog_unix.cpp
+@@ -1231,27 +1231,38 @@
+ bool QUnixPrintWidgetPrivate::checkFields()
+ {
+     if (widget.filename->isEnabled()) {
+         QString file = widget.filename->text();
++        const bool appChecksDestination = q && q->property("_mervin_checksPrintDestination").toBool();
++        if (appChecksDestination && !file.isEmpty() && QDir::isRelativePath(file))
++            file = QDir::homePath() + QDir::separator() + file;
+         QFile f(file);
+         QFileInfo fi(f);
+         bool exists = fi.exists();
+-        bool opened = false;
+         if (exists && fi.isDir()) {
+             QMessageBox::warning(q, q->windowTitle(),
+                             QPrintDialog::tr("%1 is a directory.\nPlease choose a different file name.").arg(file));
+             return false;
+-        } else if ((exists && !fi.isWritable()) || !(opened = f.open(QFile::Append))) {
++        }
++        bool writable;
++        if (appChecksDestination) {
++            const QFileInfo dir(fi.path());
++            writable = !fi.fileName().isEmpty() && dir.isDir() && dir.isWritable()
++                    && dir.isExecutable() && (!exists || (fi.isFile() && fi.isWritable()));
++        } else {
++            writable = (!exists || fi.isWritable()) && f.open(QFile::Append);
++        }
++        if (!writable) {
+             QMessageBox::warning(q, q->windowTitle(),
+                             QPrintDialog::tr("File %1 is not writable.\nPlease choose a different file name.").arg(file));
+             return false;
+-        } else if (exists) {
++        } else if (exists && !appChecksDestination) {
+             int ret = QMessageBox::question(q, q->windowTitle(),
+                                             QPrintDialog::tr("%1 already exists.\nDo you want to overwrite it?").arg(file),
+                                             QMessageBox::Yes|QMessageBox::No, QMessageBox::No);
+             if (ret == QMessageBox::No)
+                 return false;
+         }
+-        if (opened) {
++        if (f.isOpen()) {
+             f.close();
+             if (!exists)
+                 f.remove();

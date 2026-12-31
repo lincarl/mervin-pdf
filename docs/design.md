@@ -1936,7 +1936,8 @@ on the GUI thread, after a password request or when the search's thread does not
 has none. On Windows, where no search runs, the list the dialog opens
 with has every printer's. Those details replace the ones the dialog had, and when they
 give the selected printer other paper sizes, its paper list changes, keeping the chosen
-paper when the printer still offers it, else its default or first paper. A discovered
+paper when the printer still offers it. Otherwise Print looks for a usable
+default as described below. A discovered
 printer has details only in the list of a search that prepared a QPrinter for it, as the
 search Print starts usually does. Without them, the selected printer keeps the details
 and paper list the dialog has until it is chosen again, and details read earlier for any
@@ -1989,6 +1990,146 @@ Print and the system dialogue button ask once more before they treat the printer
 gone, as it may be back, which matters most on Windows, where no search delivers lists.
 Print applies the dialog's options after that switch, as Qt maps some of them to the
 new printer.
+
+Setting the same paper, orientation, copies or colour again can make the Windows
+driver repeat its setup. When opening Print, updating the preview or handing
+off to the system dialog, Mervin checks the current printer's settings before
+applying the requested values. It still checks that the
+selected paper is supported. Paper names, keys and Windows paper IDs matter even
+when the dimensions match. Differently named printer forms have separate rows.
+For forms sharing a name, key and size, Mervin uses the first reported ID
+unless a specific form is selected. On the same printer, Mervin restores the
+saved form when the name, Windows ID, key and dimensions still match. If the
+driver renumbers the form, a unique match on name, key and dimensions suffices.
+Older records may give a rotated or large sheet the key and dimensions from
+Qt's table. On the same printer, Mervin also checks that old mapping for forms
+now listed with their actual dimensions.
+When several forms match the key and size but the saved form is missing or unknown,
+Mervin prefers the active form on that printer or its default when switching
+printers. Otherwise it uses the first direct match, then the first old mapping.
+On Windows, a fresh printer uses the driver's current settings, including
+the user's printing preferences where the driver supplies them. These defaults
+include paper, copies, colour and two-sided printing. Saved choices take precedence.
+Mervin reads the initial paper and margins together. When switching an
+existing printer object to another printer, Mervin asks for that printer's
+default because Qt can carry the previous printer's paper across the switch.
+The patched Qt engine checks for a PostScript custom size before using a
+driver-defined form. The printer default and the system dialog use the same
+rules to match paper IDs, form names and dimensions. When Windows identifies
+a form by name alone, Qt looks for a unique match. It keeps the dimensions Windows
+lists for each form in tenths of a millimeter. This distinguishes labels
+that round to the same size in points and preserves envelope IDs when
+Windows and Qt round the dimensions differently.
+Explicit dimensions can override a stale paper ID. If the printer accepts
+only fixed stock or the size falls outside its custom paper limits, Qt
+uses the listed form if exactly one matches the dimensions.
+A difference of one tenth of a millimeter on either axis can be a rounding
+difference. If the printer accepts the custom size, Qt can use the
+explicit dimensions.
+When Windows supplies conflicting dimensions without marking them as valid,
+Qt checks the physical sheet size reported by the driver. It keeps the
+marked form if both sizes fit the same pixels or the driver confirms neither.
+If Windows and PostScript report different orientations for custom paper,
+Qt uses the orientation that matches the physical sheet when only one fits.
+For this check and for queue settings, Qt compares the original PostScript
+dimensions with the sheet in device pixels. The driver can round or truncate
+each measurement independently. In either unit, a reported value of `n`
+can represent any length from `n - 0.5` up to but excluding `n + 1`.
+On each axis, the two ranges must overlap after conversion to the same unit.
+The same measurements can resolve a PostScript custom size one point below
+the printer's rounded minimum. For example, a 50 mm width can appear as
+141 points and 1,181 pixels at 600 dpi, while Qt rounds the minimum to 142
+points. Qt checks whether both measurement ranges overlap the printer's
+original metric limits. It rejects a sheet that falls outside either limit
+on either axis.
+Qt keeps a uniquely measured size in tenths of a millimeter, even slightly
+above the minimum. Narrowing the ranges to the printer's limits first could
+hide an equally plausible undersized sheet.
+At 300 dpi, 50 × 150 mm and 50 × 150.1 mm labels can produce the same points
+and pixels. A width and length marked as valid by Windows can resolve the
+tie if both fit the readings and the metric limits.
+If Windows explicitly selects a listed form by ID or unique name, Qt keeps
+its ID when the registered dimensions fit those same checks and agree with
+any explicit dimensions. An unmarked ID cannot resolve the tie.
+If the size remains uncertain or falls between tenths, Qt skips that default.
+For a job already accepted by the Windows print dialog, Qt keeps the PostScript
+points, resolved orientation and driver settings when the readings agree
+and fit the limits.
+In that case, Qt can suggest the paper sent to the dialog for a future job
+on the same printer. For custom paper, the width and length a reprint would
+request in tenths of a millimeter must agree with the settings sent to the
+Windows dialog. If the custom default is unchanged, Qt sends the driver's
+original settings. Both 55 mm and 55.2 mm can appear as 156 points, but
+restoring an unlisted 156-point width requests 55 mm.
+For a listed form, Qt uses its registered dimensions. The form must still
+match the original page size and name, and its Windows ID must be unique.
+Converting the form's rounded points back to millimeters could turn a
+50 × 150 mm label into a 50.1 × 149.9 mm label.
+For this check, PostScript ID `0x7fff` alone indicates custom paper, even
+if the driver lists placeholder dimensions for that ID.
+Qt sets `_mervin_reprintPaper` on the dialog only if both dimensions fit
+the points, pixels and metric limits and no explicit paper setting conflicts.
+For example, the same 425 points can describe a 150.2 mm label, but
+1,772 pixels at 300 dpi rule it out.
+For recovered custom sizes, the Windows print engine requests
+`QPageSize::MervinCustom` even when the dimensions match a standard size.
+For instance, Qt defines Postcard as 284 × 419 points, while rounding
+a custom 100 × 148 mm sheet gives 283 × 420 points. Mervin uses the
+same policy when available to restore saved custom dimensions in millimeters.
+Ordinary exact matches still select the corresponding standard size.
+When opening or switching printers, Qt skips the queue lookup for
+a usable, unambiguous default. If the driver supplies a paper ID without
+marking any paper settings as valid, Qt checks the listed form against
+the physical sheet. It converts the driver's tenths of a millimeter
+directly to pixels. A rounded match takes priority over a truncated match.
+Conflicting unmarked dimensions block a truncated match only when
+they also fit the sheet by rounding or truncation.
+If the ID matches but several forms fit, Qt asks the driver to combine
+the queue's preferred matching form with the user's other preferences.
+If the driver rejects the form or changes another standard Windows setting
+such as the paper tray or two-sided printing, Qt keeps the user's working
+form and preferences.
+Qt does not interpret the driver's private settings.
+If the user's default is unusable, including an unlisted size outside
+the printer's custom range, Qt tries the queue's paper with the user's
+other preferences. In this case the driver may adjust those preferences
+to accept the paper. If that fails, Qt uses the full queue settings only
+if they produce a usable, verified sheet. Using those settings can change
+the tray, number of copies and orientation. If no usable default remains,
+the dialog resolves the paper.
+Before using the queue's paper, Qt checks the accepted form and the
+physical sheet in the orientation the driver reports, allowing for
+rounding in both device pixels and registered paper sizes.
+Qt reads the margins from the updated printer context. Mervin fits the
+preferred margins to the printer's limits after applying job settings,
+since two-sided printing can change the printable area. It repeats that
+step when handing a different printer to the system dialog so larger
+preview margins do not carry over. A rejected setting
+that invalidates the layout disables Print until a valid layout is restored.
+If Windows ignores a two-sided request and leaves a valid single-sided
+layout, Mervin clears and disables the checkbox for that printer. Switching
+back to a printer that supports two-sided printing restores the requested
+binding edge. A driver that selects the wrong binding edge still blocks Print.
+If the printer has no initial layout, Mervin applies the chosen sheet before
+checking whether the printer accepts two-sided printing. It keeps the
+preferred margins separately while waiting for a paper choice, then fits
+them to the printer's limits in both dialogs.
+If a saved size is no longer available or a printer stops offering the
+selected size, the dialog tries the printer's default. After a printer
+switch without a usable default, it can keep the previous size if the new
+printer accepts it. When no suitable size remains, including on first use,
+the dialog tries supported A4 or the printer's only fixed size.
+If there is no match and several choices remain, the preview asks the
+user to choose a paper size before printing. Mervin sends the
+orientation when setting up the first sheet because the orientation of an
+invalid layout can differ from the printer's.
+Mervin sets the initial paper even when it matches if all four minimum
+margins are zero, which can mean Qt skipped
+the lookup. It also does this for printers that default to multiple copies, so
+the driver receives Qt's collation setting.
+After a printer switch Mervin sets the paper in the chosen orientation.
+It also refreshes the paper when rotation leaves the margin limits unchanged
+because older builds of Qt can leave the previous limits in place.
 
 Switching the QPrinter to a printer asks the print server for that printer's device,
 and its details when the dialog has none, which for a printer discovered on the network
@@ -2108,11 +2249,46 @@ printer searches, the thread then closes its CUPS connection, which holds the cr
 sent, and forgets a changed user name. The queue check before the job still refuses
 password requests, as above, so the dialog comes when the job is sent.
 
-Print to file reserves and checks the destination against source and open tabs before
-output begins. QPrinter writes a private local PDF, then closes before the worker
-replaces the destination through DocumentOutput. Stop before that guarded replacement
-keeps the destination's previous bytes. Closing tabs or windows commits active
-editors and offers Save, Discard, or Cancel for unsaved changes.
+Print to file reserves and checks the destination against the source and open tabs before
+output begins. Mervin's own dialog writes a PDF. The Windows system dialog can also
+request the printer driver's output with `FILE:`. Mervin asks for a `.prn` filename
+before starting that job. Cancelling leaves the previous choices and file intact.
+For both PDF and driver files, the worker checks the destination and reads
+any existing contents before asking for overwrite confirmation. The default
+answer is No. Mervin asks once, after the file picker closes.
+No returns to the picker with the current print settings and filename.
+Choosing a different filename starts a fresh check. Cancel ends the job.
+The question follows the source tab when it moves between windows and
+waits until that tab is visible and selected before appearing.
+If Mervin unloads the source while the question is pending, it reports
+that the print job could not start.
+The worker checks the resolved path and contents again under the write lock
+before opening the output and just before committing it. For existing files
+it compares file identity, size and timestamps across each read so another
+save during the read can be detected. A changed destination or a symbolic
+link stops replacement. The lock coordinates Mervin jobs. Another program
+can still write between the last check and the final rename.
+Both paths write to a private temporary file and close the printer before the worker
+replaces the destination through DocumentOutput. Stop before the guarded replacement
+keeps the destination's previous bytes.
+
+Windows can finish the job before the driver releases its file. For driver output
+the worker checks every 50 ms for up to 30 seconds. It needs a nonempty file
+that stays unchanged for 250 ms and a handle that excludes writers through the
+copy. This detects a file still being written, but cannot predict a driver
+reopening a closed file after a longer pause. A timeout leaves the destination
+untouched.
+
+If a driver still has the file open at cleanup, Mervin retries in the background
+for up to a minute. Windows startup also checks for abandoned jobs. An exclusive
+marker tied to the temporary directory identifies the job and protects active
+jobs. Mervin creates the directory and marker with the current user as owner,
+giving access to that user and the Windows system account. This also applies
+when Mervin runs as administrator. Mervin leaves files it cannot safely remove,
+including links, in place.
+
+Closing tabs or windows commits active editors and offers Save, Discard, or
+Cancel for unsaved changes.
 
 Split retains overwrite and password consent with its source tab until that tab
 is selected in a visible, restored window. It never selects a background tab to
@@ -2247,14 +2423,41 @@ Each recent entry may contain a `print` object with the choices accepted by the
 custom or native print dialog. Cancel does not replace them. The record keeps
 printer identity, paper dimensions and key, orientation, page selection, copies,
 scale mode and custom percentage, colour, quality, alignment and duplex binding mode.
-It never keeps an output filename or a calculated automatic scale. Reopening the
-document preserves these choices, and removing its history entry removes them.
+For printer output, both dialogs also save the driver's paper name and Windows
+paper ID when available. This includes Windows driver output to a `.prn` file.
+PDF export omits these printer-specific details. Choosing a `.prn` file does
+not make the next job export a PDF or send it to a file automatically.
+The record never includes an output filename or a calculated automatic scale.
+Reopening the document preserves these choices, and removing its history entry
+removes them.
 Restoration uses available printers and paper, clamps numeric page ranges to the
 current document, and validates custom page selections without changing their order.
 An invalid saved custom selection must be corrected before printing. Entries without
 print settings retain the current printer and document defaults. WindowManager saves
 changes through the existing background writer for `recent.json`.
+Mervin saves custom metric dimensions alongside the size in points, so reopening
+a document preserves fractions of a millimeter. Older records still use points.
 Saved choices also replace the defaults used when opening the native print dialog.
+On Windows this includes custom paper that the driver accepts by size but does
+not list as a form. After a printer switch, the native dialog uses the newly
+selected printer's default paper. If the printer reports no usable default,
+the native dialog can keep the current size only if that printer accepts it.
+The native dialog can also use the printer's default when a saved PDF size
+is unavailable on that printer.
+Windows can accept a PostScript sheet whose reported width or height falls
+one point below the printer's rounded minimum. The current job keeps the
+settings Windows accepted.
+For another job on the same printer, Mervin can keep the paper it passed to
+Windows if the accepted size cannot be reused. Qt must confirm that both
+original dimensions fit the printer's limits and agree with the reported
+points and physical pixels. Mervin checks the form name and Windows paper
+ID before keeping that paper. This also applies to native `.prn` output and
+when Print to file was checked in Mervin before opening the Windows dialog.
+Without that confirmation, or for a usable size, another printer or PDF
+output, Mervin saves the accepted paper. If that paper is unavailable next
+time, the usual paper fallback applies.
+If the native dialog returns an invalid layout, Mervin reports that it
+could not start the job and keeps the previous saved choices.
 The native dialog supports All, Current page and numeric ranges. A saved custom
 page-order expression still belongs to the custom dialog and opens as All in the
 native dialog. Two-sided printing retains the native automatic, long-edge or

@@ -297,6 +297,8 @@ private slots:
     void renderFailure();
     void print_data() { addLanguageMatrix(); }
     void print();
+    void printPaperChoice_data() { addLanguageMatrix(); }
+    void printPaperChoice();
     void printPassword_data() { addLanguageMatrix(); }
     void printPassword();
     void security_data() { addLanguageMatrix(); }
@@ -1800,6 +1802,47 @@ void TstTranslationLayout::renderFailure()
     QTRY_VERIFY(notice->isVisible());
     inspect(window, QStringLiteral("Page render failure"), notice);
     QVERIFY(viewer->viewport()->rect().contains(notice->geometry()));
+}
+
+void TstTranslationLayout::printPaperChoice()
+{
+    mervin::RenderEngine engine;
+    auto document = engine.openDocument(plain_);
+    QVERIFY(document);
+    QPrinter printer;
+    printer.setOutputFormat(QPrinter::PdfFormat);
+    printer.setPageSize(QPageSize(QPageSize::A4));
+    const QString office = QStringLiteral("Office");
+    const QString branch = QStringLiteral("US office");
+    PrintDialog dialog(&printer, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+        QStringLiteral("report"), nullptr,
+        [branch](const QString &name) {
+            if (name == branch)
+                return PrintDialog::PaperCapabilities{
+                    {QPageSize(QPageSize::Letter), QPageSize(QPageSize::Legal)}, false, {}, {}};
+            return PrintDialog::PaperCapabilities{{QPageSize(QPageSize::A4)}, false, {}, {}};
+        },
+        mervin::printing::PrinterList{{{office, QString(), QPrinterInfo()},
+                                       {branch, QString(), QPrinterInfo()}}, office},
+        [](const QPrinter &, const QString &) { return true; });
+    auto *toFile = dialog.findChild<QCheckBox *>(QStringLiteral("printToFile"));
+    auto *printers = dialog.findChild<QComboBox *>(QStringLiteral("printPrinter"));
+    auto *preview = dialog.findChild<mervin::PrintPreviewWidget *>();
+    QVERIFY(toFile && printers && preview);
+    dialog.setAttribute(Qt::WA_DontShowOnScreen);
+    dialog.show();
+    toFile->setChecked(false);
+    printers->setCurrentIndex(printers->findData(branch));
+    QTRY_COMPARE(preview->message(), PrintDialog::tr("Choose a paper size."));
+    inspect(dialog, QStringLiteral("Print waiting for a paper size choice"));
+    const QRect area = preview->rect().adjusted(20, 20, -20, -20);
+    const QStringList notices{preview->message(),
+                              PrintDialog::tr("Could not apply the printer settings.")};
+    for (const QString &notice : notices) {
+        QVERIFY2(area.contains(preview->fontMetrics().boundingRect(
+                     area, Qt::AlignCenter | Qt::TextWordWrap, notice)),
+                 qPrintable(QStringLiteral("Print preview clips ") + notice));
+    }
 }
 
 // The print server asks for a user name and password as a print job is sent, again after

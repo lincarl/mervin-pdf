@@ -941,8 +941,18 @@ Button: starts printing.</extracomment>
         <translation>एक प्रिंटर चुनें या पीडीएफ फ़ाइल में प्रिंट करें।</translation>
     </message>
     <message>
+        <source>Choose a paper size.</source>
+        <extracomment>Shown in the print preview when the printer has no usable default and the user must choose a paper size.</extracomment>
+        <translation>कागज़ का आकार चुनें।</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>यह प्रिंटर चयनित कागज आकार का समर्थन नहीं करता है।</translation>
+    </message>
+    <message>
+        <source>Could not apply the printer settings.</source>
+        <extracomment>Shown in the print preview when the printer rejects the combination of settings.</extracomment>
+        <translation>प्रिंटर की सेटिंग्स लागू नहीं की जा सकीं।</translation>
     </message>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
@@ -3540,17 +3550,17 @@ Continue?</source>
     </message>
     <message>
         <source>&quot;%1&quot; already exists. Replace it?</source>
-        <extracomment>%1 is the destination filename. The background check captured its contents before this question. Yes approves replacing that version; nothing has been replaced yet. A changed file will require another decision.</extracomment>
+        <extracomment>%1 is the destination filename for a Security action or Print to file (PDF or printer output). Yes approves replacing only the version checked in the background. Nothing has been replaced yet. A changed file will require another decision.</extracomment>
         <translation>“%1” पहले से मौजूद है। क्या इसे बदलना है?</translation>
     </message>
     <message>
         <source>The destination changed. Try again to review it.</source>
-        <extracomment>The output contents or target changed after this Security action was approved. Nothing was replaced. Security reopens with the same choices. Try again means choosing Encrypt, Remove Password or Strip Owner Restrictions again to check the destination and confirm any replacement of an existing file.</extracomment>
+        <extracomment>The destination file or its contents changed during a Security action or Print to file. Nothing was replaced. Try again means repeating the action to check the destination and confirm any replacement.</extracomment>
         <translation>गंतव्य बदल गया है। इसकी समीक्षा के लिए फिर से कोशिश करें।</translation>
     </message>
     <message>
         <source>Could not check the destination. Try again or choose another name.</source>
-        <extracomment>The destination could not be read to verify replacement consent. Nothing was replaced. Security reopens with the same choices so the user can retry the action or choose another output filename in its Save As picker.</extracomment>
+        <extracomment>Nothing was replaced. Security reopens with the same choices. Print to file ends without reopening the dialog. The user must start Print again to retry or choose another output filename.</extracomment>
         <translation>गंतव्य की जाँच नहीं हो सकी। फिर से कोशिश करें या दूसरा नाम चुनें।</translation>
     </message>
     <message>

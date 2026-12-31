@@ -57,8 +57,9 @@ public:
 
         // Returns the driver's exact definition, valid custom paper, or invalid paper.
         // An empty list without custom support means metadata is unavailable. In that
-        // case QPrinter::setPageSize remains the final best-effort validation.
+        // case QPrinter::setPageSize validates changes to the current paper.
         QPageSize acceptedPaper(const QPageSize &paper) const;
+        QPageSize defaultPaper(const QPageSize &reported, const QPageSize &previous = {}) const;
 
         bool operator==(const PaperCapabilities &) const = default;
     };
@@ -134,6 +135,11 @@ public:
     // thread can start, it runs on the calling thread when the result is requested.
     static std::future<QList<QPrinterInfo>> findPrinters();
 
+    // Use only on a new QPrinter. The Windows engine already resolved the default
+    // form, but setPrinterName() can carry over the previous printer's form.
+    static QPageSize initializePaper(QPrinter &fresh, const QPrinterInfo &info);
+    static void setDefaultPaper(QPrinter &printer, const QPageSize &paper);
+
     // Valid after exec() == Accepted, when useSystemDialog() == false.
     QList<int> selectedPages() const { return pages_; } // 1-based, in print order
     mervin::printing::Settings printSettings() const;
@@ -144,8 +150,20 @@ public:
     // first search after opening can restore them again (see updatePrinters()).
     void restorePreferences(const mervin::printing::Preferences &preferences);
 
+    struct SystemHandoff
+    {
+        QPageSize paper;
+        PaperCapabilities capabilities;
+        QString windowsPrinter;
+
+        void rememberDestination(mervin::printing::Preferences &saved, const QString &printer,
+                                 bool pdf, const QPageLayout &layout,
+                                 const QPageSize &reprintPaper) const;
+    };
+
     // The caller should open the native print dialog instead of using this selection.
-    bool useSystemDialog() const { return useSystemDialog_; }
+    bool useSystemDialog() const { return systemHandoff_.has_value(); }
+    std::optional<SystemHandoff> systemHandoff() const { return systemHandoff_; }
 
 private:
     void showEvent(QShowEvent *event) override;
@@ -160,7 +178,7 @@ private:
     void replaceSelectedPrinter(const QString &removed);
     void takePrinterDefaults(const QPrinter &printer);
     void showOpenedWithPrinters(const std::optional<mervin::printing::Preferences> &saved,
-                                QPrinter &fresh);
+                                QPrinter *fresh);
     void refreshCapabilities(const mervin::printing::Printers &printers);
     bool onPrinter(const QPrinter &printer, const QString &name) const;
     enum class Use { Ready, Failed, Waiting };
@@ -186,13 +204,19 @@ private:
     void showNoPrinters();
     QPageSize selectedPrinterDefaultPageSize();
     const PaperCapabilities &selectedPaperCapabilities();
+    QPageSize supportedPaperOrDefault(const QPageSize &preferred);
+    void refreshDefaultPaper(const QPageSize &reported, const QPageSize &previous = {});
     void refreshPaperSizes(const QPageSize &preferred);
-    void selectPaperSize(const QPageSize &size);
+    void selectPaperSize(const QPageSize &size, bool keepExisting = false);
     void updatePageLayoutControls();
     void schedulePreview();
     void queuePreview(bool leading);
     bool refreshPreview();
+    void updateDuplexControl();
+    bool applyJobOptions(int copies, QPrinter::ColorMode colour, QPrinter::DuplexMode duplex,
+                         const QPageSize &paper, QPageLayout::Orientation orientation);
     bool applyPrinterSettings(QString *error);
+    QString printerSettingsError(const QPageSize &paper) const;
     void updateNavigation();
 
     QPrinter *printer_; // the given one or prepared_
@@ -234,8 +258,9 @@ private:
     QPageLayout::Orientation initialOrientation_;
     QMarginsF preferredMargins_;
     QList<int> pages_;
-    bool useSystemDialog_ = false;
+    std::optional<SystemHandoff> systemHandoff_;
     bool printerSelectionChanged_ = false;
+    bool refreshPaperMargins_ = false;
     bool previewPending_ = false;
     // Set while typed page numbers are applied, which wait for a pause before rendering.
     bool typingPages_ = false;
@@ -252,6 +277,8 @@ private:
         int to = 1;
     } nativeSettings_;
     mervin::printing::DuplexMode duplexMode_ = mervin::printing::DuplexMode::LongSide;
+    bool twoSidedRequested_ = false;
+    QSet<QString> singleSidedPrinters_;
     PaperQuery paperQuery_;
     QHash<QString, PaperCapabilities> paperCapabilities_;
     QHash<QString, QPrinterInfo> printers_;
