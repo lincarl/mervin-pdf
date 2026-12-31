@@ -767,10 +767,19 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     // The settings column has its width now. Printers found later must not widen it.
     printerCombo->keepWidth();
     if (preparation_) {
+        copiesSpin_->installEventFilter(this);
+        connect(copiesSpin_, &QSpinBox::valueChanged, this, [this] { copiesEdited_ = true; });
+        if (auto *edit = copiesSpin_->findChild<QLineEdit *>(QString(), Qt::FindDirectChildrenOnly)) {
+            edit->installEventFilter(this);
+            connect(edit, &QLineEdit::textEdited, this, [this] { copiesEdited_ = true; });
+        }
+        const auto chooseColour = [this] { colourEdited_ = true; };
+        connect(colorCombo_, &QComboBox::currentIndexChanged, this, chooseColour);
+        connect(colorCombo_, &QComboBox::activated, this, chooseColour);
+        connect(twoSidedCheck_, &QCheckBox::toggled, this, [this] { duplexEdited_ = true; });
         connect(this, &QDialog::finished, this, [this](int result) {
             closed_ = true;
             preparation_->cancel(this);
-            waitingNotice_->stop();
             if (result != QDialog::Accepted) {
                 printer_ = nullptr;
                 device_.reset();
@@ -789,15 +798,16 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
     }
     // Wrapped selection captions must not push navigation over the preview.
     mervin::followLayoutMinimum(*this, QSize(800, 480));
-    opening_ = Opening{preferences(), std::nullopt, false};
-    // Input reaches the dialog's popups, such as an open list, outside its widget tree
-    // walk from the window, so watch the application's events.
-    qApp->installEventFilter(this);
+    if (!preparation_) {
+        opening_ = Opening{preferences(), std::nullopt, false};
+        // Input can reach an open list outside the dialog's widget tree.
+        qApp->installEventFilter(this);
+    }
 }
 
-// The user's first input ends what the first search may change, also when it has not
-// changed a value yet, as when Copies is cleared to type another number. A held key
-// repeating, as the Ctrl+P that opened the dialog, and a modifier alone are no input.
+// The first input stops a search from restoring all choices. Composing a number in
+// Copies counts even before the text changes. A held key repeating, as the Ctrl+P
+// that opened the dialog, and a modifier alone are no input.
 bool PrintDialog::eventFilter(QObject *watched, QEvent *event)
 {
     bool input = false;
@@ -825,12 +835,14 @@ bool PrintDialog::eventFilter(QObject *watched, QEvent *event)
     case QEvent::InputMethod: {
         const auto *method = static_cast<QInputMethodEvent *>(event);
         input = !method->commitString().isEmpty() || !method->preeditString().isEmpty();
+        if (input && preparation_ && (watched == copiesSpin_ || watched->parent() == copiesSpin_))
+            copiesEdited_ = true;
         break;
     }
     default:
         break;
     }
-    if (input) {
+    if (input && !preparation_) {
         for (QObject *object = watched; object; object = object->parent()) {
             // Answering the print server's password request changes nothing here.
             if (qobject_cast<mervin::PrintPasswordDialog *>(object))
@@ -886,7 +898,6 @@ void PrintDialog::rechecked(const std::optional<mervin::printing::PrinterList> &
     checking_ = false;
     checkFailed_ = !list;
     if (!list) {
-        waitingNotice_->stop();
         if (!printToFile_->isChecked())
             refreshPreview();
         else
@@ -896,7 +907,6 @@ void PrintDialog::rechecked(const std::optional<mervin::printing::PrinterList> &
 
     const QString previous = printerCombo_->currentData().toString();
     const bool wasFile = printToFile_->isChecked();
-    const bool untouched = opening_ && preferences() == opening_->shown;
     defaultName_ = list->defaultName;
     {
         const QSignalBlocker names(printerCombo_), file(printToFile_);
@@ -922,18 +932,14 @@ void PrintDialog::rechecked(const std::optional<mervin::printing::PrinterList> &
             unavailable_ = previous;
             printerSelectionChanged_ = true;
         }
-        if (untouched)
-            opening_->shown = preferences();
         requestDevice();
     } else {
         systemButton_->setEnabled(printer_ && !selected.isEmpty());
-        if (printer_ && !previewValid_ && !previewPending_)
+        if (!previewValid_ && !previewPending_)
             refreshPreview();
         else
             enablePrint(previewValid_);
     }
-    if (printer_)
-        endOpening();
 }
 
 void PrintDialog::enablePrint(bool valid)
@@ -963,7 +969,8 @@ void PrintDialog::requestDevice(DeviceRequest request, const QString &notice)
         device_ = std::move(ready);
         deviceName_ = name;
         printer_ = device_->printer.get();
-        waitingNotice_->stop();
+        if (unavailable_ == name)
+            unavailable_.clear();
         paperSizeCombo_->setEnabled(true);
         systemButton_->setEnabled(!checking_ && !checkFailed_
                                   && !printerCombo_->currentData().toString().isEmpty());
@@ -974,10 +981,9 @@ void PrintDialog::requestDevice(DeviceRequest request, const QString &notice)
             return;
         }
 
-        const bool untouched = opening_ ? preferences() == opening_->shown : !isVisible();
         if (!savedDeviceChoices_ && (!destinationChosen_ || !haveNativeSettings_)) {
             const QSignalBlocker copies(copiesSpin_), colour(colorCombo_);
-            takePrinterDefaults(*printer_, untouched && !destinationChosen_);
+            takePrinterDefaults(*printer_);
         } else if (!reuse && (!pdf || savedDeviceChoices_)) {
             preferredMargins_ = printer_->pageLayout().margins(QPageLayout::Point);
         }
@@ -994,10 +1000,6 @@ void PrintDialog::requestDevice(DeviceRequest request, const QString &notice)
                 refreshDefaultPaper(device_->defaultPaper, previousPaper_);
             refreshPreview();
         }
-        if (untouched && opening_)
-            opening_->shown = preferences();
-        if (!checking_)
-            endOpening();
         if (!unavailable_.isEmpty())
             showPrinterGone(std::exchange(unavailable_, QString()));
         else if (previewValid_ && !notice.isEmpty())
@@ -1007,7 +1009,6 @@ void PrintDialog::requestDevice(DeviceRequest request, const QString &notice)
         apply(std::move(device_));
         return;
     }
-    const bool untouched = opening_ && preferences() == opening_->shown;
     printer_ = nullptr;
     device_.reset();
     if (preparation_->request(this, name, std::move(apply)))
@@ -1016,21 +1017,15 @@ void PrintDialog::requestDevice(DeviceRequest request, const QString &notice)
     systemButton_->setEnabled(false);
     paperSizeCombo_->setEnabled(false);
     updateDuplexControl();
-    waitingNotice_->stop();
-    {
+    if (paperSizeCombo_->currentIndex() < 0 || paperSizeCombo_->currentData().isValid()) {
         const QSignalBlocker blocked(paperSizeCombo_);
-        paperSizeCombo_->clear();
+        // Keep the stock for PDF output while the disabled list shows a placeholder.
         //: Placeholder for the paper size while Mervin loads the selected printer’s settings.
-        const QString loading = tr("Loading…");
-        paperSizeCombo_->addItem(loading);
-        paperLabel_->clear();
-        preview_->clear(loading);
+        paperSizeCombo_->insertItem(0, tr("Loading…"));
+        paperSizeCombo_->setCurrentIndex(0);
     }
-    if (untouched)
-        opening_->shown = preferences();
+    paperLabel_->clear();
     refreshPreview();
-    if (!pdf && !checkFailed_)
-        waitingNotice_->start();
 }
 
 void PrintDialog::deviceUnavailable(const QString &name)
@@ -1044,10 +1039,9 @@ void PrintDialog::deviceUnavailable(const QString &name)
     paperSizeCombo_->setEnabled(false);
     updateDuplexControl();
     if (name.isEmpty()) {
-        waitingNotice_->stop();
         const QSignalBlocker blocked(paperSizeCombo_);
         paperSizeCombo_->clear();
-        preview_->clear(tr("Choose a printer or print to a PDF file."));
+        refreshPreview();
         return;
     }
     if (unavailable_.isEmpty())
@@ -1132,21 +1126,24 @@ void PrintDialog::setDefaultPaper(QPrinter &printer, const QPageSize &paper)
 }
 
 // The choices a dialog opens with that come from its QPrinter.
-void PrintDialog::takePrinterDefaults(const QPrinter &printer, bool updateControls)
+void PrintDialog::takePrinterDefaults(const QPrinter &printer)
 {
     haveNativeSettings_ = true;
     preferredMargins_ = printer.pageLayout().margins(QPageLayout::Point);
     nativeSettings_ = {printer.pageLayout(), printer.copyCount(), printer.colorMode(),
                        printer.duplex(), QPrinter::AllPages, 1, qMax(1, pageCount_)};
     nativeSettings_.layout.setOrientation(initialOrientation_);
-    if (!updateControls)
-        return;
-    duplexMode_ = printer.duplex() == QPrinter::DuplexAuto ? mervin::printing::DuplexMode::Auto
-        : printer.duplex() == QPrinter::DuplexShortSide ? mervin::printing::DuplexMode::ShortSide
-                                                        : mervin::printing::DuplexMode::LongSide;
-    copiesSpin_->setValue(qMax(1, printer.copyCount()));
-    colorCombo_->setCurrentIndex(printer.colorMode() == QPrinter::GrayScale ? 1 : 0);
-    twoSidedRequested_ = nativeSettings_.duplex != QPrinter::DuplexNone;
+    if (!copiesEdited_)
+        copiesSpin_->setValue(qMax(1, nativeSettings_.copies));
+    if (!colourEdited_)
+        colorCombo_->setCurrentIndex(nativeSettings_.colour == QPrinter::GrayScale ? 1 : 0);
+    if (!duplexEdited_) {
+        using mervin::printing::DuplexMode;
+        duplexMode_ = nativeSettings_.duplex == QPrinter::DuplexAuto ? DuplexMode::Auto
+            : nativeSettings_.duplex == QPrinter::DuplexShortSide ? DuplexMode::ShortSide
+                                                                  : DuplexMode::LongSide;
+        twoSidedRequested_ = nativeSettings_.duplex != QPrinter::DuplexNone;
+    }
     updateDuplexControl();
 }
 
@@ -2462,6 +2459,10 @@ bool PrintDialog::refreshPreview()
     if (preparation_ && !printer_) {
         if (pages_.isEmpty())
             preview_->clear(error);
+        else if (paperSizeCombo_->count() == 0)
+            preview_->clear(tr("Choose a printer or print to a PDF file."));
+        else
+            preview_->clear(paperSizeCombo_->currentText());
         enablePrint(false);
         return false;
     }

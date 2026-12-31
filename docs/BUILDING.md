@@ -137,12 +137,22 @@ Paper limits round to points the same way as the sheet. Qt's exact millimeter lo
 keeps custom sizes that would otherwise round to a standard size in points.
 When changing paper, Qt reads the printable margins from the updated job
 so they include settings such as borderless printing.
+
 The [Linux print dialog patch](../scripts/qt-patches/0005-qtbase-defer-pdf-confirmation.patch)
 lets Mervin check a PDF destination before asking to replace it. Mervin
 sets `_mervin_checksPrintDestination` on its system print dialog. Qt then
 validates the name and permissions without opening or removing a test file.
 Other dialogs retain Qt's usual checks. An unpatched Linux development
 build can ask twice before overwriting a PDF through the system dialog.
+
+The [Windows PDF printer patch](../scripts/qt-patches/0006-qtbase-create-pdf-printer.patch)
+adds `qt_mervinCreatePdfPrinter` to `Qt6PrintSupport.dll`. It creates a
+high-resolution `QPrinter` directly in PDF mode without loading the Windows
+printer plugin or looking up the default printer. Existing constructor modes
+keep Qt's usual printer discovery.
+Mervin looks up the function at runtime in the already loaded DLL so the
+application can still start with a replacement library that lacks the export.
+
 Rebuild Qt in a new destination if your SDK predates these patches.
 
 The builder needs Python 3.12 or newer, Git, CMake, Ninja and the platform's C++

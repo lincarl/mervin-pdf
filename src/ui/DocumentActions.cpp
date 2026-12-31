@@ -2736,9 +2736,11 @@ void MainWindow::startPrintJob(TabPage *tab, const std::shared_ptr<PrintRequest>
         }
         std::optional<mervin::printing::DriverOutput> driver;
         std::unique_ptr<QTemporaryDir> stage;
-        // Once output begins, every QPrinter call and its destruction stays here.
+        // This worker alone uses and destroys the printer. Keep capability queries
+        // before this handoff because the next setup can write Qt's unlocked Windows cache.
         auto device = std::move(request->device);
         auto printer = std::move(device->printer);
+        device.reset();
         QString staged;
         if (!output.path.isEmpty()) {
             if (!mervin::job::writing(QDir::tempPath()))
@@ -2784,7 +2786,6 @@ void MainWindow::startPrintJob(TabPage *tab, const std::shared_ptr<PrintRequest>
                                                                 : PrintResult::Failure::End;
         // QPrinter can keep the PDF engine's file open until destruction on Windows.
         printer.reset();
-        device.reset();
         mervin::printing::testing::checkpoint({mervin::printing::testing::Phase::PrinterClosed,
                                                0, 0, staged});
         mervin::printing::testing::checkpoint({mervin::printing::testing::Phase::PublishFile,
@@ -2933,7 +2934,7 @@ void MainWindow::startPrintJob(TabPage *tab, const std::shared_ptr<PrintRequest>
             remember();
             page->startOperation(std::move(print));
         });
-        if (preparation) {
+        if (preparation && pending && request->device && !request->device->independentPdf) {
             preparation->whenDialogWaiting(pending, [pending, page] {
                 // Once presented, the question owns the device until the user answers.
                 if (!pending->resume)

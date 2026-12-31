@@ -2,6 +2,7 @@
 
 #include "print/PrinterSearch.h"
 
+#include <QDeadlineTimer>
 #include <QPageSize>
 #include <QPointer>
 #include <QPrinter>
@@ -29,9 +30,9 @@ struct PaperCapabilities
     bool operator==(const PaperCapabilities &) const = default;
 };
 
-// Qt's Windows print devices share an unlocked lookup table. Only one preparation,
-// dialog or output job may own a device at a time, including its destruction. Native
-// name lookups can run independently because they never enter Qt print support.
+// Qt's Windows print devices share an unlocked lookup table. Serialize native
+// setup and dialog use until the output worker takes the configured printer or
+// an unused printer is destroyed. Name lookups and direct PDF creation bypass it.
 class PrinterPreparation : public QObject
 {
     Q_OBJECT
@@ -42,6 +43,8 @@ public:
         std::unique_ptr<QPrinter> printer;
         QPageSize defaultPaper;
         PaperCapabilities paper;
+        std::function<bool()> settingsChanged{};
+        bool independentPdf = false;
     };
     using Device = std::shared_ptr<Ready>;
     struct Backend
@@ -49,11 +52,13 @@ public:
         std::function<std::optional<PrinterList>()> search;
         std::function<Ready(const QString &)> prepare;
         std::function<void(std::function<void()>)> run;
+        std::function<Ready()> createPdf{};
     };
     static Backend system();
     explicit PrinterPreparation(Backend backend);
 
     void start();
+    void settingsChanged();
     const std::optional<PrinterList> &list() const { return list_; }
     void recheck(QObject *context, std::function<void(const std::optional<PrinterList> &)> done);
     // Replaces this dialog's previous request. An empty name requests PDF output.
@@ -73,7 +78,9 @@ private:
         QString name;
         std::function<void(Device)> done;
     };
-    void dispatch();
+    bool dispatch(bool preparedOnRequest = false);
+    void prepare(const QString &name);
+    bool reusable() const;
 
     Backend backend_;
     bool started_ = false;
@@ -83,6 +90,9 @@ private:
     bool busy_ = false;
     QString preparedName_;
     Device ready_;
+    bool setupSucceeded_ = false;
+    bool invalidated_ = false;
+    QDeadlineTimer expires_;
 };
 
 }

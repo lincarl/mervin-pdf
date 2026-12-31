@@ -165,7 +165,7 @@ private:
     static QString printerLabel(const mervin::printing::Printer &printer);
     void applyPrinters(const mervin::printing::PrinterList &list);
     void replaceSelectedPrinter(const QString &removed);
-    void takePrinterDefaults(const QPrinter &printer, bool updateControls = true);
+    void takePrinterDefaults(const QPrinter &printer);
     void checkDestinations();
     void rechecked(const std::optional<mervin::printing::PrinterList> &list);
     enum class DeviceRequest { SelectPrinter, ToggleFile, SystemDialogue };
@@ -228,6 +228,9 @@ private:
     bool previewValid_ = false;
     bool destinationChosen_ = false;
     bool haveNativeSettings_ = false;
+    bool copiesEdited_ = false;
+    bool colourEdited_ = false;
+    bool duplexEdited_ = false;
     std::optional<mervin::printing::Preferences> savedDeviceChoices_;
     // Set only with a preparer, which then puts the QPrinter on another printer.
     PrinterPreparer preparer_;

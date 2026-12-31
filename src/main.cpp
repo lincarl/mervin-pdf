@@ -56,6 +56,7 @@
 #  define WIN32_LEAN_AND_MEAN
 #  define NOMINMAX
 #  include <windows.h>
+#  include <ole2.h>
 
 #  include <cstdio>
 #endif
@@ -521,6 +522,12 @@ int main(int argc, char *argv[])
         const bool handsOverClipboard = QGuiApplication::platformName() == QLatin1String("xcb")
             && QGuiApplication::clipboard()->ownsClipboard();
         if (!mervin::background::settleUnawaited(handsOverClipboard ? 3000 : 200)) {
+#ifdef Q_OS_WIN
+            // _Exit skips the flush Qt normally does when its clipboard window is destroyed.
+            if (QGuiApplication::platformName() == QLatin1String("windows")
+                && QGuiApplication::clipboard()->ownsClipboard())
+                OleFlushClipboard();
+#endif
             std::fflush(stdout);
             std::fflush(stderr);
             std::_Exit(code);

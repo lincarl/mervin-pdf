@@ -191,6 +191,8 @@ bool WindowManager::nativeEventFilter(const QByteArray &eventType, void *message
     if (eventType == QByteArrayLiteral("windows_generic_MSG")
         || eventType == QByteArrayLiteral("windows_dispatcher_MSG")) {
         const auto *event = static_cast<const MSG *>(message);
+        if (event->message == WM_DEVMODECHANGE && printerPreparation_)
+            printerPreparation_->settingsChanged();
         static const UINT installerMessage = RegisterWindowMessageW(installerclose::messageName);
         if (installerMessage && event->message == installerMessage) {
             const auto windows = QGuiApplication::allWindows();

@@ -1,0 +1,77 @@
+Create a PDF printer without querying Windows printers in Qt 6.12.0.
+
+Modified by Mervin PDF on 2026-12-31.
+Source https://github.com/qt/qtbase/blob/v6.12.0/src/printsupport/kernel/qprinter.cpp
+Source https://github.com/qt/qtbase/blob/v6.12.0/src/printsupport/kernel/qprinter.h
+Export a Windows factory that starts directly with the high-resolution PDF
+engine. Keep normal printer discovery for the existing constructor modes.
+
+diff --git a/src/printsupport/kernel/qprinter.cpp b/src/printsupport/kernel/qprinter.cpp
+--- a/src/printsupport/kernel/qprinter.cpp
++++ b/src/printsupport/kernel/qprinter.cpp
+@@ -1,5 +1,6 @@
+ // Copyright (C) 2016 The Qt Company Ltd.
+ // SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+ // Qt-Security score:significant reason:default
++// Modified by Mervin PDF on 2026-12-31.
+
+ #include "qprinter.h"
+@@ -344,6 +345,9 @@
+     \value HighResolution On Windows, sets the printer resolution to that
+     defined for the printer in use. For PDF printing, sets the
+     resolution of the PDF driver to 1200 dpi.
+
++    \value MervinPdfHighResolution On Windows, starts in PdfFormat at
++    1200 dpi without looking up a native printer.
++
+     \note When rendering text on a QPrinter device, it is important
+     to realize that the size of text, when specified in points, is
+@@ -470,11 +474,25 @@
+         return;
+     }
+
++#ifdef Q_OS_WIN
++    if (mode == QPrinter::MervinPdfHighResolution) {
++        printerMode = QPrinter::HighResolution;
++        initEngines(QPrinter::PdfFormat, printer);
++        return;
++    }
++#endif
+     printerMode = mode;
+
+     initEngines(QPrinter::NativeFormat, printer);
+ }
+
++#ifdef Q_OS_WIN
++extern "C" Q_PRINTSUPPORT_EXPORT QPrinter *qt_mervinCreatePdfPrinter()
++{
++    return new QPrinter(QPrinter::MervinPdfHighResolution);
++}
++#endif
++
+ /*!
+     This function is used by subclasses of QPrinter to specify custom
+     print and paint engines (\a printEngine and \a paintEngine,
+diff --git a/src/printsupport/kernel/qprinter.h b/src/printsupport/kernel/qprinter.h
+--- a/src/printsupport/kernel/qprinter.h
++++ b/src/printsupport/kernel/qprinter.h
+@@ -1,5 +1,6 @@
+ // Copyright (C) 2016 The Qt Company Ltd.
+ // SPDX-License-Identifier: LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only
+ // Qt-Security score:significant reason:default
++// Modified by Mervin PDF on 2026-12-31.
+
+ #ifndef QPRINTER_H
+@@ -29,7 +30,11 @@
+ {
+     Q_DECLARE_PRIVATE(QPrinter)
+ public:
+-    enum PrinterMode { ScreenResolution, PrinterResolution, HighResolution };
++    enum PrinterMode { ScreenResolution, PrinterResolution, HighResolution,
++#if defined(Q_OS_WIN) || defined(Q_QDOC)
++                       MervinPdfHighResolution
++#endif
++    };
+
+     explicit QPrinter(PrinterMode mode = ScreenResolution);
+     explicit QPrinter(const QPrinterInfo& printer, PrinterMode mode = ScreenResolution);

@@ -14,6 +14,10 @@ On 2026-12-30, Mervin PDF modified Qt PrintSupport's Unix print dialog in
 `scripts/qt-patches/0005-qtbase-defer-pdf-confirmation.patch`.
 On Linux, Mervin can ask Qt to check the PDF filename and permissions
 without opening or removing a file. Mervin then handles overwrite confirmation.
+On 2026-12-31, Mervin PDF modified Qt PrintSupport's `qprinter.cpp` and
+`qprinter.h` in `scripts/qt-patches/0006-qtbase-create-pdf-printer.patch`.
+On Windows, the new `qt_mervinCreatePdfPrinter` function creates a
+high-resolution PDF printer without querying the default printer.
 The upstream license texts are unchanged by these updates, so the verbatim
 notices below also apply to this build. Its ICU libraries still come from the
 official Linux SDK at version 73.2. The helper records their hashes and all

@@ -429,9 +429,10 @@ process lives, and takes the lock as stale once it has ended. QLockFile counts a
 lock as stale when the process it names has ended or runs another program. On
 Windows the open handle also keeps another process from deleting the file until
 then. That copy can be the one `relaunch::startIfDue()` starts at once on Windows.
-After the exit wait the process gives a running printer search 200 ms, or 3 s on X11
-while it owns the clipboard, then tears down the application and gives other background work
-200 ms before it ends, so the copy normally waits well under
+After the exit wait the process gives printer work 200 ms, or 3 s on X11 while
+it owns the clipboard. If that work finishes, the process tears down the
+application and gives other background work 200 ms before it ends. Otherwise
+it skips teardown, so the copy normally waits well under
 `ipc::kLaunchWaitMs`. A write stuck in a request the system cannot abort, as on a
 FUSE or network folder that stopped answering, keeps the process from ending until
 the request returns. A launch then waits `ipc::kLaunchWaitMs` and opens its files
@@ -1797,11 +1798,18 @@ so a burst renders at most twice. Resizes and typed page selections always wait 
 that pause. The preview renders once the dialog has sized itself to its settings.
 
 On Windows, `printing::PrinterPreparation` starts once the first window is visible
-and not minimized. It asks Windows for the installed printer names and the default
-on a background thread. It prepares the default printer, the first listed printer
-if there is no default, or PDF output if there are no printers. This can contact
-the default printer even if the user never prints. It reads paper sizes and the
-default paper only for the printer it prepares.
+and not minimized. A background thread asks Windows for the installed printer
+names and the default. Mervin prepares the default printer or, if there is no
+default, the first printer listed. Windows or a driver can contact that printer
+even if the user never chooses Print. Mervin reads paper sizes and the default
+paper only for the printer it prepares. With no printers it uses PDF output.
+
+Mervin listens for `WM_DEVMODECHANGE` and, when available, registry notifications
+about changes to the user's printer settings. Either notification invalidates
+cached settings and any automatic preparation still in progress. A dialog or
+job keeps the printer it already has. Cached settings also expire after five
+minutes in case a change goes unreported. If preparation fails at startup,
+Mervin retries on demand without polling.
 
 Print uses the last list and starts a fresh Windows lookup. If the first list
 has not arrived, Print waits for it without blocking the window. Repeated requests
@@ -1810,16 +1818,24 @@ and preview immediately. Saved choices for the document and an explicit choice
 in the dialog take precedence over a changed Windows default. While the requested
 device is being prepared, the paper list and preview show "Loading…". The user
 can change pages, select another printer or cancel. A late result cannot replace
-a newer choice. Print and the system dialogue button wait for the lookup and
-the correct device. If Windows cannot confirm the list, the preview reports that
+a newer choice. When the first settings arrive, the dialog applies defaults for
+copies, colour and two-sided printing only to controls the user has yet to edit.
+Editing the page range alone leaves all three defaults in effect.
+Print and the system dialogue button wait for the lookup and the correct
+device. If Windows cannot confirm the list, the preview reports that
 failure and only PDF output is available. Choosing a printer retries the lookup.
 
-Qt's Windows print devices share an unlocked lookup table. Only one preparation,
-dialog or output job at a time owns a Qt printer, including its destruction.
-Windows name lookups can run independently because they use the spooler directly.
-Closing a dialog releases the device in the background. After a job or a dialog
-releases it, preparation resumes for the next request or the latest default.
-A slow driver can hold up the next device, including a request for PDF output.
+Qt's Windows print devices share an unlocked lookup table. Mervin prepares
+and configures one native printer at a time. Name lookups use the Windows
+spooler directly and can run independently. If the dialog closes without
+printing, the next setup waits for the unused printer to close in the background.
+Otherwise the next setup can start as soon as the output worker takes the
+configured `QPrinter`. The worker alone uses and destroys that printer.
+
+The bundled Windows Qt exports `qt_mervinCreatePdfPrinter`, which creates a PDF
+printer without looking up a native printer or waiting for native setup.
+With stock Qt this optional function is absent. Mervin queues PDF creation
+with native setup because Qt's constructor can contact the default printer.
 
 Printer discovery can wait for network browsing, about 250 ms with CUPS and Avahi.
 On Linux, `printing::PrinterSearch` searches for printers ahead of Print, on a
@@ -1933,16 +1949,18 @@ that printer is chosen or named by the saved choices it restores, and not again 
 stays selected; on Linux it reads them on the thread that prepares that printer's
 QPrinter, as described below. Records Qt could not resolve have no name and are left out.
 
-Exit tells a running search to stop at its next step and gives it 200 ms, or 3 s on
-X11 while the application owns the clipboard. A search still inside Qt then would use
-the print support that destroying the application frees, so the process ends without
-destroying the application or running static destructors, after flushing its own
-output. On X11 that skips handing copied text to the system's clipboard manager, which
-Qt does when the application is destroyed, so a search stuck longer than 3 s loses text
-copied just before quitting. Elsewhere, as on Wayland, the application hands nothing
-over then, so the wait stays 200 ms. The single-instance lock
-is normally released by then. When writes of the app's own files are stuck, the
-process keeps it until it ends, and the next copy waits up to these 3 s longer.
+On exit, Mervin asks a running Linux search to stop at its next step. It gives
+the search or outstanding Windows printer work 200 ms to finish, extended to 3 s
+on X11 while Mervin owns the clipboard. If that work is still running, Mervin
+flushes its own output and exits without destroying the application or running
+static destructors. This keeps Qt's print support available until exit.
+
+On Windows, before this forced exit Mervin calls `OleFlushClipboard` if it owns
+the clipboard, so copied data can survive as it does on normal exit. On X11,
+forced exit skips Qt's handoff to the clipboard manager, so text copied just
+before quitting can be lost. Mervin normally releases the single-instance lock
+before this wait. If writes to its own files are stuck, it keeps the lock until
+exit and the next copy can wait up to 3 s longer.
 
 On Linux the Print dialog opens on the default printer of the last search, which can be up to
 five minutes old, and keeps that selection. Every search that finishes while the dialog
@@ -2283,12 +2301,13 @@ No returns to the picker with the current print settings and filename.
 Choosing a different filename starts a fresh check. Cancel ends the job.
 The question follows the source tab when it moves between windows and
 waits until that tab is visible and selected before appearing.
-On Windows, Mervin uses only one Qt printer at a time. If a newer print request
-needs it while the question is waiting to appear, Mervin cancels the earlier
-request and releases the printer. The file and saved print settings stay unchanged.
-When the source tab is visible and selected, Mervin reports that the job could
-not start. A newer request waits for an answer to a visible question or for a
-running job to release the printer.
+On Windows, if a pending job blocks another dialog in the printer setup queue
+before the overwrite question appears, Mervin cancels that job. This applies
+only to driver files and PDF output using stock Qt. Direct PDF output bypasses
+the queue, so it keeps its pending question and never triggers this cancellation.
+Cancellation leaves the file and saved print settings unchanged. When the source
+tab is visible and selected, Mervin reports that the job could not start.
+A question already on screen stays open.
 If Mervin unloads the source while the question is pending, it reports
 that the print job could not start.
 The worker checks the resolved path and contents again under the write lock
@@ -2800,9 +2819,15 @@ Apps page; Windows still requires the user to confirm the association. Linux
 packages install a desktop entry, MIME metadata, and icon, leaving the default-app
 choice to the desktop environment.
 
-The application has no telemetry and does not upload documents. Networking is
-limited to explicit URL opens and downloads, the OCR model catalog and selected
-model downloads, and update checks/downloads.
+Mervin sends no telemetry and does not upload documents for processing.
+Web requests cover explicit URL opens and downloads, the OCR model catalog
+and selected model downloads, and update checks and downloads.
+
+On Windows and Linux, automatic printer discovery and preparation can cause
+the operating system or drivers to contact printers or print services over
+the network. Mervin sends no document contents and starts no print job as
+part of these checks. Printing sends document contents to the selected printer
+and print service.
 
 ## MuPDF patches
 

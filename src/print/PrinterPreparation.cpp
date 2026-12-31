@@ -5,19 +5,53 @@
 #include "print/PrintServer.h"
 
 #include <algorithm>
+#include <bit>
 #include <utility>
+
+#ifdef Q_OS_WIN
+#  define WIN32_LEAN_AND_MEAN
+#  define NOMINMAX
+#  include <windows.h>
+#endif
 
 namespace mervin::printing {
 
+#ifdef Q_OS_WIN
+namespace {
+
+std::function<bool()> watchPrinterSettings()
+{
+    HKEY key;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Printers", 0, KEY_NOTIFY, &key) != ERROR_SUCCESS)
+        return {};
+    const std::shared_ptr<void> changed(CreateEventW(nullptr, TRUE, FALSE, nullptr),
+                                        [key](HANDLE event) {
+        RegCloseKey(key);
+        if (event)
+            CloseHandle(event);
+    });
+    constexpr DWORD filter = REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET
+        | REG_NOTIFY_THREAD_AGNOSTIC;
+    if (!changed || RegNotifyChangeKeyValue(key, TRUE, filter, changed.get(), TRUE) != ERROR_SUCCESS)
+        return {};
+    return [changed] { return WaitForSingleObject(changed.get(), 0) != WAIT_TIMEOUT; };
+}
+
+}
+#endif
+
 PrinterPreparation::Backend PrinterPreparation::system()
 {
-    return {listPrinters, [](const QString &name) {
+    Backend backend{listPrinters, [](const QString &name) {
         Ready ready;
         if (name.isEmpty()) {
             ready.printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
             ready.printer->setOutputFormat(QPrinter::PdfFormat);
             return ready;
         }
+#ifdef Q_OS_WIN
+        auto changed = watchPrinterSettings();
+#endif
         const QPrinterInfo info = QPrinterInfo::printerInfo(name);
         if (info.isNull())
             return ready;
@@ -28,8 +62,29 @@ PrinterPreparation::Backend PrinterPreparation::system()
         ready.paper = {info.supportedPageSizes(), info.supportsCustomPageSizes(),
                        info.minimumPhysicalPageSize(), info.maximumPhysicalPageSize()};
         ready.printer = std::move(printer);
+#ifdef Q_OS_WIN
+        ready.settingsChanged = std::move(changed);
+#endif
         return ready;
     }, background::startUnawaited};
+#ifdef Q_OS_WIN
+#  ifdef QT_DEBUG
+    const auto module = GetModuleHandleW(L"Qt6PrintSupportd.dll");
+#  else
+    const auto module = GetModuleHandleW(L"Qt6PrintSupport.dll");
+#  endif
+    if (module) {
+        if (const auto factory = GetProcAddress(module, "qt_mervinCreatePdfPrinter")) {
+            using CreatePdfPrinter = QPrinter *(*)();
+            backend.createPdf = [create = std::bit_cast<CreatePdfPrinter>(factory)] {
+                Ready ready;
+                ready.printer.reset(create());
+                return ready;
+            };
+        }
+    }
+#endif
+    return backend;
 }
 
 PrinterPreparation::PrinterPreparation(Backend backend)
@@ -47,6 +102,11 @@ void PrinterPreparation::start()
         dispatch();
         emit listed();
     });
+}
+
+void PrinterPreparation::settingsChanged()
+{
+    invalidated_ = true;
 }
 
 void PrinterPreparation::recheck(QObject *context,
@@ -77,12 +137,16 @@ bool PrinterPreparation::request(QObject *context, const QString &name,
                                  std::function<void(Device)> done)
 {
     cancel(context);
-    const bool cached = !busy_ && ready_ && preparedName_ == name;
+    if (name.isEmpty() && backend_.createPdf) {
+        auto pdf = std::make_shared<Ready>(backend_.createPdf());
+        pdf->independentPdf = true;
+        done(std::move(pdf));
+        return true;
+    }
     requests_.push_back({context, name, std::move(done)});
     if (busy_)
         emit dialogWaiting();
-    dispatch();
-    return cached;
+    return dispatch();
 }
 
 void PrinterPreparation::cancel(QObject *context)
@@ -100,61 +164,87 @@ void PrinterPreparation::whenDialogWaiting(QObject *context, std::function<void(
         connect(this, &PrinterPreparation::dialogWaiting, context, std::move(done), Qt::SingleShotConnection);
 }
 
-void PrinterPreparation::dispatch()
+bool PrinterPreparation::reusable() const
+{
+    return preparedName_.isEmpty()
+        || (!invalidated_ && !expires_.hasExpired()
+            && (!ready_->settingsChanged || !ready_->settingsChanged()));
+}
+
+bool PrinterPreparation::dispatch(bool preparedOnRequest)
 {
     if (busy_)
-        return;
+        return false;
     while (!requests_.empty() && !requests_.front().context)
         requests_.pop_front();
     if (requests_.empty() && !list_)
-        return;
+        return false;
     const QString name = !requests_.empty() ? requests_.front().name
         : !list_->defaultName.isEmpty() ? list_->defaultName
         : list_->printers.isEmpty() ? QString() : list_->printers.first().name;
-    const QPointer<PrinterPreparation> self(this);
-    if (ready_ && preparedName_ != name) {
+    if (!ready_) {
+        if (!name.isEmpty() || !backend_.createPdf)
+            prepare(name);
+        return false;
+    }
+    if (preparedName_ != name || (!requests_.empty() && !preparedOnRequest && !reusable())) {
         busy_ = true;
         ready_.reset();
-        return;
-    }
-    if (!ready_) {
-        busy_ = true;
-        preparedName_ = name;
-        // ClosePrinter can block too. The next owner waits until the current device
-        // has been destroyed, even when a dialog goes away or a stopped job lingers.
-        ready_ = Device(new Ready, [self, run = backend_.run](Ready *released) {
-            const auto next = [self] {
-                background::post(self, [self] {
-                    self->busy_ = false;
-                    self->dispatch();
-                });
-            };
-            if (!released->printer) {
-                delete released;
-                next();
-                return;
-            }
-            run([next, device = std::shared_ptr<Ready>(released)] {
-                device->printer.reset();
-                next();
-            });
-        });
-        backend_.run([self, name, prepare = backend_.prepare, result = ready_] {
-            *result = prepare(name);
-            background::post(self, [self] {
-                self->busy_ = false;
-                self->dispatch();
-            });
-        });
-        return;
+        return false;
     }
     if (requests_.empty())
-        return;
+        return false;
 
     busy_ = true;
     auto done = std::move(requests_.front().done);
     requests_.pop_front();
     done(std::move(ready_));
+    return true;
+}
+
+void PrinterPreparation::prepare(const QString &name)
+{
+    busy_ = true;
+    preparedName_ = name;
+    invalidated_ = false;
+    const QPointer<PrinterPreparation> self(this);
+    ready_ = Device(new Ready, [self, run = backend_.run](Ready *released) {
+        const auto next = [self] {
+            background::post(self, [self] {
+                self->busy_ = false;
+                if (self->setupSucceeded_ || !self->requests_.empty())
+                    self->dispatch();
+            });
+        };
+        if (!released->printer) {
+            delete released;
+            next();
+            return;
+        }
+        // ClosePrinter can block. An unused printer must be destroyed
+        // before another setup starts.
+        run([next, device = std::shared_ptr<Ready>(released)] {
+            device->printer.reset();
+            next();
+        });
+    });
+    const auto requester = requests_.empty() ? QPointer<QObject>() : requests_.front().context;
+    backend_.run([self, name, requester, makePrinter = backend_.prepare, result = ready_] {
+        *result = makePrinter(name);
+        // Queued callbacks may outlive printer cleanup at shutdown.
+        background::post(self, [self, requester, expires = QDeadlineTimer(PrinterSearch::kIntervalMs)] {
+            const bool requested = requester && !self->requests_.empty()
+                && requester == self->requests_.front().context;
+            self->setupSucceeded_ = bool(self->ready_->printer);
+            if (!self->setupSucceeded_ && !requested) {
+                self->ready_.reset();
+                return;
+            }
+            self->expires_ = expires;
+            self->busy_ = false;
+            self->dispatch(requested);
+        });
+    });
 }
 
 }

@@ -503,7 +503,19 @@ Document rendering, search, OCR, measurement, form filling, annotation, page
 operations, security operations, recent history, and settings are all local. Mervin
 has no account requirement or telemetry.
 
-Network access follows an explicit action or the automatic update setting:
+On Windows, Mervin looks for printers as soon as the first window is visible
+and not minimized. On Linux, Mervin searches 2.5 seconds after startup and
+then every five minutes. Searches pause while all windows are hidden or minimized.
+Mervin prepares the default printer or, if there is no default, the first
+printer listed.
+
+The operating system or printer drivers may contact printers or print services
+over the network even if the user never chooses Print. During discovery and
+preparation, Mervin sends no document contents and starts no print job.
+Submitting a print job sends document contents to the selected printer and
+print service.
+
+Web requests follow an explicit action or the automatic update setting:
 
 - opening or downloading an explicit web URL;
 - loading the OCR language catalog or downloading a chosen language model; or

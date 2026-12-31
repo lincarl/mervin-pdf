@@ -4,6 +4,7 @@
 #include "config/Settings.h"
 #include "dialogs/PrintDialog.h"
 #include "io/JobContext.h"
+#include "print/PrintPreviewWidget.h"
 #include "print/PrinterPreparation.h"
 #include "render/Document.h"
 #include "render/RenderEngine.h"
@@ -39,6 +40,10 @@ struct FakePrinters
     int searches = 0;
     QStringList prepared;
     QString unavailable;
+    QPageSize::PageSizeId officePaper = QPageSize::Legal;
+    int officeCopies = 3;
+    std::function<bool()> settingsChanged;
+    std::function<PrinterPreparation::Ready()> createPdf;
     QList<std::function<void()>> pending;
     PrinterPreparation::Backend backend{
         [this] {
@@ -48,19 +53,27 @@ struct FakePrinters
         [this](const QString &name) {
             prepared.append(name);
             PrinterPreparation::Ready ready;
+            if (!name.isEmpty() && name == unavailable)
+                return ready;
             ready.printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
             ready.printer->setOutputFormat(QPrinter::PdfFormat);
             ready.printer->setDocName(name);
             if (!name.isEmpty()) {
-                ready.defaultPaper = QPageSize(name == "Office" ? QPageSize::Legal
+                ready.settingsChanged = settingsChanged;
+                ready.printer->setCopyCount(name == "Office" ? officeCopies : 5);
+                ready.printer->setColorMode(QPrinter::GrayScale);
+                ready.defaultPaper = QPageSize(name == "Office" ? officePaper
                     : name == "Home" ? QPageSize::A5 : QPageSize::A3);
                 const QPageSize other(name == "Home" ? QPageSize::Letter : QPageSize::A4);
                 ready.paper.supported = {other, ready.defaultPaper};
+                if (name == "Lab")
+                    ready.paper.supported.append(QPageSize(QPageSize::A6));
                 ready.printer->setPageSize(ready.defaultPaper);
             }
             return ready;
         },
-        [this](std::function<void()> work) { pending.append(std::move(work)); }
+        [this](std::function<void()> work) { pending.append(std::move(work)); },
+        createPdf
     };
     PrinterPreparation preparation{backend};
 
@@ -165,6 +178,257 @@ private slots:
         QVERIFY(device && device->printer);
         QCOMPARE(device->printer->docName(), QStringLiteral("Office"));
         QCOMPARE(device->printer->pageLayout().pageSize().id(), QPageSize::A4);
+    }
+
+    void changedSettingsRefreshTheSamePrinter_data()
+    {
+        QTest::addColumn<bool>("preparing");
+        QTest::addColumn<bool>("alwaysDirty");
+        QTest::newRow("change while idle") << false << false;
+        QTest::newRow("change during preparation") << true << false;
+        QTest::newRow("driver always reports changes") << false << true;
+    }
+
+    void changedSettingsRefreshTheSamePrinter()
+    {
+        QFETCH(bool, preparing);
+        QFETCH(bool, alwaysDirty);
+        FakePrinters fake;
+        if (alwaysDirty)
+            fake.settingsChanged = [] { return true; };
+        QVERIFY(fake.start());
+        if (preparing)
+            QVERIFY(fake.postPreparation(QStringLiteral("Office")));
+        else
+            fake.finish();
+        QCOMPARE(fake.prepared, QStringList{"Office"});
+        fake.officePaper = QPageSize::Letter;
+        fake.officeCopies = 7;
+        if (!alwaysDirty)
+            fake.preparation.settingsChanged();
+
+        auto dialog = openDialog(fake);
+        dialog.show();
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        QVERIFY(print);
+        fake.finish();
+        QTRY_VERIFY(print->isEnabled());
+        const auto selected = dialog.preferences();
+        QCOMPARE(selected.printerName, QStringLiteral("Office"));
+        QCOMPARE(selected.paperKey, QPageSize(QPageSize::Letter).key());
+        QCOMPARE(selected.copies, 7);
+        QCOMPARE(fake.prepared, (QStringList{"Office", "Office"}));
+    }
+
+    void changedSettingsLeaveTheCurrentJobAlone()
+    {
+        FakePrinters fake;
+        QVERIFY(fake.start());
+        fake.finish();
+        auto dialog = openDialog(fake);
+        dialog.show();
+        fake.finish();
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        QVERIFY(print);
+        QTRY_VERIFY(print->isEnabled());
+        print->click();
+        QCOMPARE(dialog.result(), int(QDialog::Accepted));
+        auto job = dialog.takeDevice();
+        QVERIFY(job && job->printer);
+
+        fake.officePaper = QPageSize::Letter;
+        fake.officeCopies = 7;
+        fake.preparation.settingsChanged();
+        fake.finish();
+        QVERIFY(job->printer);
+        QCOMPARE(job->printer->pageLayout().pageSize().id(), QPageSize::Legal);
+        QCOMPARE(job->printer->copyCount(), 3);
+        job.reset();
+        fake.finish();
+
+        auto next = openDialog(fake);
+        next.show();
+        fake.finish();
+        QCOMPARE(next.preferences().paperKey, QPageSize(QPageSize::Letter).key());
+        QCOMPARE(next.preferences().copies, 7);
+    }
+
+    void firstPrinterSuppliesOnlyUneditedDefaults_data()
+    {
+        using printing::ColourMode;
+        using printing::PageSelection;
+        QTest::addColumn<QString>("control");
+        QTest::addColumn<Qt::Key>("key");
+        QTest::addColumn<QString>("printer");
+        QTest::addColumn<PageSelection>("pages");
+        QTest::addColumn<int>("copies");
+        QTest::addColumn<ColourMode>("colour");
+        QTest::newRow("current page") << "printCurrentPage" << Qt::Key_Space
+            << "Office" << PageSelection::Current << 3 << ColourMode::Grayscale;
+        QTest::newRow("another printer") << "printPrinter" << Qt::Key_Home
+            << "Home" << PageSelection::All << 5 << ColourMode::Grayscale;
+        QTest::newRow("edited copies") << "printCopies" << Qt::Key_Up
+            << "Office" << PageSelection::All << 2 << ColourMode::Grayscale;
+        QTest::newRow("edited colour") << "printColour" << Qt::Key_End
+            << "Office" << PageSelection::All << 3 << ColourMode::BlackAndWhite;
+    }
+
+    void firstPrinterSuppliesOnlyUneditedDefaults()
+    {
+        QFETCH(QString, control);
+        QFETCH(Qt::Key, key);
+        QFETCH(QString, printer);
+        QFETCH(printing::PageSelection, pages);
+        QFETCH(int, copies);
+        QFETCH(printing::ColourMode, colour);
+        FakePrinters fake;
+        QVERIFY(fake.start());
+        auto dialog = openDialog(fake);
+        dialog.show();
+        auto *choice = dialog.findChild<QWidget *>(control);
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        QVERIFY(choice && choice->isEnabled() && print && !print->isEnabled());
+        QTest::keyClick(choice, key);
+        fake.finish();
+        QTRY_VERIFY(print->isEnabled());
+        const auto selected = dialog.preferences();
+        QCOMPARE(selected.printerName, printer);
+        QCOMPARE(selected.pageSelection, pages);
+        QCOMPARE(selected.copies, copies);
+        QCOMPARE(selected.settings.colourMode, colour);
+    }
+
+    void pdfKeepsUnselectedPrinterPaperSizes()
+    {
+        FakePrinters fake;
+        fake.found->defaultName = QStringLiteral("Lab");
+        QVERIFY(fake.start());
+        fake.finish();
+        auto dialog = openDialog(fake);
+        dialog.show();
+        fake.finish();
+        auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+        auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        QVERIFY(paper && toFile && print);
+        QTRY_VERIFY(print->isEnabled());
+        const auto a6 = QVariant::fromValue(QPageSize(QPageSize::A6));
+        QVERIFY(paper->findData(a6) >= 0);
+        paper->setCurrentIndex(paper->findData(QVariant::fromValue(QPageSize(QPageSize::A4))));
+        QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::A4);
+
+        toFile->click();
+        fake.finish();
+        QTRY_VERIFY(print->isEnabled());
+        QVERIFY(dialog.preferences().printToFile);
+        QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::A4);
+        QVERIFY(paper->findData(a6) >= 0);
+    }
+
+    void correctedPagesShowLoadingUntilPrinterIsReady()
+    {
+        FakePrinters fake;
+        QVERIFY(fake.start());
+        auto dialog = openDialog(fake);
+        dialog.show();
+        auto *preview = dialog.findChild<PrintPreviewWidget *>();
+        auto *pages = dialog.findChild<QLineEdit *>("printPages");
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        QVERIFY(preview && pages && print);
+        QCOMPARE(preview->message(), QStringLiteral("Loading…"));
+        QTest::keyClicks(pages, QStringLiteral("0"));
+        QVERIFY(preview->message().contains(QStringLiteral("Page 0 is out of range")));
+        pages->selectAll();
+        QTest::keyClicks(pages, QStringLiteral("1"));
+        QTRY_COMPARE(preview->message(), QStringLiteral("Loading…"));
+        QVERIFY(!print->isEnabled());
+        fake.finish();
+        QTRY_VERIFY(print->isEnabled() && preview->isReady());
+    }
+
+    void recheckRecoversTheDefaultAfterStartupPreparationFails()
+    {
+        FakePrinters fake;
+        fake.unavailable = QStringLiteral("Office");
+        QVERIFY(fake.start());
+        fake.finish();
+        QCOMPARE(fake.prepared, QStringList{"Office"});
+        fake.unavailable.clear();
+        auto dialog = openDialog(fake);
+        QCOMPARE(dialog.preferences().printerName, QStringLiteral("Office"));
+        dialog.show();
+        auto *preview = dialog.findChild<PrintPreviewWidget *>();
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        QVERIFY(preview && print);
+        fake.finish();
+        QTRY_VERIFY(print->isEnabled());
+        QCOMPARE(fake.prepared.count(QStringLiteral("Office")), 2);
+        QCOMPARE(dialog.preferences().printerName, QStringLiteral("Office"));
+        QVERIFY(!dialog.preferences().printToFile);
+        QVERIFY(!preview->message().contains(QStringLiteral("no longer available")));
+        QTRY_VERIFY(preview->isReady());
+    }
+
+    void pdfDoesNotWaitForTheNativePrinter_data()
+    {
+        QTest::addColumn<bool>("printing");
+        QTest::newRow("preparation pending") << false;
+        QTest::newRow("printer in use") << true;
+    }
+
+    void pdfDoesNotWaitForTheNativePrinter()
+    {
+        QFETCH(bool, printing);
+        const auto createPdf = PrinterPreparation::system().createPdf;
+        int resolution = 0;
+        FakePrinters fake{.createPdf = [&] {
+            PrinterPreparation::Ready pdf;
+            if (createPdf) {
+                pdf = createPdf();
+            } else {
+                pdf.printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
+                pdf.printer->setOutputFormat(QPrinter::PdfFormat);
+            }
+            if (pdf.printer && pdf.printer->isValid()
+                && pdf.printer->outputFormat() == QPrinter::PdfFormat)
+                resolution = pdf.printer->resolution();
+            return pdf;
+        }};
+        QVERIFY(fake.start());
+        std::function<void()> prepare;
+        PrinterPreparation::Device job;
+        QObject requester;
+        if (printing) {
+            fake.finish();
+            QVERIFY(fake.preparation.request(&requester, "Office",
+                                            [&](auto device) { job = std::move(device); }));
+            QVERIFY(job && job->printer);
+        } else {
+            QVERIFY(!fake.pending.isEmpty());
+            prepare = fake.pending.takeFirst();
+        }
+
+        auto dialog = openDialog(fake);
+        dialog.show();
+        fake.finish();
+        auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        auto *preview = dialog.findChild<PrintPreviewWidget *>();
+        QVERIFY(toFile && print && preview);
+        QVERIFY(!print->isEnabled());
+        toFile->click();
+        QVERIFY(resolution >= 600);
+        QTRY_VERIFY(print->isEnabled() && preview->isReady());
+        QVERIFY(dialog.preferences().printToFile);
+        const auto paper = dialog.preferences().paperKey;
+
+        if (prepare)
+            prepare();
+        job.reset();
+        fake.finish();
+        QVERIFY(print->isEnabled() && preview->isReady());
+        QVERIFY(dialog.preferences().printToFile);
+        QCOMPARE(dialog.preferences().paperKey, paper);
     }
 
     void chosenPaperSurvivesSwitchingBackBeforePdfIsReady()
@@ -408,19 +672,37 @@ private slots:
         QCOMPARE(second->printer->docName(), QStringLiteral("Home"));
     }
 
+    void shutdownSchedulesPrinterCleanupBeforeDelivery()
+    {
+        FakePrinters fake;
+        const auto cleanup = qScopeGuard([&fake] { fake.finish(); });
+        {
+            PrinterPreparation preparation(fake.backend);
+            preparation.start();
+            QVERIFY(fake.runNext());
+            QVERIFY(fake.runNext(false));
+            QCOMPARE(fake.prepared, QStringList{"Office"});
+            QVERIFY(fake.pending.isEmpty());
+        }
+        QCOMPARE(fake.pending.size(), 1);
+    }
+
     void nextPrintWhileWaitingForReplacement_data()
     {
         QTest::addColumn<bool>("checking");
         QTest::addColumn<bool>("presented");
-        QTest::newRow("inactive before check finishes") << true << false;
-        QTest::newRow("inactive after check finishes") << false << false;
-        QTest::newRow("question already visible") << false << true;
+        QTest::addColumn<bool>("independentPdf");
+        QTest::newRow("inactive before check finishes") << true << false << false;
+        QTest::newRow("inactive after check finishes") << false << false << false;
+        QTest::newRow("question already visible") << false << true << false;
+        QTest::newRow("independent PDF while a printer waits") << false << false << true;
     }
 
     void nextPrintWhileWaitingForReplacement()
     {
         QFETCH(bool, checking);
         QFETCH(bool, presented);
+        QFETCH(bool, independentPdf);
         QTemporaryDir files;
         QVERIFY(files.isValid());
         ConfigPaths::setOverrideDir(files.path());
@@ -435,9 +717,16 @@ private slots:
         QCOMPARE(destination.write("previous"), 8);
         destination.close();
 
+        FakePrinters fake;
         WindowManager manager;
         auto backend = PrinterPreparation::system();
         backend.search = [] { return PrinterList{}; };
+        if (independentPdf) {
+            backend.prepare = fake.backend.prepare;
+            backend.createPdf = [&fake] { return fake.backend.prepare({}); };
+        } else {
+            backend.createPdf = {};
+        }
         backend.run = [](std::function<void()> work) { QTimer::singleShot(0, qApp, std::move(work)); };
         manager.preparePrinters(std::make_unique<PrinterPreparation>(std::move(backend)));
         auto *window = manager.createWindow();
@@ -447,16 +736,22 @@ private slots:
         QVERIFY(testing::openAndWait(*window, other, false, -1, false));
         auto *preparation = manager.printerPreparation();
         QTRY_VERIFY(preparation->list());
-        PrinterPreparation::Device next;
+        PrinterPreparation::Device active, next;
+        if (independentPdf) {
+            preparation->request(window, "Office", [&](auto device) { active = std::move(device); });
+            QTRY_VERIFY(active && active->printer);
+        }
         QObject requester;
         const auto requestNext = [&] {
-            preparation->request(&requester, {}, [&](auto device) { next = std::move(device); });
+            const QString name = independentPdf ? QStringLiteral("Home") : QString();
+            preparation->request(&requester, name, [&](auto device) { next = std::move(device); });
         };
         job::testing::holdWhen([output](job::Step step, const QString &path) {
             return step == job::Step::Reading && path == output;
         });
         const auto release = qScopeGuard([] { job::testing::release(); });
         QStringList messages;
+        QString replacementQuestion;
         QDeadlineTimer deadline(20000);
         QTimer driver;
         bool submitted = false;
@@ -467,8 +762,14 @@ private slots:
             if (deadline.hasExpired()) {
                 modal->reject();
             } else if (auto *box = qobject_cast<QMessageBox *>(modal)) {
-                if (presented && box->icon() == QMessageBox::Question) {
+                if (independentPdf && box->icon() == QMessageBox::Question) {
+                    replacementQuestion = box->text();
+                    box->button(QMessageBox::No)->click();
+                } else if (presented && box->icon() == QMessageBox::Question) {
                     requestNext();
+                    job::testing::holdWhen([](job::Step step, const QString &) {
+                        return step == job::Step::Printing;
+                    });
                     box->button(QMessageBox::Yes)->click();
                 } else {
                     messages.append(box->text());
@@ -498,9 +799,17 @@ private slots:
             requestNext();
         QVERIFY(!next);
         job::testing::release();
+        if (presented) {
+            QTRY_VERIFY(next && next->printer && job::testing::held() == 1);
+            job::testing::release();
+        }
         QTRY_VERIFY(tab->isUsable());
         if (!presented && !checking)
             requestNext();
+        if (independentPdf) {
+            QVERIFY(!next);
+            active.reset();
+        }
         QTRY_VERIFY(next && next->printer && tab->isUsable());
         QVERIFY(messages.isEmpty());
         QVERIFY(destination.open(QIODevice::ReadOnly));
@@ -510,8 +819,19 @@ private slots:
         } else {
             QCOMPARE(destination.readAll(), QByteArray("previous"));
             QVERIFY(!manager.printPreferences(source));
+            destination.close();
+            QVERIFY(replacementQuestion.isEmpty());
             QVERIFY(window->focusTabIfOpen(tab->canonicalPath()));
-            QTRY_COMPARE(messages, QStringList{"Could not start the print job."});
+            if (independentPdf) {
+                QTRY_VERIFY(!replacementQuestion.isEmpty() || !messages.isEmpty());
+                QVERIFY2(messages.isEmpty(), qPrintable(messages.join('\n')));
+                QVERIFY(replacementQuestion.contains(QStringLiteral("report.pdf")));
+                QVERIFY(destination.open(QIODevice::ReadOnly));
+                QCOMPARE(destination.readAll(), QByteArray("previous"));
+                QVERIFY(!manager.printPreferences(source));
+            } else {
+                QTRY_COMPARE(messages, QStringList{"Could not start the print job."});
+            }
         }
     }
 
