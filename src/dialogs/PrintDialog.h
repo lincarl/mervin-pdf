@@ -3,6 +3,7 @@
 #include "print/PrintLayout.h"
 #include "print/PrintPreferences.h"
 #include "print/PrintServer.h"
+#include "print/PrinterPreparation.h"
 #include "print/PrinterSearch.h"
 
 #include <QDeadlineTimer>
@@ -40,29 +41,14 @@ class PrintPreviewWidget;
 class RenderEngine;
 }
 
-// Configures the supplied printer and previews the same layout and settings used by the
-// caller on acceptance. The printer and document must outlive this dialog.
+// The document and any supplied printer must outlive this dialog. With exclusive
+// preparation, supply a null printer and take the device on acceptance.
 class PrintDialog : public QDialog
 {
     Q_OBJECT
 
 public:
-    // Mirrors QPrinterInfo's media metadata without reducing driver media to an ID.
-    struct PaperCapabilities
-    {
-        QList<QPageSize> supported;
-        bool custom = false;
-        QPageSize minimum;
-        QPageSize maximum;
-
-        // Returns the driver's exact definition, valid custom paper, or invalid paper.
-        // An empty list without custom support means metadata is unavailable. In that
-        // case QPrinter::setPageSize validates changes to the current paper.
-        QPageSize acceptedPaper(const QPageSize &paper) const;
-        QPageSize defaultPaper(const QPageSize &reported, const QPageSize &previous = {}) const;
-
-        bool operator==(const PaperCapabilities &) const = default;
-    };
+    using PaperCapabilities = mervin::printing::PaperCapabilities;
     using PaperQuery = std::function<PaperCapabilities(const QString &)>;
     // Whether `printer` prints on the printer named `printerName`. Tests replace it, as
     // their printers do not exist.
@@ -101,14 +87,19 @@ public:
     static PrinterPreparer backgroundPreparer();
 
     // Supplied printers, and the default printer among them, replace the dialog's own
-    // search.
+    // search. With exclusive preparation, pass saved choices here so the first
+    // device request goes to the saved destination.
     PrintDialog(QPrinter *printer, mervin::RenderEngine *engine, mervin::Document *document,
                 int rotation, QPageLayout::Orientation initialOrientation, int currentPage,
                 const QString &suggestedFileName, QWidget *parent = nullptr,
                 PaperQuery paperQuery = {},
                 std::optional<mervin::printing::PrinterList> printers = std::nullopt,
                 PrinterCheck printerCheck = {}, PrinterSwitch printerSwitch = {},
-                PrinterLookup printerLookup = {}, PrinterPreparer preparer = {});
+                PrinterLookup printerLookup = {}, PrinterPreparer preparer = {},
+                mervin::printing::PrinterPreparation *preparation = nullptr,
+                std::optional<mervin::printing::Preferences> saved = std::nullopt);
+
+    mervin::printing::PrinterPreparation::Device takeDevice();
 
     // With a preparer, the QPrinter the dialog prepared for the chosen printer, which
     // replaces the one it was given. Null while the given one is in use.
@@ -177,6 +168,13 @@ private:
     void applyPrinters(const mervin::printing::PrinterList &list);
     void replaceSelectedPrinter(const QString &removed);
     void takePrinterDefaults(const QPrinter &printer);
+    void checkDestinations();
+    void rechecked(const std::optional<mervin::printing::PrinterList> &list);
+    enum class DeviceRequest { SelectPrinter, ToggleFile, SystemDialogue };
+    void requestDevice(DeviceRequest request = DeviceRequest::SelectPrinter,
+                       const QString &notice = {});
+    void deviceUnavailable(const QString &name);
+    void enablePrint(bool valid);
     void showOpenedWithPrinters(const std::optional<mervin::printing::Preferences> &saved,
                                 QPrinter *fresh);
     void refreshCapabilities(const mervin::printing::Printers &printers);
@@ -196,6 +194,8 @@ private:
                      const std::shared_ptr<mervin::printing::PasswordAsk> &ask);
     void endUnwantedPassword();
     QString waitingNotice(const QString &name) const;
+    QPageSize savedPrinterPaper(const mervin::printing::Preferences &saved,
+                                const QPageSize &paper);
     void finishRestore(const mervin::printing::Preferences &saved, bool printerMissing);
     bool switchPrinter(const QString &name, bool again = false);
     QString printerGoneNotice(const QString &name) const;
@@ -219,8 +219,24 @@ private:
     QString printerSettingsError(const QPageSize &paper) const;
     void updateNavigation();
 
-    QPrinter *printer_; // the given one or prepared_
+    QPrinter *printer_;
     QPrinter *given_; // non-owning
+    mervin::printing::PrinterPreparation *preparation_;
+    mervin::printing::PrinterPreparation::Device device_;
+    QString deviceName_;
+    QPageSize previousPaper_;
+    QString unavailable_;
+    bool checking_ = false;
+    bool checkFailed_ = false;
+    bool closed_ = false;
+    bool previewValid_ = false;
+    bool destinationChosen_ = false;
+    std::optional<mervin::printing::Preferences> savedDeviceChoices_;
+    bool restorePreviewPaper_ = false;
+    bool paperChosen_ = false;
+    bool copiesEdited_ = false;
+    bool colourEdited_ = false;
+    bool duplexEdited_ = false;
     // Set only with a preparer, which then puts the QPrinter on another printer.
     PrinterPreparer preparer_;
     std::unique_ptr<QPrinter> prepared_;
@@ -264,8 +280,8 @@ private:
     bool previewPending_ = false;
     // Set while typed page numbers are applied, which wait for a pause before rendering.
     bool typingPages_ = false;
-    // Saved choices replace constructor defaults for native handoff. Live custom
-    // edits leave this baseline intact, as they did before preference persistence.
+    // Live preview changes the printer. The system dialogue needs the saved
+    // settings or printer defaults from before those edits.
     struct NativeSettings
     {
         QPageLayout layout;

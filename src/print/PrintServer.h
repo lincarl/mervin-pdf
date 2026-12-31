@@ -84,9 +84,9 @@ Submission submissionFrom(std::optional<int> ippStatus, bool passwordDeclined);
 // Linux it only runs work and returns Accepted.
 Submission answeringPasswords(const PasswordAnswer &answer, const std::function<void()> &work);
 
-// The printers and the default printer, with their names, descriptions and default as Qt
-// gives them and, on Linux, which ones the print server discovered on the network without a
-// permanent queue, but without their details, which only a print device gives. Building
+// Windows uses only native queue names so it can recheck while Qt is busy. On Linux
+// the list also includes descriptions and which printers the server discovered on the
+// network without a permanent queue, without building any print devices. Building
 // one per printer, as QPrinterInfo::availablePrinters() does, makes the print server
 // create a temporary queue for each printer it discovered on the network, which asks
 // that printer. On Linux the list comes from libcups's destinations, which ask only the
@@ -96,7 +96,7 @@ std::optional<PrinterList> listPrinters();
 
 enum class QueueState {
     Exists,
-    Gone,        // CUPS cannot find the printer and the print server has no such queue
+    Gone,
     Unknown,     // the print server asked for a password, or could not be asked
     Unavailable, // no answer, as when the print service is stopped or out of reach
 };
@@ -107,7 +107,8 @@ enum class QueueState {
 QueueState queueStateFrom(std::optional<int> ippStatus, bool passwordRequested,
                           bool printerFound);
 
-// Asks the print server about the queue a QPrinter names, on the calling thread with
+// Checks the queue a QPrinter names. Windows checks installed queues without asking Qt.
+// On Linux, asks the print server on the calling thread with
 // password requests refused. One request tells a queue that exists from one that is gone,
 // a server that does not answer and a password request, which Qt's lookup cannot. A
 // printer CUPS discovered on the network has no queue while the print server has not made

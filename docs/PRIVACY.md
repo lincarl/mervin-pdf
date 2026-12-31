@@ -1,6 +1,6 @@
 # Mervin PDF privacy policy
 
-Updated 10 October 2026.
+Updated 31 December 2026.
 
 Mervin PDF processes PDFs on your computer. The application does not require a
 Mervin account and does not send telemetry, usage analytics, or automatic crash
@@ -35,7 +35,16 @@ data according to their own settings.
 
 ## Network connections
 
-Mervin makes network requests for the following functions.
+After the first window appears, Mervin automatically looks for printers, even
+if you never choose **Print**. It checks the settings of your default printer
+or, if there is no default, the first printer listed. On Linux, Mervin repeats
+the search every five minutes while a window is visible and not minimized.
+
+Your operating system or printer drivers may contact printers or print services
+over the network. Mervin does not send document contents or start a print job
+as part of these checks.
+
+Other features can also use the network.
 
 - Opening a web address downloads the requested document from that website.
   Opening a link in a PDF launches your default web browser.

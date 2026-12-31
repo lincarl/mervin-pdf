@@ -949,6 +949,11 @@ Button: starts printing.</extracomment>
         <translation>Изаберите величину папира.</translation>
     </message>
     <message>
+        <source>Loading…</source>
+        <extracomment>Placeholder for the paper size while Mervin loads the selected printer’s settings.</extracomment>
+        <translation>Учитавање…</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Овај штампач не подржава изабрану величину папира.</translation>
     </message>
@@ -960,6 +965,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
         <translation>Изабрана величина папира не може да користи ове маргине штампача.</translation>
+    </message>
+    <message>
+        <source>Could not check the printer list.</source>
+        <extracomment>Shown in the print preview when Windows could not confirm the available printers. No print job has been sent.</extracomment>
+        <translation>Није било могуће проверити листу штампача.</translation>
     </message>
     <message>
         <source>No pages selected</source>

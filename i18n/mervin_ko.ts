@@ -943,6 +943,11 @@ Button: starts printing.</extracomment>
         <translation>용지 크기를 선택하세요.</translation>
     </message>
     <message>
+        <source>Loading…</source>
+        <extracomment>Placeholder for the paper size while Mervin loads the selected printer’s settings.</extracomment>
+        <translation>불러오는 중…</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>이 프린터는 선택한 용지 크기를 지원하지 않습니다.</translation>
     </message>
@@ -954,6 +959,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
         <translation>선택한 용지 크기는 이러한 프린터 여백을 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Could not check the printer list.</source>
+        <extracomment>Shown in the print preview when Windows could not confirm the available printers. No print job has been sent.</extracomment>
+        <translation>프린터 목록을 확인할 수 없었습니다.</translation>
     </message>
     <message>
         <source>No pages selected</source>

@@ -943,6 +943,11 @@ Button: starts printing.</extracomment>
         <translation>Chọn khổ giấy.</translation>
     </message>
     <message>
+        <source>Loading…</source>
+        <extracomment>Placeholder for the paper size while Mervin loads the selected printer’s settings.</extracomment>
+        <translation>Đang tải…</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Máy in này không hỗ trợ khổ giấy đã chọn.</translation>
     </message>
@@ -954,6 +959,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
         <translation>Khổ giấy đã chọn không thể sử dụng các lề máy in này.</translation>
+    </message>
+    <message>
+        <source>Could not check the printer list.</source>
+        <extracomment>Shown in the print preview when Windows could not confirm the available printers. No print job has been sent.</extracomment>
+        <translation>Không thể kiểm tra danh sách máy in.</translation>
     </message>
     <message>
         <source>No pages selected</source>

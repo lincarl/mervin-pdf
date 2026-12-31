@@ -77,6 +77,14 @@ for converting an empty CBOR URL to JSON. Mervin does not currently parse CBOR.
 Mervin's [Windows printing patch](../scripts/qt-patches/0004-qtbase-report-windows-print-failures.patch)
 makes `QPainter::end()` return `false` when the final `EndPage` or `EndDoc` call
 fails. This lets Mervin warn the user when Windows cannot finish a print job.
+Before preparing a new native Windows printer, Mervin calls the optional
+`qt_mervinForgetPrinterForms` export in `Qt6PrintSupport.dll` to clear only
+the selected queue's cached paper forms and two-sided printing support.
+Mervin reads both on the setup thread before constructing `QPrinter`.
+Qt can retry a failed support lookup on demand. A replacement DLL without
+this export can retain outdated printer data or an empty paper list until
+Mervin restarts.
+
 Qt starts with the current settings returned by the Windows printer driver
 through `DocumentProperties`. An unambiguous, supported default skips
 the queue lookup and the extra validation of combined settings.
@@ -137,12 +145,22 @@ Paper limits round to points the same way as the sheet. Qt's exact millimeter lo
 keeps custom sizes that would otherwise round to a standard size in points.
 When changing paper, Qt reads the printable margins from the updated job
 so they include settings such as borderless printing.
+
 The [Linux print dialog patch](../scripts/qt-patches/0005-qtbase-defer-pdf-confirmation.patch)
 lets Mervin check a PDF destination before asking to replace it. Mervin
 sets `_mervin_checksPrintDestination` on its system print dialog. Qt then
 validates the name and permissions without opening or removing a test file.
 Other dialogs retain Qt's usual checks. An unpatched Linux development
 build can ask twice before overwriting a PDF through the system dialog.
+
+The [Windows PDF printer patch](../scripts/qt-patches/0006-qtbase-create-pdf-printer.patch)
+adds `qt_mervinCreatePdfPrinter` to `Qt6PrintSupport.dll`. It creates a
+high-resolution `QPrinter` directly in PDF mode without loading the Windows
+printer plugin or looking up the default printer. Existing constructor modes
+keep Qt's usual printer discovery.
+Mervin looks up the function at runtime in the already loaded DLL so the
+application can still start with a replacement library that lacks the export.
+
 Rebuild Qt in a new destination if your SDK predates these patches.
 
 The builder needs Python 3.12 or newer, Git, CMake, Ninja and the platform's C++

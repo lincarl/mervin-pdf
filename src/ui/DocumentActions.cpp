@@ -13,6 +13,7 @@
 #include "print/PrintLayout.h"
 #include "print/PrintOutput.h"
 #include "print/PrintServer.h"
+#include "print/PrinterPreparation.h"
 #include "print/PrinterSearch.h"
 #include "render/Document.h"
 #include "render/MeasureContent.h"
@@ -29,6 +30,7 @@
 
 #include <QAbstractButton>
 #include <QAction>
+#include <QApplication>
 #include <QDialog>
 #include <QDir>
 #include <QEvent>
@@ -192,11 +194,8 @@ void printPages(QPrinter &printer, const std::shared_ptr<mervin::DocumentLifetim
         result.failure = PrintResult::Failure::Start;
         return;
     }
-#ifndef Q_OS_WIN
-    // Qt's CUPS engine ignores the print server's refusal of a job, so a queue removed
-    // after the dialog chose it would lose the job without a word. Asking here keeps a
-    // server that does not answer under the job's waiting notice. Windows is not asked:
-    // Qt's Windows printers share an unlocked list, which only the GUI thread uses.
+    // Asking here keeps a server that does not answer under the job's waiting notice.
+    // On Windows a fresh native lookup avoids Qt's cached print devices.
     // A server that asks for a password gives no answer here, so the job goes on as it
     // did before this check.
     if (printer.outputFormat() == QPrinter::NativeFormat) {
@@ -217,7 +216,6 @@ void printPages(QPrinter &printer, const std::shared_ptr<mervin::DocumentLifetim
             return;
         }
     }
-#endif
     const int resolution = printer.resolution();
     const int renderDpi = qMin(resolution, qMax(72, settings.qualityDpi));
     const QRectF printable = printer.pageLayout().paintRect(QPageLayout::Point);
@@ -2339,7 +2337,7 @@ struct MainWindow::PrintRequest
 {
     std::shared_ptr<mervin::DocumentLifetime> liveLifetime;
     std::shared_ptr<PreparedPrintDocument> prepared;
-    std::unique_ptr<QPrinter> printer;
+    mervin::printing::PrinterPreparation::Device device;
     QList<int> pages;
     mervin::printing::Settings settings;
     mervin::printing::Preferences preferences;
@@ -2360,7 +2358,9 @@ void MainWindow::printDocument()
     ViewerWidget *viewer = currentViewer();
     if (!tab || !tab->isUsable() || !viewer)
         return;
-    RetainedDialog::discard(tab, QStringLiteral("printRetainedChoices"));
+    const bool exclusive = wm_ && wm_->printerPreparation();
+    if (!exclusive)
+        RetainedDialog::discard(tab, QStringLiteral("printRetainedChoices"));
     const QPointer<MainWindow> owner(this);
     const QPointer<TabPage> page(tab);
     const QPointer<ViewerWidget> view(viewer);
@@ -2385,7 +2385,10 @@ void MainWindow::printDocument()
     request->orientation = pageSize.width() > pageSize.height()
         ? QPageLayout::Landscape : QPageLayout::Portrait;
     if (!viewer->hasMeasurements()) {
-        showPrintDialog(tab, request);
+        if (exclusive && QApplication::activeModalWidget())
+            deliverPrintDialog(tab, request);
+        else
+            showPrintDialog(tab, request);
         return;
     }
     const auto measurements = collectMeasureDoc(viewer);
@@ -2526,54 +2529,67 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     Document *document = request->prepared ? request->prepared->document.get()
                                            : tab->viewer()->document();
     mervin::printing::PrinterSearch *search = wm_ ? wm_->printerSearch() : nullptr;
-    std::unique_ptr<QPrinter> printer;
+    auto *preparation = wm_ ? wm_->printerPreparation() : nullptr;
+    if (preparation && !preparation->list()) {
+        disconnect(firstPrinterList_);
+        firstPrinterList_ = connect(preparation, &mervin::printing::PrinterPreparation::listed,
+                                    this, [this, page, request] {
+            if (page && page == currentTab())
+                deliverPrintDialog(page, request);
+        }, Qt::SingleShotConnection);
+        preparation->start();
+        return;
+    }
+    auto work = std::make_shared<mervin::printing::PrinterPreparation::Ready>();
     mervin::printing::PrinterList list;
-    QPrinterInfo details;
-    if (search) {
-        auto ready = search->forDialog();
-        printer = std::move(ready.printer);
-        list = std::move(ready.list);
-        details = ready.details;
+    if (preparation) {
+        list = *preparation->list();
     } else {
-        auto found = PrintDialog::findPrinters();
-        printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
-        list.printers = mervin::printing::printersFrom(found.get());
-        // QPrinter chose the default printer, or the first one when there is none.
-        if (printer->outputFormat() == QPrinter::NativeFormat)
-            list.defaultName = printer->printerName();
+        auto &printer = work->printer;
+        QPrinterInfo details;
+        if (search) {
+            auto ready = search->forDialog();
+            printer = std::move(ready.printer);
+            list = std::move(ready.list);
+            details = ready.details;
+        } else {
+            auto found = PrintDialog::findPrinters();
+            printer = std::make_unique<QPrinter>(QPrinter::HighResolution);
+            list.printers = mervin::printing::printersFrom(found.get());
+            if (printer->outputFormat() == QPrinter::NativeFormat)
+                list.defaultName = printer->printerName();
+        }
+        mervin::printing::Printers &printers = list.printers;
+        if (printer->outputFormat() == QPrinter::NativeFormat) {
+            const auto info = std::ranges::find(printers, printer->printerName(),
+                                                &mervin::printing::Printer::name);
+            // Of the printers discovered on the network, a search reads the details only of
+            // the one it prepares the QPrinter for.
+            QPrinterInfo selected = info != printers.cend() && info->info ? *info->info
+                : details.printerName() == printer->printerName() ? details
+                                                                  : QPrinterInfo(*printer);
+            if (info != printers.end())
+                info->info = selected;
+            // A default printer added since the last search joins the list it opens with.
+            if (search && info == printers.cend() && !selected.isNull())
+                printers.append({selected.printerName(), selected.description(), selected});
+            PrintDialog::initializePaper(*printer, selected);
+        }
     }
-    mervin::printing::Printers &printers = list.printers;
-    if (printer->outputFormat() == QPrinter::NativeFormat) {
-        const auto info = std::ranges::find(printers, printer->printerName(),
-                                            &mervin::printing::Printer::name);
-        // Of the printers discovered on the network, a search reads the details only of
-        // the one it prepares the QPrinter for.
-        QPrinterInfo selected = info != printers.cend() && info->info ? *info->info
-            : details.printerName() == printer->printerName() ? details
-                                                              : QPrinterInfo(*printer);
-        if (info != printers.end())
-            info->info = selected;
-        // A default printer added since the last search joins the list it opens with.
-        if (search && info == printers.cend() && !selected.isNull())
-            printers.append({selected.printerName(), selected.description(), selected});
-        PrintDialog::initializePaper(*printer, selected);
-    }
-    // Where a search runs ahead, a chosen printer's QPrinter is prepared on another thread
-    // too, as Qt asks the print server for it.
+    const auto saved = wm_ ? wm_->printPreferences(request->sourceKey) : std::nullopt;
     const QPointer<PrintDialog> dialog(new PrintDialog(
-        printer.get(), engine_, document, request->rotation, request->orientation,
+        work->printer.get(), engine_, document, request->rotation, request->orientation,
         request->currentPage + 1, request->baseName, this, {}, std::move(list), {}, {}, {},
-        search ? PrintDialog::backgroundPreparer() : PrintDialog::PrinterPreparer()));
+        search ? PrintDialog::backgroundPreparer() : PrintDialog::PrinterPreparer(), preparation,
+        preparation ? saved : std::nullopt));
     if (search) {
         connect(search, &mervin::printing::PrinterSearch::found, dialog.data(),
                 &PrintDialog::updatePrinters);
         connect(search, &mervin::printing::PrinterSearch::endedWithoutList, dialog.data(),
                 &PrintDialog::searchEndedWithoutList);
     }
-    if (wm_) {
-        if (const auto saved = wm_->printPreferences(request->sourceKey))
-            dialog->restorePreferences(*saved);
-    }
+    if (!preparation && saved)
+        dialog->restorePreferences(*saved);
     const bool accepted = dialog->exec() == QDialog::Accepted;
     auto &pages = request->pages;
     auto &settings = request->settings;
@@ -2583,13 +2599,16 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
         pages = dialog->selectedPages();
         settings = dialog->printSettings();
         preferences = dialog->preferences();
-        if (auto chosen = dialog->takePrinter())
-            printer = std::move(chosen);
+        if (preparation)
+            work = dialog->takeDevice();
+        else if (auto chosen = dialog->takePrinter())
+            work->printer = std::move(chosen);
     }
     delete dialog.data();
-    if (!accepted || !owner || !page || !page->isUsable())
+    if (!accepted || !owner || !page || !page->isUsable() || !work || !work->printer)
         return;
     mervin::printing::PrintOutput output;
+    auto &printer = work->printer;
     if (system) {
         const QPointer<QPrintDialog> native(new QPrintDialog(printer.get(), this));
 #ifdef Q_OS_LINUX
@@ -2666,7 +2685,7 @@ void MainWindow::showPrintDialog(TabPage *tab, const std::shared_ptr<PrintReques
     }
     if (pages.isEmpty())
         return;
-    request->printer = std::move(printer);
+    request->device = std::move(work);
     startPrintJob(page, request, output);
 }
 
@@ -2674,8 +2693,21 @@ void MainWindow::startPrintJob(TabPage *tab, const std::shared_ptr<PrintRequest>
                                const mervin::printing::PrintOutput &output)
 {
     const QPointer<TabPage> page(tab);
-    const QString printerName = request->printer->printerName().isEmpty()
-        ? QCoreApplication::translate("PrintDialog", "Print to file") : request->printer->printerName();
+    const QPointer<mervin::printing::PrinterPreparation> preparation(
+        wm_ ? wm_->printerPreparation() : nullptr);
+    const QPrinter &selected = *request->device->printer;
+    const QString name = selected.printerName();
+    if (preparation && !request->preferences.printToFile
+        && (selected.outputFormat() != QPrinter::NativeFormat || name.isEmpty()
+            || name != request->preferences.printerName || output.pdf
+            || (output.path.isEmpty() ? !selected.outputFileName().isEmpty()
+                                      : selected.outputFileName() != QStringLiteral("FILE:")))) {
+        deliverPrintFailure(page, QCoreApplication::translate("PrintDialog",
+            "The printer %1 is no longer available."), request->preferences.printerName);
+        return;
+    }
+    const QString printerName = name.isEmpty()
+        ? QCoreApplication::translate("PrintDialog", "Print to file") : name;
     const auto remember = [page, key = request->sourceKey, preferences = request->preferences] {
         auto *owner = page ? qobject_cast<MainWindow *>(page->window()) : nullptr;
         if (owner && owner->wm_)
@@ -2692,6 +2724,7 @@ void MainWindow::startPrintJob(TabPage *tab, const std::shared_ptr<PrintRequest>
     const auto lifetime = request->prepared ? request->prepared->document->lifetime() : request->liveLifetime;
     auto result = std::make_shared<PrintResult>();
     TabPage::Operation print;
+    print.settleBeforeAppExit = preparation != nullptr;
     print.destination = output.path.isEmpty() ? QString() : QFileInfo(output.path).absolutePath();
     print.work = [request, lifetime, printerName, output, open, result,
                   page, remember, choice = QPointer<QObject>(pending)] {
@@ -2703,8 +2736,11 @@ void MainWindow::startPrintJob(TabPage *tab, const std::shared_ptr<PrintRequest>
         }
         std::optional<mervin::printing::DriverOutput> driver;
         std::unique_ptr<QTemporaryDir> stage;
-        // Once output begins, every QPrinter call and its destruction stays here.
-        auto printer = std::move(request->printer);
+        // This worker alone uses and destroys the printer. Keep capability queries
+        // before this handoff because the next setup can write Qt's unlocked Windows cache.
+        auto device = std::move(request->device);
+        auto printer = std::move(device->printer);
+        device.reset();
         QString staged;
         if (!output.path.isEmpty()) {
             if (!mervin::job::writing(QDir::tempPath()))
@@ -2726,6 +2762,7 @@ void MainWindow::startPrintJob(TabPage *tab, const std::shared_ptr<PrintRequest>
             }
             printer->setOutputFileName(staged);
             if (!output.pdf && (printer->outputFormat() != QPrinter::NativeFormat
+                                || printer->printerName() != printerName
                                 || printer->outputFileName() != staged)) {
                 result->failure = PrintResult::Failure::Start;
                 return;
@@ -2852,7 +2889,7 @@ void MainWindow::startPrintJob(TabPage *tab, const std::shared_ptr<PrintRequest>
         delete pending.data();
         return false;
     };
-    check.finished = [pending, page, request, keepPending, output, result, remember,
+    check.finished = [pending, page, request, keepPending, output, result, remember, preparation,
                       print = std::move(print)]() mutable {
         if (result->failure != PrintResult::Failure::None || !result->consent
             || !result->consent->exists) {
@@ -2897,6 +2934,18 @@ void MainWindow::startPrintJob(TabPage *tab, const std::shared_ptr<PrintRequest>
             remember();
             page->startOperation(std::move(print));
         });
+        if (preparation && pending && request->device && !request->device->independentPdf) {
+            preparation->whenDialogWaiting(pending, [pending, page] {
+                // Once presented, the question owns the device until the user answers.
+                if (!pending->resume)
+                    return;
+                delete pending.data();
+                auto *notice = new RetainedDialog(page, {});
+                notice->deliver([page](MainWindow *) {
+                    deliverPrintFailure(page, tr("Could not start the print job."));
+                });
+            });
+        }
     };
     page->startOperation(std::move(check));
 }

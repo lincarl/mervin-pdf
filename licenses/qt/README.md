@@ -10,10 +10,18 @@ Mervin PDF also modified Qt GUI and Qt PrintSupport on 2026-12-30 to report
 failures from the final `EndPage` and `EndDoc` calls on Windows, retain paper IDs
 and dimensions for driver forms and preserve custom sizes and margins. The changes are in
 `scripts/qt-patches/0004-qtbase-report-windows-print-failures.patch`.
+On 2026-12-31, Mervin PDF extended the same patch in `qwindowsprintdevice.cpp`
+to let Mervin clear a Windows printer's cached paper forms and two-sided
+printing modes before preparing it. If the driver query for two-sided support
+fails, Qt lets the next printer object try again.
 On 2026-12-30, Mervin PDF modified Qt PrintSupport's Unix print dialog in
 `scripts/qt-patches/0005-qtbase-defer-pdf-confirmation.patch`.
 On Linux, Mervin can ask Qt to check the PDF filename and permissions
 without opening or removing a file. Mervin then handles overwrite confirmation.
+On 2026-12-31, Mervin PDF modified Qt PrintSupport's `qprinter.cpp` and
+`qprinter.h` in `scripts/qt-patches/0006-qtbase-create-pdf-printer.patch`.
+On Windows, the new `qt_mervinCreatePdfPrinter` function creates a
+high-resolution PDF printer without querying the default printer.
 The upstream license texts are unchanged by these updates, so the verbatim
 notices below also apply to this build. Its ICU libraries still come from the
 official Linux SDK at version 73.2. The helper records their hashes and all

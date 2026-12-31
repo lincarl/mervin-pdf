@@ -48,6 +48,7 @@ def recipe() -> dict:
         "0003-qtbase-fix-empty-cbor-url.patch",
         "0004-qtbase-report-windows-print-failures.patch",
         "0005-qtbase-defer-pdf-confirmation.patch",
+        "0006-qtbase-create-pdf-printer.patch",
     }
     patches = {p.name: digest(p) for p in sorted(PATCH_DIR.glob("*.patch"))}
     if not required <= patches.keys():

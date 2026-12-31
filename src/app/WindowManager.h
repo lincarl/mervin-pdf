@@ -48,6 +48,7 @@ class TabPage;
 class CloseFlow;
 
 namespace printing {
+class PrinterPreparation;
 class PrinterSearch;
 } // namespace printing
 
@@ -211,6 +212,8 @@ public:
     void searchPrinters(std::unique_ptr<printing::PrinterSearch> search);
     // Null until searchPrinters().
     printing::PrinterSearch *printerSearch() const { return printerSearch_.get(); }
+    void preparePrinters(std::unique_ptr<printing::PrinterPreparation> preparation);
+    printing::PrinterPreparation *printerPreparation() const { return printerPreparation_.get(); }
 
     // Returns the file's choices last accepted with Print, if it has a saved record.
     std::optional<printing::Preferences> printPreferences(const QString &canonicalPath) const;
@@ -419,7 +422,6 @@ private:
     // skips, leaving the chrome on the old theme until the next restart.
     void scheduleThemeRefresh();
     void updateTrayAvailability();
-    // Tells printerSearch_ on the next turn whether any window is shown.
     void postWindowsShown();
 
     // Declared first so it is destroyed LAST (after all windows/Documents).
@@ -474,6 +476,7 @@ private:
     bool tabChangesPosted_ = false;    // postTabChanges has a run on its way
     bool windowsShownPosted_ = false;  // postWindowsShown has a run on its way
     std::unique_ptr<printing::PrinterSearch> printerSearch_;
+    std::unique_ptr<printing::PrinterPreparation> printerPreparation_;
     bool stagedStepPosted_ = false;
     bool stagedSessionPaused_ = false;
     bool reopenSessionPaused_ = false;

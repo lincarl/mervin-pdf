@@ -946,6 +946,11 @@ Button: starts printing.</extracomment>
         <translation>Kies een papierformaat.</translation>
     </message>
     <message>
+        <source>Loading…</source>
+        <extracomment>Placeholder for the paper size while Mervin loads the selected printer’s settings.</extracomment>
+        <translation>Laden…</translation>
+    </message>
+    <message>
         <source>This printer does not support the selected paper size.</source>
         <translation>Deze printer ondersteunt het geselecteerde papierformaat niet.</translation>
     </message>
@@ -957,6 +962,11 @@ Button: starts printing.</extracomment>
     <message>
         <source>The selected paper size cannot use these printer margins.</source>
         <translation>Het geselecteerde papierformaat kan deze printermarges niet gebruiken.</translation>
+    </message>
+    <message>
+        <source>Could not check the printer list.</source>
+        <extracomment>Shown in the print preview when Windows could not confirm the available printers. No print job has been sent.</extracomment>
+        <translation>De printerlijst kon niet worden gecontroleerd.</translation>
     </message>
     <message>
         <source>No pages selected</source>

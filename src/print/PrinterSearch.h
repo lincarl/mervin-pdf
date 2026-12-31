@@ -18,10 +18,9 @@ struct Printer
 {
     QString name;
     QString description;
-    // Its details, when read, which builds a print device. A search reads them before
+    // Its details, when read, which builds a print device. A Linux search reads them before
     // it delivers its list for every printer with a permanent queue, and for a
-    // discovered printer only when it prepares a QPrinter for it. Null for a printer a
-    // test supplies by name only.
+    // discovered printer only when it prepares a QPrinter for it. Windows lists names only.
     std::optional<QPrinterInfo> info;
     // The print server discovered it on the network and has no permanent queue for it,
     // so reading its details makes the server create a temporary queue that asks the

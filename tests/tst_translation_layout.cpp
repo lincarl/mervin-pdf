@@ -23,6 +23,7 @@
 #include "io/SaveCheck.h"
 #include "ocr/TessdataManager.h"
 #include "print/PrintPreviewWidget.h"
+#include "print/PrinterPreparation.h"
 #include "render/AnnotModel.h"
 #include "render/Document.h"
 #include "render/RenderEngine.h"
@@ -105,6 +106,7 @@
 #include <atomic>
 #include <cstring>
 #include <functional>
+#include <optional>
 #include <utility>
 
 namespace {
@@ -2006,6 +2008,31 @@ void TstTranslationLayout::print()
     QVERIFY2(waitingArea.contains(waitingPreview->fontMetrics().boundingRect(
                  waitingArea, Qt::AlignCenter | Qt::TextWordWrap, waitingPreview->message())),
              "The waiting notice does not fit the print preview");
+
+    QList<std::function<void()>> pending;
+    mervin::printing::PrinterPreparation preparation({
+        [] { return std::optional<mervin::printing::PrinterList>(); },
+        {},
+        [&pending](std::function<void()> work) { pending.append(std::move(work)); }
+    });
+    PrintDialog loading(nullptr, &engine, document.get(), 0, QPageLayout::Portrait, 1,
+        QStringLiteral("structural-engineering-report"), nullptr, {},
+        mervin::printing::PrinterList{{{office, {}, std::nullopt}}, office},
+        {}, {}, {}, {}, &preparation);
+    loading.setAttribute(Qt::WA_DontShowOnScreen);
+    loading.show();
+    auto *paper = loading.findChild<QComboBox *>(QStringLiteral("printPaperSize"));
+    auto *checking = loading.findChild<mervin::PrintPreviewWidget *>();
+    QVERIFY(paper && checking);
+    QCOMPARE(paper->currentText(), PrintDialog::tr("Loading…"));
+    inspect(loading, QStringLiteral("Print loading paper sizes"));
+    QVERIFY(!pending.isEmpty());
+    pending.takeFirst()();
+    QTRY_COMPARE(checking->message(), PrintDialog::tr("Could not check the printer list."));
+    inspect(loading, QStringLiteral("Print unable to check printer list"));
+    const QRect checkArea = checking->rect().adjusted(20, 20, -20, -20);
+    QVERIFY(checkArea.contains(checking->fontMetrics().boundingRect(
+        checkArea, Qt::AlignCenter | Qt::TextWordWrap, checking->message())));
 
     // The print job found the queue gone. Its message box shows the name as this does.
     QMessageBox printerGone(QMessageBox::Warning, MainWindow::tr("Print"), QString(),
