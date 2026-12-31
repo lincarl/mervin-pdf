@@ -194,6 +194,8 @@ private:
                      const std::shared_ptr<mervin::printing::PasswordAsk> &ask);
     void endUnwantedPassword();
     QString waitingNotice(const QString &name) const;
+    QPageSize savedPrinterPaper(const mervin::printing::Preferences &saved,
+                                const QPageSize &paper);
     void finishRestore(const mervin::printing::Preferences &saved, bool printerMissing);
     bool switchPrinter(const QString &name, bool again = false);
     QString printerGoneNotice(const QString &name) const;
@@ -229,12 +231,12 @@ private:
     bool closed_ = false;
     bool previewValid_ = false;
     bool destinationChosen_ = false;
-    bool haveSavedSettings_ = false;
+    std::optional<mervin::printing::Preferences> savedDeviceChoices_;
+    bool restorePreviewPaper_ = false;
     bool paperChosen_ = false;
     bool copiesEdited_ = false;
     bool colourEdited_ = false;
     bool duplexEdited_ = false;
-    std::optional<mervin::printing::Preferences> savedDeviceChoices_;
     // Set only with a preparer, which then puts the QPrinter on another printer.
     PrinterPreparer preparer_;
     std::unique_ptr<QPrinter> prepared_;

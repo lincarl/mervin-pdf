@@ -391,13 +391,16 @@ private slots:
     void returningFromPdfWhilePreparingKeepsTheChosenPaper_data()
     {
         QTest::addColumn<bool>("chooseLetter");
-        QTest::newRow("saved borderless form") << false;
-        QTest::newRow("new PDF paper choice") << true;
+        QTest::addColumn<bool>("systemDialogue");
+        QTest::newRow("saved borderless form") << false << false;
+        QTest::newRow("new PDF paper choice") << true << false;
+        QTest::newRow("system dialogue from PDF") << false << true;
     }
 
     void returningFromPdfWhilePreparingKeepsTheChosenPaper()
     {
         QFETCH(bool, chooseLetter);
+        QFETCH(bool, systemDialogue);
         const QPageSize borderless(QSizeF(210, 297), QPageSize::Millimeter,
                                    QStringLiteral("A4 borderless"), QPageSize::ExactMatch);
         const QPageSize letter(QPageSize::Letter);
@@ -416,6 +419,20 @@ private slots:
         toFile->click();
         QVERIFY(toFile->isChecked() && paper->isEnabled());
         QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::A4);
+        if (systemDialogue) {
+            QVERIFY(!fake.pending.isEmpty());
+            auto prepare = fake.pending.takeFirst();
+            fake.finish();
+            auto *system = dialog.findChild<QPushButton *>("printSystemDialog");
+            QVERIFY(system && system->isEnabled());
+            system->click();
+            prepare();
+            fake.finish();
+            const auto handoff = dialog.systemHandoff();
+            QVERIFY(handoff);
+            QCOMPARE(handoff->paper.name(), borderless.name());
+            return;
+        }
         if (chooseLetter) {
             paper->setCurrentIndex(paper->findData(QVariant::fromValue(letter)));
             QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::Letter);

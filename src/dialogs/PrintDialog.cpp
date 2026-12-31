@@ -82,6 +82,13 @@ QPrinter::DuplexMode nativeDuplex(mervin::printing::DuplexMode mode)
     return QPrinter::DuplexNone;
 }
 
+QPageSize savedPaperSize(const mervin::printing::Preferences &saved)
+{
+    return saved.paperMillimeters.isEmpty()
+        ? QPageSize(saved.paperPoints, QPageSize::Point, QString(), QPageSize::ExactMatch)
+        : mervin::printing::restoreCustomMetricPaper(saved.paperMillimeters);
+}
+
 bool samePaper(const QPageSize &current, const QPageSize &paper)
 {
     // QPageSize equality includes the driver name and key but omits the Windows paper ID.
@@ -655,7 +662,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                     return;
             } else {
                 paperChosen_ = false;
-                savedDeviceChoices_.reset();
+                restorePreviewPaper_ = false;
             }
             requestDevice();
             return;
@@ -731,7 +738,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
                 && !savedDeviceChoices_->printToFile
                 && savedDeviceChoices_->printerName == printerCombo_->currentData().toString();
             if (printer_ && !returningToSavedPrinter)
-                savedDeviceChoices_.reset();
+                restorePreviewPaper_ = false;
             requestDevice(DeviceRequest::ToggleFile);
             return;
         }
@@ -756,7 +763,7 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
         if (preparation_) {
             destinationChosen_ = true;
             paperChosen_ = true;
-            savedDeviceChoices_.reset();
+            restorePreviewPaper_ = false;
         }
     };
     connect(paperSizeCombo_, &QComboBox::activated, this, choosePaper);
@@ -990,11 +997,13 @@ void PrintDialog::requestDevice(DeviceRequest request, const QString &notice)
         paperSizeCombo_->setEnabled(true);
         systemButton_->setEnabled(!checking_ && !checkFailed_
                                   && !printerCombo_->currentData().toString().isEmpty());
+        if (!pdf && !reuse)
+            singleSidedPrinters_.remove(name);
         updateDuplexControl();
-        if (!pdf && !haveSavedSettings_) {
+        if (!pdf && !savedDeviceChoices_) {
             const QSignalBlocker copies(copiesSpin_), colour(colorCombo_);
             takePrinterDefaults(*printer_);
-        } else if (!reuse && (!pdf || savedDeviceChoices_ || !nativeSettings_.layout.isValid())) {
+        } else if (!reuse && (!pdf || restorePreviewPaper_ || !nativeSettings_.layout.isValid())) {
             preferredMargins_ = printer_->pageLayout().margins(QPageLayout::Point);
         }
         if (request == DeviceRequest::SystemDialogue) {
@@ -1002,7 +1011,7 @@ void PrintDialog::requestDevice(DeviceRequest request, const QString &notice)
             useSystemDialogue();
             return;
         }
-        if (savedDeviceChoices_) {
+        if (restorePreviewPaper_) {
             const auto &saved = *savedDeviceChoices_;
             finishRestore(saved, !saved.printerName.isEmpty()
                                  && printerCombo_->findData(saved.printerName) < 0);
@@ -1438,9 +1447,14 @@ void PrintDialog::useSystemDialogue()
     const QPageLayout &layout = nativeSettings_.layout;
     const PaperCapabilities &capabilities = selectedPaperCapabilities();
     const QPageSize chosen = paperSizeCombo_->currentData().value<QPageSize>();
-    QPageSize paper = printerSelectionChanged_
-        ? capabilities.defaultPaper(selectedPrinterDefaultPageSize(), chosen)
-        : supportedPaperOrDefault(layout.pageSize());
+    QPageSize paper;
+    if (printerSelectionChanged_) {
+        paper = capabilities.defaultPaper(selectedPrinterDefaultPageSize(), chosen);
+    } else if (!layout.isValid() && savedDeviceChoices_ && !savedDeviceChoices_->printToFile) {
+        paper = savedPrinterPaper(*savedDeviceChoices_, savedPaperSize(*savedDeviceChoices_));
+    } else {
+        paper = supportedPaperOrDefault(layout.pageSize());
+    }
     if (!paper.isValid())
         paper = capabilities.acceptedPaper(chosen);
     if (!paper.isValid()
@@ -1959,9 +1973,9 @@ void PrintDialog::restorePreferences(const mervin::printing::Preferences &saved)
     if (opening_)
         opening_ = Opening{preferences(), saved, printerMissing};
     if (preparation_) {
-        haveSavedSettings_ = true;
         nativeSettings_.layout.setOrientation(saved.orientation);
         savedDeviceChoices_ = saved;
+        restorePreviewPaper_ = true;
         requestDevice();
         return;
     }
@@ -1969,67 +1983,71 @@ void PrintDialog::restorePreferences(const mervin::printing::Preferences &saved)
     whenReady([this, saved, printerMissing] { finishRestore(saved, printerMissing); });
 }
 
+QPageSize PrintDialog::savedPrinterPaper(const mervin::printing::Preferences &saved,
+                                         const QPageSize &paper)
+{
+    const PaperCapabilities &capabilities = selectedPaperCapabilities();
+    const QString name = printerCombo_->currentData().toString();
+    const bool samePrinter = !saved.printToFile && !name.isEmpty() && saved.printerName == name;
+    const bool hasForm = samePrinter
+        && (!saved.paperName.isEmpty() || saved.paperWindowsId > 0);
+    const auto matches = [&](const QPageSize &size) {
+        return size.key() == saved.paperKey && size.isEquivalentTo(paper);
+    };
+    const auto matchesLegacyForm = [&](const QPageSize &size) {
+        if (!samePrinter || size.id() != QPageSize::Custom)
+            return false;
+        if (hasForm && (size.name() != saved.paperName
+                        || size.windowsId() != saved.paperWindowsId))
+            return false;
+        // Older preferences contain Qt's standard size even when the driver reports another.
+        const auto standard = QPageSize::id(size.windowsId());
+        return standard != QPageSize::Custom && QPageSize::key(standard) == saved.paperKey
+            && QPageSize::size(standard, QPageSize::Point) == saved.paperPoints;
+    };
+    QPageSize match;
+    bool ambiguous = false;
+    QPageSize named;
+    int namedCount = 0;
+    for (const QPageSize &size : capabilities.supported) {
+        const bool direct = matches(size);
+        if (!direct && !matchesLegacyForm(size))
+            continue;
+        if (hasForm && size.name() == saved.paperName) {
+            if (qMax(0, size.windowsId()) == saved.paperWindowsId) {
+                match = size;
+                ambiguous = false;
+                break;
+            }
+            named = size;
+            ++namedCount;
+        }
+        if (match.isValid())
+            ambiguous = true;
+        if (!match.isValid() || (direct && !matches(match)))
+            match = size;
+    }
+    if (ambiguous && namedCount == 1 && !saved.paperName.isEmpty()) {
+        match = named;
+    } else if (ambiguous) {
+        const QPageSize preferred = onPrinter(*printer_, name)
+            ? printer_->pageLayout().pageSize() : selectedPrinterDefaultPageSize();
+        if ((matches(preferred) || matchesLegacyForm(preferred))
+            && std::ranges::any_of(capabilities.supported, [&](const QPageSize &size) {
+                   return samePaper(size, preferred);
+               }))
+            match = preferred;
+    }
+    return supportedPaperOrDefault(match.isValid() ? match : paper);
+}
+
 void PrintDialog::finishRestore(const mervin::printing::Preferences &saved, bool printerMissing)
 {
-    QPageSize paper = saved.paperMillimeters.isEmpty()
-        ? QPageSize(saved.paperPoints, QPageSize::Point, QString(), QPageSize::ExactMatch)
-        : mervin::printing::restoreCustomMetricPaper(saved.paperMillimeters);
+    QPageSize paper = savedPaperSize(saved);
     if (preparation_)
         paperChosen_ = paper.isValid();
     if (!printToFile_->isChecked()) {
-        const PaperCapabilities &capabilities = selectedPaperCapabilities();
-        const QString name = printerCombo_->currentData().toString();
-        const bool samePrinter = !saved.printToFile && !name.isEmpty() && saved.printerName == name;
-        const bool hasForm = samePrinter
-            && (!saved.paperName.isEmpty() || saved.paperWindowsId > 0);
-        const auto matches = [&](const QPageSize &size) {
-            return size.key() == saved.paperKey && size.isEquivalentTo(paper);
-        };
-        const auto matchesLegacyForm = [&](const QPageSize &size) {
-            if (!samePrinter || size.id() != QPageSize::Custom)
-                return false;
-            if (hasForm && (size.name() != saved.paperName
-                            || size.windowsId() != saved.paperWindowsId))
-                return false;
-            // Older preferences contain Qt's standard size even when the driver reports another.
-            const auto standard = QPageSize::id(size.windowsId());
-            return standard != QPageSize::Custom && QPageSize::key(standard) == saved.paperKey
-                && QPageSize::size(standard, QPageSize::Point) == saved.paperPoints;
-        };
-        QPageSize match;
-        bool ambiguous = false;
-        QPageSize named;
-        int namedCount = 0;
-        for (const QPageSize &size : capabilities.supported) {
-            const bool direct = matches(size);
-            if (!direct && !matchesLegacyForm(size))
-                continue;
-            if (hasForm && size.name() == saved.paperName) {
-                if (qMax(0, size.windowsId()) == saved.paperWindowsId) {
-                    match = size;
-                    ambiguous = false;
-                    break;
-                }
-                named = size;
-                ++namedCount;
-            }
-            if (match.isValid())
-                ambiguous = true;
-            if (!match.isValid() || (direct && !matches(match)))
-                match = size;
-        }
-        if (ambiguous && namedCount == 1 && !saved.paperName.isEmpty()) {
-            match = named;
-        } else if (ambiguous) {
-            const QPageSize preferred = onPrinter(*printer_, name)
-                ? printer_->pageLayout().pageSize() : selectedPrinterDefaultPageSize();
-            if ((matches(preferred) || matchesLegacyForm(preferred))
-                && std::ranges::any_of(capabilities.supported, [&](const QPageSize &size) {
-                       return samePaper(size, preferred);
-                   }))
-                match = preferred;
-        }
-        paper = supportedPaperOrDefault(match.isValid() ? match : paper);
+        paper = savedPrinterPaper(saved, paper);
     } else if (!paper.isValid()) {
         paper = printer_->pageLayout().pageSize();
     }
@@ -2040,7 +2058,8 @@ void PrintDialog::finishRestore(const mervin::printing::Preferences &saved, bool
     // Keep custom page order intact. A document that lost a selected page shows
     // the existing validation error instead of silently printing different pages.
     refreshPreview();
-    if (preparation_ && printToFile_->isChecked() && !paperChosen_) {
+    // A temporary PDF preview cannot supply the saved printer's form or margins.
+    if (preparation_ && printToFile_->isChecked() && (!saved.printToFile || !paperChosen_)) {
         nativeSettings_.layout = {};
     } else if (paper.isValid()) {
         nativeSettings_.layout = printer_->pageLayout();

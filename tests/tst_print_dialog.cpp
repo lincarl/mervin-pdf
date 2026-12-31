@@ -2,6 +2,7 @@
 #include "dialogs/PrintPasswordDialog.h"
 #include "print/PrintPreviewWidget.h"
 #include "print/PrintServer.h"
+#include "print/PrinterPreparation.h"
 #include "render/Document.h"
 #include "render/RenderEngine.h"
 
@@ -478,6 +479,7 @@ private slots:
     void ignoredDuplexAfterPaperChoice_data();
     void ignoredDuplexAfterPaperChoice();
     void duplexChoiceSurvivesSingleSidedPrinter();
+    void preparingTheSamePrinterAgainRetriesSavedDuplex();
     void systemHandoffRejectsFailedReset();
     void windowsDefaultPaperInitializesDriver_data();
     void windowsDefaultPaperInitializesDriver();
@@ -1530,6 +1532,61 @@ void TstPrintDialog::duplexChoiceSurvivesSingleSidedPrinter()
     system->click();
     QVERIFY(dialog.useSystemDialog());
     QCOMPARE(printer.duplex(), QPrinter::DuplexShortSide);
+}
+
+void TstPrintDialog::preparingTheSamePrinterAgainRetriesSavedDuplex()
+{
+    using printing::PrinterPreparation;
+    RenderEngine engine;
+    auto document = engine.openDocument(sourcePath_);
+    QVERIFY(document);
+    QPrinter geometry;
+    configurePrinter(geometry);
+    RecordingPrintEngine properties(geometry.printEngine());
+    properties.ignoreDuplex = true;
+    WindowsPaintEngine windowsEngine;
+    PrinterPreparation preparation({
+        [] { return listOf({"Office"}, "Office"); },
+        [&](const QString &) {
+            PrinterPreparation::Ready ready;
+            ready.printer = std::make_unique<EnginePrinter>(&properties, &windowsEngine);
+            ready.defaultPaper = QPageSize(QPageSize::A4);
+            ready.paper.supported = {ready.defaultPaper};
+            return ready;
+        },
+        [](auto work) { work(); },
+        [] {
+            PrinterPreparation::Ready pdf;
+            pdf.printer = std::make_unique<QPrinter>();
+            configurePrinter(*pdf.printer);
+            return pdf;
+        }
+    });
+    preparation.start();
+    QTRY_VERIFY(preparation.list());
+    printing::Preferences saved;
+    saved.setDestination("Office", false, QPageSize(QPageSize::A4));
+    saved.duplex = printing::DuplexMode::ShortSide;
+    PrintDialog dialog(nullptr, &engine, document.get(), 0, QPageLayout::Portrait, 1, "duplex",
+                       nullptr, {}, preparation.list(), onAnyPrinter, {}, {}, {}, &preparation, saved);
+    dialog.show();
+    auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+    auto *twoSided = dialog.findChild<QCheckBox *>("printTwoSided");
+    auto *print = dialog.findChild<QPushButton *>("printConfirm");
+    QVERIFY(toFile && twoSided && print);
+    QTRY_VERIFY(print->isEnabled());
+    QVERIFY(!twoSided->isEnabled() && !twoSided->isChecked());
+    toFile->click();
+    QVERIFY(toFile->isChecked() && print->isEnabled());
+    properties.ignoreDuplex = false;
+    toFile->click();
+    QTRY_VERIFY(!toFile->isChecked() && print->isEnabled());
+    QVERIFY(twoSided->isEnabled() && twoSided->isChecked());
+    print->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    const auto device = dialog.takeDevice();
+    QVERIFY(device && device->printer);
+    QCOMPARE(device->printer->duplex(), QPrinter::DuplexShortSide);
 }
 
 void TstPrintDialog::systemHandoffRejectsFailedReset()
