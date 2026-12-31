@@ -68,6 +68,12 @@ PrinterPreparation::Backend PrinterPreparation::system()
         if (info.isNull())
             return ready;
         const auto supported = info.supportedPageSizes();
+#ifdef Q_OS_WIN
+        // QPrinter copies cached modes at construction. Read them here so restoring
+        // saved duplex settings can avoid a driver query on the GUI thread.
+        if (forgetForms)
+            (void)info.supportedDuplexModes();
+#endif
         auto printer = std::make_unique<QPrinter>(info, QPrinter::HighResolution);
 #ifdef Q_OS_WIN
         // Qt can retain the printer name even when creating the device context failed.

@@ -724,10 +724,13 @@ PrintDialog::PrintDialog(QPrinter *printer, mervin::RenderEngine *engine,
             connect(edit, &QLineEdit::textChanged, this, [this] { typingPages_ = false; });
         }
     }
-    connect(printToFile_, &QCheckBox::toggled, this, [this] {
+    connect(printToFile_, &QCheckBox::toggled, this, [this](bool toFile) {
         if (preparation_) {
             destinationChosen_ = true;
-            if (printer_)
+            const bool returningToSavedPrinter = !toFile && savedDeviceChoices_
+                && !savedDeviceChoices_->printToFile
+                && savedDeviceChoices_->printerName == printerCombo_->currentData().toString();
+            if (printer_ && !returningToSavedPrinter)
                 savedDeviceChoices_.reset();
             requestDevice(DeviceRequest::ToggleFile);
             return;

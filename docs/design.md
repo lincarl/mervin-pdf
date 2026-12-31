@@ -1835,12 +1835,14 @@ printing, the next setup waits for the unused printer to close in the background
 Otherwise the next setup can start as soon as the output worker takes the
 configured `QPrinter`. The worker alone uses and destroys that printer.
 
-Before preparing a new native printer, the setup thread calls
-`qt_mervinForgetPrinterForms` in the bundled Windows Qt to clear that
-printer's cached paper sizes. It reads the sizes before constructing
-`QPrinter` so the print engine can reuse them. Opening Print with a prepared
-device adds no paper lookup. Stock Qt lacks this function and can retain
-outdated sizes or an empty list from a failed lookup.
+At each fresh setup, the background thread calls `qt_mervinForgetPrinterForms`
+in the bundled Windows Qt to clear the selected queue's cached paper forms
+and two-sided printing support. It reads both before constructing `QPrinter`.
+Opening Print with a prepared printer adds no paper lookup. When the support
+lookup succeeds, restoring a different two-sided setting skips that lookup on
+the UI thread. Applying the change can still call the driver. Qt leaves failed
+support lookups out of the shared cache so it can retry on demand. Stock Qt
+lacks this function and can retain outdated information.
 
 If the document's saved choice is Print to file, the dialog requests PDF output
 directly. A temporary request for a native printer could otherwise cancel

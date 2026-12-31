@@ -11,7 +11,9 @@ failures from the final `EndPage` and `EndDoc` calls on Windows, retain paper ID
 and dimensions for driver forms and preserve custom sizes and margins. The changes are in
 `scripts/qt-patches/0004-qtbase-report-windows-print-failures.patch`.
 On 2026-12-31, Mervin PDF extended the same patch in `qwindowsprintdevice.cpp`
-to let Mervin clear a Windows printer's cached paper forms before preparing it.
+to let Mervin clear a Windows printer's cached paper forms and two-sided
+printing modes before preparing it. If the driver query for two-sided support
+fails, Qt lets the next printer object try again.
 On 2026-12-30, Mervin PDF modified Qt PrintSupport's Unix print dialog in
 `scripts/qt-patches/0005-qtbase-defer-pdf-confirmation.patch`.
 On Linux, Mervin can ask Qt to check the PDF filename and permissions

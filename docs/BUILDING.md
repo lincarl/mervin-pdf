@@ -77,11 +77,13 @@ for converting an empty CBOR URL to JSON. Mervin does not currently parse CBOR.
 Mervin's [Windows printing patch](../scripts/qt-patches/0004-qtbase-report-windows-print-failures.patch)
 makes `QPainter::end()` return `false` when the final `EndPage` or `EndDoc` call
 fails. This lets Mervin warn the user when Windows cannot finish a print job.
-Before preparing a fresh Windows printer object, Mervin calls
-`qt_mervinForgetPrinterForms` in `Qt6PrintSupport.dll` to clear only that
-queue's cached paper forms. Qt reloads the forms once during preparation.
-With a replacement DLL that lacks this export, Qt can keep using an outdated
-or empty list until Mervin restarts.
+Before preparing a new native Windows printer, Mervin calls the optional
+`qt_mervinForgetPrinterForms` export in `Qt6PrintSupport.dll` to clear only
+the selected queue's cached paper forms and two-sided printing support.
+Mervin reads both on the setup thread before constructing `QPrinter`.
+Qt can retry a failed support lookup on demand. A replacement DLL without
+this export can retain outdated printer data or an empty paper list until
+Mervin restarts.
 
 Qt starts with the current settings returned by the Windows printer driver
 through `DocumentProperties`. An unambiguous, supported default skips

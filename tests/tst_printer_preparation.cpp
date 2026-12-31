@@ -41,6 +41,7 @@ struct FakePrinters
     QStringList prepared;
     QString unavailable;
     QPageSize::PageSizeId officePaper = QPageSize::Legal;
+    QList<QPageSize> extraOfficeForms;
     int officeCopies = 3;
     std::function<bool()> settingsChanged;
     std::function<PrinterPreparation::Ready()> createPdf;
@@ -66,6 +67,8 @@ struct FakePrinters
                     : name == "Home" ? QPageSize::A5 : QPageSize::A3);
                 const QPageSize other(name == "Home" ? QPageSize::Letter : QPageSize::A4);
                 ready.paper.supported = {other, ready.defaultPaper};
+                if (name == "Office")
+                    ready.paper.supported.append(extraOfficeForms);
                 if (name == "Lab")
                     ready.paper.supported.append(QPageSize(QPageSize::A6));
                 ready.printer->setPageSize(ready.defaultPaper);
@@ -383,6 +386,46 @@ private slots:
         QCOMPARE(selected.paperKey, QPageSize(QPageSize::Legal).key());
         QCOMPARE(selected.copies, 3);
         QCOMPARE(selected.settings.colourMode, printing::ColourMode::Grayscale);
+    }
+
+    void returningFromPdfWhilePreparingKeepsTheChosenPaper_data()
+    {
+        QTest::addColumn<bool>("chooseLetter");
+        QTest::newRow("saved borderless form") << false;
+        QTest::newRow("new PDF paper choice") << true;
+    }
+
+    void returningFromPdfWhilePreparingKeepsTheChosenPaper()
+    {
+        QFETCH(bool, chooseLetter);
+        const QPageSize borderless(QSizeF(210, 297), QPageSize::Millimeter,
+                                   QStringLiteral("A4 borderless"), QPageSize::ExactMatch);
+        const QPageSize letter(QPageSize::Letter);
+        FakePrinters fake{.createPdf = FakePrinters::directPdf};
+        fake.extraOfficeForms = {borderless, letter};
+        QVERIFY(fake.start());
+        printing::Preferences saved;
+        saved.setDestination("Office", false, borderless);
+        auto dialog = openDialog(fake, saved);
+        dialog.show();
+        auto *paper = dialog.findChild<QComboBox *>("printPaperSize");
+        auto *toFile = dialog.findChild<QCheckBox *>("printToFile");
+        auto *print = dialog.findChild<QPushButton *>("printConfirm");
+        QVERIFY(paper && toFile && print);
+        QVERIFY(!toFile->isChecked() && !paper->isEnabled());
+        toFile->click();
+        QVERIFY(toFile->isChecked() && paper->isEnabled());
+        QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::A4);
+        if (chooseLetter) {
+            paper->setCurrentIndex(paper->findData(QVariant::fromValue(letter)));
+            QCOMPARE(paper->currentData().value<QPageSize>().id(), QPageSize::Letter);
+        }
+        toFile->click();
+        QVERIFY(!toFile->isChecked() && !print->isEnabled());
+        fake.finish();
+        QTRY_VERIFY(print->isEnabled());
+        QCOMPARE(dialog.preferences().printerName, QStringLiteral("Office"));
+        QCOMPARE(dialog.preferences().paperName, chooseLetter ? letter.name() : borderless.name());
     }
 
     void savedPdfWaitsForNativePrinterOnlyOnSystemRequest()
